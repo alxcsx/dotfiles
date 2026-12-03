@@ -158,7 +158,8 @@ JS
     fi
     # Direct sudo is always blocked; git push is left to agent-gate so the
     # orchestrator can review and approve it.
-    argv+=(--sandbox --assisted-approval --deny-tool="shell(sudo:*)")
+    argv+=(--deny-tool="shell(sudo:*)")
+    [ "$mode" != interactive ] && argv+=(--assisted-approval)
     [ "$mode" = headless ] && argv+=(--trust-folder)
     if [ "$mode" = readonly ]; then
       argv+=(--deny-tool="write")

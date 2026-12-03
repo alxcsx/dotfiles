@@ -7,7 +7,8 @@
   (add-to-list 'custom-theme-load-path (expand-file-name "themes" user-emacs-directory))
   (setq custom-file (expand-file-name "custom.el" user-emacs-directory)))
 
-(setq debug-on-error t)
+(setq debug-on-error t
+      use-package-compute-statistics t)
 
 (add-to-list 'warning-suppress-types '(face))
 
@@ -47,6 +48,7 @@
 (require 'extra/terminal)
 (require 'extra/git)
 (require 'extra/ai)
+(require 'extra/debug)
 (require 'extra/misc)
 
 (setq debug-on-error nil)

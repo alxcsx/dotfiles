@@ -1,3 +1,6 @@
+# Bail out early for Emacs TRAMP / dumb terminals so fancy prompts don't hang it.
+[[ $TERM == "dumb" ]] && unsetopt zle && PS1='$ ' && return
+
 # ---- HISTORY
 HISTFILE="$XDG_STATE_HOME/zsh/history"
 HISTSIZE=10000
