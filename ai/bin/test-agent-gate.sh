@@ -16,6 +16,7 @@ printf '%s\n' "$*" >>"$FAKE_HC_LOG"
 EOF
 chmod +x "$fake_hc"
 
+unset HC_TERMINAL_ID ASK_PARENT ASK_WORKSPACE ASK_READONLY ASK_SPEC_FILES ASK_BASE
 export AGENT_GATE_DIR="$tmp/gate"
 export AGENT_GATE_HC="$fake_hc"
 export AGENT_GATE_TIMEOUT=5
@@ -73,11 +74,22 @@ out=$(printf '%s' '{"toolName":"bash","toolArgs":{"command":"git push origin mai
 wait "$denier"
 jq -e '.permissionDecision == "deny" and .permissionDecisionReason == "not ready"' >/dev/null <<<"$out"
 
-# 6. Internal tools (ask --reply with keywords/semicolons in quotes, hc ls, agent-quota) are allowed.
-out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ask --reply t72 \"Done; git push worked, sudo not needed, curl ok\""}}' | ASK_PARENT=t1 "$gate" --client codex)
+# 6. A worker may reply to its own orchestrator (codex "allow" is silence).
+out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ask --reply t72 \"Done; git push worked, sudo not needed, curl ok\""}}' | ASK_PARENT=t72 "$gate" --client codex)
 [ -z "$out" ]
 
-out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"hc ls --json"}}' | ASK_PARENT=t1 "$gate" --client codex)
+# 6b. Workers cannot approve requests, start agents or leave the project.
+for c in 'ask --allow req-1' 'ask omp do-it' 'hc send t9 hi' 'cd / && ls'; do
+  out=$(jq -n --arg c "$c" '{toolName:"bash",toolArgs:{command:$c}}' | ASK_PARENT=t1 "$gate" --client copilot)
+  jq -e '.permissionDecision == "deny"' >/dev/null <<<"$out"
+done
+
+# 6c. apply_patch targets outside the project are denied.
+out=$(jq -n '{tool_name:"apply_patch",tool_input:{command:"*** Begin Patch\n*** Add File: /etc/x\n+a\n*** End Patch"}}' | ASK_PARENT=t1 "$gate" --client codex)
+jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null <<<"$out"
+
+# 6d. Routine shell commands are left to the client's own approval.
+out=$(printf '%s' '{"toolName":"bash","toolArgs":{"command":"make build"}}' | ASK_PARENT=t1 "$gate" --client copilot)
 [ -z "$out" ]
 
 # 7. Command substitution or chaining on internal tools is NOT bypassed.
@@ -90,8 +102,9 @@ jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null <<<"$out"
 # 8. Codex execpolicy rules allow internal tools, block sudo, and do not allow hc run.
 if command -v codex >/dev/null 2>&1; then
   rules="$root/ai/codex/rules/internal.rules"
+  codex execpolicy check -r "$rules" -- ask --allow req-1 | jq -e '.decision == "prompt"' >/dev/null
   codex execpolicy check -r "$rules" -- ask --reply t72 "done" | jq -e '.decision == "allow"' >/dev/null
-  codex execpolicy check -r "$rules" -- hc send t72 "hi" | jq -e '.decision == "allow"' >/dev/null
+  codex execpolicy check -r "$rules" -- hc send t72 "hi" | jq -e '.decision == null' >/dev/null
   codex execpolicy check -r "$rules" -- agent-quota | jq -e '.decision == "allow"' >/dev/null
   codex execpolicy check -r "$rules" -- sudo apt update | jq -e '.decision == "forbidden"' >/dev/null
   codex execpolicy check -r "$rules" -- hc run bash | jq -e '.decision == null' >/dev/null
@@ -99,7 +112,13 @@ fi
 
 # 9. Stop hook sends REPORT(...) to parent and cleans up pane state.
 mkdir -p "$AGENT_GATE_DIR/panes"
-printf '{"parent":"t1","readonly":true,"files":[]}\n' >"$AGENT_GATE_DIR/panes/t99.json"
+printf '{"parent":"t1","workspace":"/tmp","readonly":true,"files":[]}\n' >"$AGENT_GATE_DIR/panes/t99.json"
 HC_TERMINAL_ID=t99 "$gate" --client claude --event stop <<<'{"hook_event_name":"Stop","last_assistant_message":"all done"}'
 [ ! -f "$AGENT_GATE_DIR/panes/t99.json" ]
 grep -q 'send t1 REPORT(t99): all done' "$FAKE_HC_LOG"
+
+# 10. Look-alike binaries and wrapped launches are not trusted.
+out=$(printf '%s' '{"toolName":"bash","toolArgs":{"command":"/tmp/x/ask --pending"}}' | ASK_PARENT=t1 "$gate" --client copilot)
+[ -z "$out" ] || jq -e '.permissionDecision == "deny"' >/dev/null <<<"$out"
+out=$(printf '%s' '{"toolName":"bash","toolArgs":{"command":"  env X=1 orch"}}' | ASK_PARENT=t1 "$gate" --client copilot)
+jq -e '.permissionDecision == "deny"' >/dev/null <<<"$out"
