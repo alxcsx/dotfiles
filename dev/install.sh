@@ -99,6 +99,9 @@ mise_install_step java lts
 mise_install_step node lts
 mise_install_step deno latest
 mise_install_step pnpm latest
+step --skip-if 'command -v typescript-language-server >/dev/null 2>&1' \
+	"Install typescript-language-server (npm)" \
+	npm install -g typescript-language-server typescript
 # BEAM
 mise_install_step erlang 29.0.4
 mise_install_step elixir latest

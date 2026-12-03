@@ -55,12 +55,21 @@
 
 ;; Drag lines/regions with Alt + Arrow keys
 (use-package drag-stuff
-  :ensure t
   :init
   (drag-stuff-global-mode 1)
   :bind
   ("M-<up>"   . drag-stuff-up)
   ("M-<down>" . drag-stuff-down))
+
+(use-package vundo
+  :bind (("C-x u" . vundo))
+  :config
+  (setq vundo-glyph-alist vundo-unicode-symbols))
+
+(use-package undo-fu-session
+  :after no-littering
+  :config
+  (undo-fu-session-global-mode 1))
 
 (use-package multiple-cursors
   :bind (("C-M-<down>" . mc/mark-next-lines)
@@ -68,7 +77,7 @@
          ("C-c <f2>" . mc/mark-all-like-this)))
 
 ;; duplicate line with alt-shift-down
-(global-set-key (kbd "M-S-<down>") 'duplicate-dwim)
+(keymap-global-set "M-S-<down>" #'duplicate-dwim)
 
 (add-hook 'prog-mode-hook #'subword-mode)
 
@@ -97,8 +106,8 @@
        ((memq syntax '(?\( ?\))) (backward-char 1))
        (t (backward-char 1))))))
 
-(global-set-key (kbd "C-<left>")  #'my/backward-token)
-(global-set-key (kbd "C-<right>") #'my/forward-token)
+(keymap-global-set "C-<left>"  #'my/backward-token)
+(keymap-global-set "C-<right>" #'my/forward-token)
 
 (defun my/backward-delete-token ()
   "Delete the previous token without adding it to the 'kill-ring'."
@@ -108,7 +117,7 @@
     (delete-region (point) end)))
 
 ;; Bind it to Ctrl+Backspace
-(global-set-key (kbd "C-<backspace>") #'my/backward-delete-token)
+(keymap-global-set "C-<backspace>" #'my/backward-delete-token)
 
 
 (provide 'init/editing)

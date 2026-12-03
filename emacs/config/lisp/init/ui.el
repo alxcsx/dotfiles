@@ -14,12 +14,11 @@
 (setopt mouse-wheel-scroll-amount-horizontal 4
         hscroll-step 1
         hscroll-margin 2
+        window-divider-default-places t
         window-divider-default-right-width 6
+        window-divider-default-bottom-width 4
         window-combination-resize nil)
 
-(menu-bar-mode -1)
-(tool-bar-mode -1)
-(scroll-bar-mode -1)
 (context-menu-mode 1)
 (window-divider-mode 1)
 
@@ -30,10 +29,13 @@
               mouse-autoselect-window nil)
 (blink-cursor-mode -1)
 (pixel-scroll-precision-mode 1)
+(keymap-global-set "<pinch>" #'ignore)
+(keymap-global-set "C-<wheel-up>" #'ignore)
+(keymap-global-set "C-<wheel-down>" #'ignore)
 
 ;; Font Configuration
 (defconst my/ui-font-mono "JetBrains Mono")
-(defconst my/ui-font-italic "Victor Mono")
+(defconst my/ui-font-italic "JetBrains Mono")
 (defconst my/ui-font-height 140)
 
 (defun my/ui-apply-fonts (&optional frame)
@@ -45,14 +47,17 @@
                         :weight 'regular)
     (set-face-attribute 'bold frame
                         :family my/ui-font-mono
-                        :weight 'medium)
+                        :weight 'bold)
     (set-face-attribute 'italic frame
                         :family my/ui-font-italic
-                        :weight 'semilight
+                        :weight 'regular
+                        :slant 'italic)
+    (set-face-attribute 'bold-italic frame
+                        :family my/ui-font-mono
+                        :weight 'bold
                         :slant 'italic)))
 
-(if (daemonp)
-    (add-hook 'after-make-frame-functions #'my/ui-apply-fonts)
+(unless (daemonp)
   (my/ui-apply-fonts))
 
 ;; Theme
@@ -113,7 +118,22 @@
                     vertical-border))
       (when (facep face)
         (set-face-background face divider-bg)
-        (set-face-foreground face divider-bg)))))
+        (set-face-foreground face divider-bg)))
+
+    ;; Eldoc-box childframe faces.
+    (when (facep 'eldoc-box-body)
+      (set-face-attribute 'eldoc-box-body nil
+                          :background (cond
+                                       ((custom-theme-enabled-p 'vscode-dark-plus) "#252526")
+                                       ((custom-theme-enabled-p 'gruber-darker) "#202020")
+                                       (t (or mode-line-active-bg mode-line-bg default-bg)))
+                          :foreground (my/ui--safe-color (face-foreground 'default nil 'default) "#e4e4ef")))
+    (when (facep 'eldoc-box-border)
+      (set-face-attribute 'eldoc-box-border nil
+                          :background (cond
+                                       ((custom-theme-enabled-p 'vscode-dark-plus) "#454545")
+                                       ((custom-theme-enabled-p 'gruber-darker) "#453d41")
+                                       (t divider-bg))))))
 
 
 (add-hook 'enable-theme-functions (lambda (_theme) (my/ui-refresh-theme-faces)))
@@ -141,7 +161,7 @@
     (load-theme next t)
     (message "Switched to theme: %s" next)))
 
-(global-set-key (kbd "C-c T") #'my/toggle-theme)
+(keymap-global-set "C-c T" #'my/toggle-theme)
 
 (load-theme my/theme-primary t)
 
@@ -217,10 +237,27 @@
   (uniquify-ignore-buffers-re "^\\*"))
 
 ;; Mode Line Configuration
+(defvar-local my/modeline-project-name nil
+  "Cached project name for the mode-line.")
+
+(defun my/modeline-update-project-name ()
+  "Cache the current buffer's project name for the mode-line."
+  (setq my/modeline-project-name
+        (when-let* ((proj (and (not (file-remote-p default-directory))
+                               (fboundp 'project-current)
+                               (project-current))))
+          (project-name proj))))
+
+(add-hook 'find-file-hook #'my/modeline-update-project-name)
+(add-hook 'dired-mode-hook #'my/modeline-update-project-name)
+
 (defvar my/modeline-left
   `(" "
     (:eval (my/ui-window-indicator))
     " "
+    (:eval (when my/modeline-project-name
+             (propertize (concat my/modeline-project-name " / ")
+                         'face 'my/ui-faded-face)))
     (:eval (propertize (buffer-name)
                        'face (if (mode-line-window-selected-p) 'bold 'shadow)
                        'help-echo "Click to open buffer list"
@@ -260,15 +297,10 @@
     " "))
 
 (setq-default mode-line-format
-              '("%e"
-                (:eval
-                 (let* ((right (format-mode-line my/modeline-right))
-                        (right-width (string-width right))
-                        (left (format-mode-line my/modeline-left)))
-                   (concat left
-                           (propertize " "
-                                       'display `(space :align-to (- right ,right-width)))
-                           right)))))
+              `("%e"
+                ,@my/modeline-left
+                mode-line-format-right-align
+                ,@my/modeline-right))
 
 ;;  Line Numbers
 (setq-default display-line-numbers-type t)
@@ -278,43 +310,28 @@
 (add-hook 'text-mode-hook #'display-line-numbers-mode)
 
 ;;  Minibuffer & Misc
-(setq use-dialog-box t)
+(setq use-dialog-box nil)
 (setq use-short-answers t)
 (set-face-attribute 'minibuffer-prompt nil
                     :weight 'bold
                     :height 1.2)
 
 ;;  Window Management
-(defun my/move-to-clean-frame ()
-  "Move the current buffer into a new clean frame."
-  (interactive)
-  (let* ((buf (current-buffer))
-         (old-win (selected-window))
-         (new-frame (make-frame))
-         (new-win (frame-root-window new-frame)))
-    (set-window-buffer new-win buf)
-    (select-frame-set-input-focus new-frame)
-    (when (window-deletable-p old-win)
-      (delete-window old-win))))
+;; Never auto-split windows on clicks/selections; manual splits (C-x 2 / C-x 3) remain opt-in.
+(setq split-height-threshold nil
+      split-width-threshold nil)
 
+;; Keep auxiliary tools (terminal, compilation, help, diagnostics, grep) in the bottom panel.
+(add-to-list 'display-buffer-alist
+             '("\\`\\*\\(?:vterm\\|compilation\\|Help\\|helpful\\|Flymake diagnostics\\|grep\\|xref\\|Occur\\|Embark\\)"
+               (display-buffer-reuse-window display-buffer-in-side-window)
+               (side . bottom)
+               (slot . 0)
+               (window-height . 0.3)))
 
-(defun my/toggle-window-split ()
-  "Toggle between horizontal and vertical split for two windows."
-  (interactive)
-  (unless (= (count-windows) 2)
-    (user-error "This command only works when there are exactly 2 windows"))
-  (let* ((this-buf (window-buffer))
-         (other-buf (window-buffer (next-window)))
-         (stacked (window-full-width-p)))
-    (delete-other-windows)
-    (if stacked
-        (split-window-right)
-      (split-window-below))
-    (set-window-buffer (selected-window) this-buf)
-    (set-window-buffer (next-window) other-buf)))
-
-(keymap-global-set "C-c w" #'my/toggle-window-split)
-(keymap-global-set "C-c f" #'my/move-to-clean-frame)
+(keymap-global-set "M-o" #'other-window)
+(keymap-global-set "C-c w" #'window-layout-transpose)
+(keymap-global-set "C-c f" #'tear-off-window)
 
 (provide 'init/ui)
 ;;; ui.el ends here

@@ -2,21 +2,17 @@
 ;;; Commentary:
 ;;; Code:
 
-;; Git Gutter
-(use-package git-gutter
-  :hook (prog-mode . git-gutter-mode)
+;; Git Gutter (diff-hl updates live and integrates with Magit and Dired)
+(use-package diff-hl
+  :hook
+  ((dired-mode . diff-hl-dired-mode)
+   (magit-pre-refresh . diff-hl-magit-pre-refresh)
+   (magit-post-refresh . diff-hl-magit-post-refresh))
   :config
-  (setq git-gutter:update-interval 10))
-
-(use-package git-gutter-fringe
-  :config
-  (define-fringe-bitmap 'git-gutter-fr:added [224] nil nil '(center repeated))
-  (define-fringe-bitmap 'git-gutter-fr:modified [224] nil nil '(center repeated))
-  (define-fringe-bitmap 'git-gutter-fr:deleted [128 192 224 240] nil nil 'bottom))
-
+  (global-diff-hl-mode 1)
+  (diff-hl-flydiff-mode 1))
 
 (use-package magit-todos
-  :ensure t
   :after magit
   :bind
   (("C-c m t" . magit-todos-list))

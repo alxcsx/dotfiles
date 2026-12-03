@@ -7,7 +7,7 @@ Shared by every agent (omp, claude, agy, copilot, codex, feynman). Find yourself
 | `omp` | 5h/weekly/monthly limits; free models when out | paid: exploring, implementing, tests, refactors. Free models (weaker than haiku): trivial edits and lookups only |
 | `agy` | weekly quota | architecture, second opinions, reviews |
 | `claude` | 5h windows, very tight | last resort: planning, hard debugging, reviewing diffs |
-| `copilot` | 200 credits/month | last resort: small cross-checks |
+| `copilot` | 1,500 AIC/month (AI Credits) | small cross-checks; secondary coding/review when `omp`/`codex` are tight |
 | `codex` | expanded quota | preferred: complex implementation, debugging, repo-wide refactors, and final diff review |
 | `feynman` | shares `omp` (`opencode-go`) quota | literature search, paper audits, research synthesis (no `:model` or `--effort` CLI flag) |
 
@@ -57,8 +57,9 @@ tests and troubleshoots; do not spend credits on it.
 | `omp:hy4-flash-free` | short, well-scoped tasks (formatting, lookups, small edits) |
 | `omp:hy4-flash` | experimental, cheap; test only on small tasks |
 | `omp:longcat-2.5` | search/triage only; avoid prose generation (reports of loops and Chinese output). For long text use `deepseek-v4.1-flash`/`v4-pro` + human review |
-| `agy:neon`, `agy:hydrogen`, `agy:argon` | architecture, second opinions, reviews (`hydrogen` for technical/statistical/final diff review; `neon` for prose) |
-| `claude` / `copilot` | last resort: single pre-push diff review; `copilot` also for small cross-checks (e.g., verifying URLs/references) |
+| `agy:neon`, `agy:hydrogen`, `agy:argon`, `agy:flash` | architecture, second opinions, reviews (`hydrogen` for technical/statistical/final diff review; `neon` for prose; `argon`/`flash` for lighter tasks; `opus`/`sonnet`/`gpt-oss` for alternate families) |
+| `claude` | last resort: single pre-push diff review or hard debugging |
+| `copilot` | 1,500 AIC/month: small cross-checks, secondary coding/review (prefer cheap models unless high complexity) |
 | `codex` (`codex exec`) | preferred for complex implementation, hard debugging, and repo-wide refactors; also use for final review when an independent OpenAI-family perspective is useful |
 | `omp:local-code` | local `llama.cpp` (`llamacpp/local-code`, e.g. `qwen3:14b` / `qwen2.5-coder:14b`): well-scoped edits, docstrings, simple tests, and maintenance script drafts (free/unlimited when `llamacpp` is `ok` in `agent-quota`). Supports `--effort off|low|medium|high`. Never use for architecture or complex debugging |
 | `omp:local-general` | local `llama.cpp` (`llamacpp/local-general`, e.g. `gpt-oss:20b` / `qwen3.5:9b`): writing drafts, docs, summaries, isolated HTML/CSS UI design, and log/system triage (`journalctl`, disk, services). Supports `--effort` |
@@ -67,6 +68,26 @@ tests and troubleshoots; do not spend credits on it.
 For computer maintenance tasks, local models may read logs/status and draft idempotent scripts, but never run destructive commands or `sudo` directly — the orchestrator reviews and submits them via `privileged-request`.
 
 Avoid `omp:beam-free` (400 errors, corrupted paths), `omp:mimo-v2.6-flash`, and `omp:glm-5.3-flash` (poor tool calling). Weak/free/local models never make design decisions or write conclusions; they only execute well-scoped tasks.
+
+### Copilot models, effort & credits
+
+- **Credits**: 1,500 AIC/month. Check remaining credits in Copilot's footer (`Plan: X/1,500 (Y% used) · Session: Z AIC used`) or via `--usage-stats-file <path>`, and record it with `agent-quota set copilot <ok|low|out> <reset-at> "<rem>/1500 AIC"`.
+- **Effort**: `ask --effort <level> copilot[:model]` maps to `--reasoning-effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; supported levels vary by model; default `medium`).
+- **Models (`ask copilot:<model>`)**:
+  - `auto` / `fusion`: Copilot Fusion (default; `standard` tier).
+  - **Cheap / fast** (small checks, economy mode): `gpt-6-luna`, `mai-code-2-flash`, `mai-code-1.1-flash`, `gemini-3.8-flash`, `claude-haiku-5.5`, `claude-haiku-4.5`.
+  - **General / coding & review**: `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-5.3-codex`, `mai-code-2`, `claude-sonnet-5.5`, `claude-sonnet-5`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-4-neon`, `grok-4.7`, `kimi-k3`.
+  - **Flagship / last resort** (high AIC cost): `claude-opus-5.5`, `claude-mythos-5.2`, `claude-mythos-5.1`, `claude-mythos-5`, `claude-fable-5.2`.
+
+## Economy mode
+
+`agent-quota` tracks token economy mode (`economy: ON|OFF`, controlled by `agent-quota economy [on|off|auto]`, default `auto`). In `auto`, it activates automatically whenever `omp` or any subscription agent (`agy`, `claude`, `copilot`, `codex`) is `low` or `out` (end of 5h/weekly/monthly quota). When `economy: ON`:
+
+1. Route trivial/well-scoped edits, lookups, and summaries to free/local models first (`omp:hy4-flash-free`, and `omp:local-code` / `omp:local-general` / `omp:local-fast` when `llamacpp` is `ok`).
+2. Default `--effort` to `low` (or `minimal`/`none` for trivial tasks) on `codex`, `copilot`, `agy`, and `claude`.
+3. Pick cheap models on `copilot` (`gpt-6-luna`, `mai-code-2-flash`, `gemini-3.8-flash`, `claude-haiku-5.5`) instead of `auto` or flagship models, and on `agy` prefer `flash` / `argon` (`low`) or `gpt-oss` / `sonnet` over `hydrogen` / `neon` (`high`/`xhigh`).
+4. Batch small edits, keep prompts and reports minimal (`<= 5` lines), and skip optional broad exploration or redundant verification passes.
+5. Exception: if `agent-quota` marks an agent `prefer-now` (`<= 12h` to reset with remaining quota), spend that expiring quota before it resets.
 
 ## Delegating (only when `HC_TERMINAL_ID` is set)
 

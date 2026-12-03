@@ -19,7 +19,8 @@
    ("C-c C-d" . helpful-at-point)))
 
 ;;; Magit
-(use-package transient)
+(use-package transient
+  :defer t)
 
 (use-package vc
   :ensure nil
@@ -35,7 +36,8 @@
   (defvar magit-format-file-function)
   (when (featurep 'nerd-icons) (setq magit-format-file-function 'magit-format-file-nerd-icons))
   :custom
-  (magit-display-buffer-function #'magit-display-buffer-same-window-except-diff-v1))
+  (magit-display-buffer-function #'magit-display-buffer-same-window-except-diff-v1)
+  (magit-save-repository-buffers 'dontask))
 
 ;;; Pinentry
 ;; allow passphrase prompts inside of emacs instead of external popups.
@@ -50,16 +52,14 @@
 
 ;; Highlight symbols
 (use-package idle-highlight-mode
-  :ensure t
   :hook ((prog-mode . idle-highlight-mode)
          (text-mode . idle-highlight-mode)))
 
 ;; Click to go to definition
 (require 'ffap)
-(global-set-key (kbd "C-<down-mouse-1>") #'ffap-at-mouse)
+(keymap-global-set "C-<down-mouse-1>" #'ffap-at-mouse)
 
 (use-package dumb-jump
-  :ensure t
   :custom
   (dumb-jump-force-searcher 'rg)
   :init
@@ -69,11 +69,10 @@
    ("C-M-," . dumb-jump-back)))
 
 
-;; Mise
+;; Mise (global shims loaded by my/load-mise-env; per-project mise on prog-mode)
 (use-package mise
   :if (executable-find "mise")
-  :init
-  (global-mise-mode 1))
+  :hook (prog-mode . mise-mode))
 
 ;; Project Identification
 (use-package project
@@ -87,45 +86,101 @@
      ".tool-versions")))
 
 
+;;; Compilation
+(use-package compile
+  :ensure nil
+  :hook (compilation-filter . ansi-color-compilation-filter)
+  :bind
+  (("C-c c" . project-compile)
+   ("C-c C" . recompile))
+  :custom
+  (compilation-scroll-output t)
+  (compilation-ask-about-save nil))
+
 ;;; Dirvish
+(defun my/main-window ()
+  "Return the largest non-side window in the current frame."
+  (let ((best nil)
+        (best-size -1))
+    (dolist (w (window-list nil 'no-minibuf))
+      (unless (window-parameter w 'window-side)
+        (let ((size (* (window-height w) (window-width w))))
+          (when (> size best-size)
+            (setq best w best-size size)))))
+    (or best (selected-window))))
+
+(defun my/dirvish-open-entry (file)
+  "Toggle directory subtree in-place, or open FILE in the main window."
+  (cond
+   ((and file (file-directory-p file))
+    (dirvish-subtree-toggle))
+   (file
+    (let ((buf (find-file-noselect file))
+          (main (my/main-window)))
+      (set-window-buffer main buf)
+      (select-window main)
+      (when (and (bound-and-true-p dirvish-side-auto-close)
+                 (fboundp 'dirvish-side--session-visible-p))
+        (when-let* ((side (dirvish-side--session-visible-p)))
+          (when (window-deletable-p side)
+            (delete-window side))))))))
+
+(defun my/dirvish-open-at-point ()
+  "Open entry at point using `my/dirvish-open-entry'."
+  (interactive)
+  (my/dirvish-open-entry (dired-get-filename nil t)))
+
+(defun my/dirvish-open-at-mouse (event)
+  "Open clicked entry using `my/dirvish-open-entry' without creating a split."
+  (interactive "e")
+  (let* ((posn (event-start event))
+         (win (posn-window posn)))
+    (when (window-live-p win)
+      (with-current-buffer (window-buffer win)
+        (goto-char (posn-point posn))
+        (my/dirvish-open-entry (dired-get-filename nil t))))))
+
+(defun my/dirvish-unlock-side-width (&rest _)
+  "Allow dragging the divider or resizing the dirvish-side window."
+  (when-let* ((win (and (fboundp 'dirvish-side--session-visible-p)
+                        (dirvish-side--session-visible-p))))
+    (set-window-parameter win 'preserve-size nil)
+    (with-current-buffer (window-buffer win)
+      (setq-local window-size-fixed nil))))
+
 (use-package dired
   :ensure nil
   :hook
-  (dired-mode . (lambda () (setq-local mouse-1-click-follows-link nil)))
-  :bind
-  (:map dired-mode-map
-        ("RET"              . my/dirvish-smart-enter)
-        ("<return>"         . my/dirvish-smart-enter)
-        ("SPC"              . my/dirvish-smart-space)
-        ("<down-mouse-1>"   .  my/dirvish-smart-mouse)
-        ("<mouse-1>"   . ignore)
-        ("<double-mouse-1>" . ignore)
-        ("<drag-mouse-1>"   . my/dirvish-smart-mouse)
-        ([remap dired-mouse-find-file] . my/dirvish-smart-mouse)))
+  (dired-mode . (lambda () (setq-local mouse-1-click-follows-link nil))))
 
 (use-package dirvish
   :demand t
   :init
   (dirvish-override-dired-mode)
+  :hook
+  (dirvish-setup . my/dirvish-unlock-side-width)
   :custom
   (dired-listing-switches "-lAh --group-directories-first")
   (dired-kill-when-opening-new-dired-buffers t)
   (dirvish-attributes '(nerd-icons collapse subtree-state))
   (dirvish-side-width 38)
+  (dirvish-side-auto-close t)
+  (dirvish-side-display-alist '((side . left) (slot . -1)))
   (dirvish-hide-cursor t)
   :bind
-  (("C-c e" . my/toggle-project-tree)
+  (("C-c e" . dirvish-side)
    :map dirvish-mode-map
    ("TAB" . dirvish-subtree-toggle)
+   ("SPC" . dirvish-subtree-toggle)
    ("a"   . dirvish-layout-toggle)
    ("<backspace>" . dired-up-directory)
-   ("<return>"    . my/dirvish-smart-enter)
-   ("<down-mouse-1>"   .  my/dirvish-smart-mouse)
-   ("<mouse-1>"   . ignore)
+   ("RET" . my/dirvish-open-at-point)
+   ("<return>" . my/dirvish-open-at-point)
+   ("<mouse-1>" . my/dirvish-open-at-mouse)
    ("<double-mouse-1>" . ignore)
-   ("<drag-mouse-1>"   . my/dirvish-smart-mouse)
-   ("SPC"         . my/dirvish-smart-space)
-   ("<S-return>"  . dired-find-file)))
+   ([remap dired-mouse-find-file-other-window] . my/dirvish-open-at-mouse))
+  :config
+  (advice-add 'dirvish-side :after #'my/dirvish-unlock-side-width))
 
 ;; Update Files when they change on disk
 (use-package autorevert
@@ -147,96 +202,7 @@
                (> (length (window-list)) 1))
       (delete-window))))
 
-(global-set-key (kbd "C-x k") #'my/kill-buffer-and-window)
-
-;; Helpers
-
-(defun my/dirvish-side-windows ()
-  "Return Dirvish side tree windows in the current frame."
-  (seq-filter
-   (lambda (w)
-     (and (window-parameter w 'window-side)
-          (with-current-buffer (window-buffer w)
-            (derived-mode-p 'dired-mode))))
-   (window-list)))
-
-(defun my/toggle-project-tree ()
-  "Toggle Dirvish side tree globally."
-  (interactive)
-  (require 'dirvish nil t)
-  (if-let* ((wins (my/dirvish-side-windows)))
-      (dolist (win wins)
-        (when (window-deletable-p win)
-          (delete-window win)))
-    (let ((default-directory
-           (if (eq major-mode 'dashboard-mode)
-               (expand-file-name "~/")
-             default-directory)))
-      (dirvish-side))))
-
-
-
-(defun my/main-window ()
-  "Return the largest non-side window."
-  (let ((best nil)
-        (best-size -1))
-    (walk-window-tree
-     (lambda (w)
-       (unless (or (window-parameter w 'window-side)
-                   (window-minibuffer-p w))
-         (let ((size (* (window-height w)
-                        (window-width w))))
-           (when (> size best-size)
-             (setq best w best-size size))))))
-    (or best (selected-window))))
-
-(defun my/display-buffer-in-main-window (buffer _alist)
-  "Display BUFFER in the largest non-side window."
-  (let ((window (my/main-window)))
-    (when window
-      (let ((dedicated (window-dedicated-p window)))
-        (set-window-dedicated-p window nil)
-        (set-window-buffer window buffer)
-        (set-window-dedicated-p window dedicated))
-      (select-window window)
-      window)))
-
-(defun my/delete-dirvish-side-window ()
-  "Delete the Dirvish side tree window if it exists."
-  (when-let* ((win (car (my/dirvish-side-windows))))
-    (when (window-deletable-p win)
-      (delete-window win))))
-
-(defun my/dirvish-open-entry (file)
-  (cond
-   ((and file (file-directory-p file))
-    (dirvish-subtree-toggle))
-   (file
-    (let ((buf (find-file-noselect file)))
-      (my/display-buffer-in-main-window buf nil))
-    (my/delete-dirvish-side-window))))
-
-(defun my/dirvish-smart-enter ()
-  "Keyboard version."
-  (interactive)
-  (my/dirvish-open-entry (dired-get-filename nil t)))
-
-(defun my/dirvish-smart-mouse (event)
-  "Mouse version."
-  (interactive "e")
-  (let* ((posn (event-start event))
-         (win (posn-window posn)))
-    (when (window-live-p win)
-      (with-current-buffer (window-buffer win)
-        (goto-char (posn-point posn))
-        (my/dirvish-open-entry (dired-get-filename nil t))))))
-
-(defun my/dirvish-smart-space ()
-  "Toggle subtree if on a folder, do nothing on a file."
-  (interactive)
-  (let ((file (dired-get-filename nil t)))
-    (when (and file (file-directory-p file))
-      (dirvish-subtree-toggle))))
+(keymap-global-set "C-x k" #'my/kill-buffer-and-window)
 
 
 (provide 'init/tools)

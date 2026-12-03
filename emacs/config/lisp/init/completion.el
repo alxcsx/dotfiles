@@ -35,6 +35,7 @@
    ("C-x b" . consult-buffer)
    ("C-x C-b" . consult-buffer)
    ("C-c s" . consult-ripgrep)
+   ("C-c F" . consult-fd)
    ("C-x p b" . consult-project-buffer)
    ("C-x C-r" . consult-recent-file)
    ("M-g g" . consult-goto-line) ; jump to line w/ preview
@@ -62,19 +63,43 @@
   ;; Add the custom source to Consult's buffer list
   (add-to-list 'consult-buffer-sources 'my/modified-buffers-source))
 
+(use-package consult-tramp
+  :ensure (:host github :repo "Ladicle/consult-tramp")
+  :after consult
+  :bind (("C-c r" . consult-tramp)))
+
+(use-package embark
+  :bind
+  (("C-." . embark-act)
+   ("C-;" . embark-dwim)
+   ("C-h B" . embark-bindings))
+  :init
+  (setq prefix-help-command #'embark-prefix-help-command))
+
+(use-package embark-consult
+  :after (embark consult)
+  :hook
+  (embark-collect-mode . consult-preview-at-point-mode))
+
+(use-package wgrep
+  :defer t
+  :custom
+  (wgrep-auto-save-buffer t))
+
 (use-package corfu
   :init
   (global-corfu-mode 1)
+  (corfu-popupinfo-mode 1)
   :custom
   (corfu-auto t)
   (corfu-auto-delay 0.2)
   (corfu-auto-prefix 2)
   (corfu-cycle t)
   (corfu-quit-no-match 'separator)
+  (corfu-popupinfo-delay '(0.4 . 0.2))
   :bind (("C-c SPC" . completion-at-point)))
 
 (use-package kind-icon
-  :ensure t
   :after corfu
   :config
   (add-to-list 'corfu-margin-formatters #'kind-icon-margin-formatter))
@@ -99,7 +124,8 @@
                 (cons #'tempel-expand completion-at-point-functions)))
   (add-hook 'prog-mode-hook #'my/tempel-setup-capf))
 
-(use-package tempel-collection)
+(use-package tempel-collection
+  :after tempel)
 
 (use-package cape
   :init
