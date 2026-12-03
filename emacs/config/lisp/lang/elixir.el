@@ -9,7 +9,7 @@
   :mode ("\\.ex\\'" "\\.exs\\'")
   :hook
   (elixir-ts-mode . eglot-ensure)
-  :config
+  :init
   (add-to-list 'treesit-language-source-alist '(elixir "https://github.com/elixir-lang/tree-sitter-elixir")))
 
 (with-eval-after-load 'eglot
@@ -29,7 +29,7 @@
   :ensure nil
   :mode "\\.heex\\'"
   :hook (heex-ts-mode . eglot-ensure)
-  :config
+  :init
   (add-to-list 'treesit-language-source-alist
                '(heex "https://github.com/phoenixframework/tree-sitter-heex" "main")))
 

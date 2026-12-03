@@ -79,12 +79,30 @@
   (with-eval-after-load 'eglot
     (add-to-list 'eglot-server-programs
                  '((csharp-mode csharp-ts-mode) . my/csharp-lsp-contact))
-    ;; OmniSharp workspace configuration (enable Roslyn analyzers & decompilation)
+    ;; OmniSharp & csharp-ls workspace configuration (analyzers + inlay hints)
     (my/eglot-merge-workspace-config
      :csharp
      '(:omnisharp (:enableRoslynAnalyzers t
                    :enableEditorConfigSupport t
-                   :useModernNet t)))))
+                   :useModernNet t)
+       :inlayHints (:enableInlayHintsForParameters t
+                    :enableInlayHintsForTypes t
+                    :enableInlayHintsForImplicitVariableTypes t
+                    :enableInlayHintsForLambdaParameterTypes t
+                    :enableInlayHintsForImplicitObjectCreation t)))
+    (my/eglot-merge-workspace-config
+     :omnisharp
+     '(:RoslynExtensionsOptions
+       (:inlayHintsOptions
+        (:enableForParameters t
+         :forLiteralParameters t
+         :forIndexerParameters t
+         :forObjectCreationParameters t
+         :forOtherParameters t
+         :enableForTypes t
+         :forImplicitVariableTypes t
+         :forLambdaParameterTypes t
+         :forImplicitObjectCreation t))))))
 
 ;; Unity asset & shader file associations
 (add-to-list 'auto-mode-alist '("\\.shader\\'" . csharp-mode))

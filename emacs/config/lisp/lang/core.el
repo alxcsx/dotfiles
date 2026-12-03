@@ -10,17 +10,18 @@
   :custom
   (treesit-font-lock-level 4)
   :config ;; Using tree-sitter mode for some simple common langs
+  (when (boundp 'treesit-auto-install-grammar)
+    (setq treesit-auto-install-grammar 'always))
   (add-to-list 'major-mode-remap-alist '(json-mode . json-ts-mode))
   (add-to-list 'major-mode-remap-alist '(yaml-mode . yaml-ts-mode)))
 
 ;; LSP Client
 
-;; async formatting
+;; async formatting (deferred until a prog-mode buffer opens)
 (use-package apheleia
-  :config
-  (apheleia-global-mode +1))
+  :hook (prog-mode . apheleia-mode))
 
-(setq eldoc-idle-delay 0.5
+(setq eldoc-idle-delay 1.0
       eldoc-echo-area-use-multiline-p nil)
 
 (use-package eglot
@@ -35,9 +36,45 @@
         ("C-c l a" . eglot-code-actions)
         ("C-c l f" . apheleia-format-buffer)
         ("C-c l d" . eglot-find-declarations)
+        ("C-c l i" . eglot-inlay-hints-mode)
         ("M-."     . xref-find-definitions)
         ("M-?"     . xref-find-references)
-        ("C-c a" . eglot-code-actions)))
+        ("C-c a" . eglot-code-actions))
+  :config
+  (set-face-attribute 'eglot-inlay-hint-face nil
+                      :inherit 'shadow
+                      :height 0.85
+                      :slant 'italic))
+
+(defun my/eldoc-box-position-right-corner (width height)
+  "Position `eldoc-box' in the upper-right or lower-right corner based on cursor Y."
+  (pcase-let* ((`(,_offset-l ,offset-r ,offset-t) eldoc-box-offset)
+               (frame (selected-frame))
+               (frame-w (frame-inner-width frame))
+               (frame-h (frame-inner-height frame))
+               (minibuffer-h (window-pixel-height (minibuffer-window frame)))
+               (usable-h (- frame-h minibuffer-h))
+               (x (max offset-t (- frame-w width offset-r)))
+               (cursor-y (or (when-let* ((pos (posn-at-point))
+                                         (xy (posn-x-y pos)))
+                               (+ (nth 1 (window-inside-pixel-edges))
+                                  (cdr xy)))
+                             0))
+               (y (if (< cursor-y (/ usable-h 2))
+                      (max offset-t (- usable-h height offset-t))
+                    offset-t)))
+    (cons x y)))
+
+(use-package eldoc-box
+  :hook (eglot-managed-mode . eldoc-box-hover-mode)
+  :bind (("C-c l h" . eldoc-box-help-at-point))
+  :custom
+  (eldoc-box-clear-with-C-g t)
+  (eldoc-box-max-pixel-width 600)
+  (eldoc-box-position-function #'my/eldoc-box-position-right-corner)
+  :config
+  (when (fboundp 'my/ui-refresh-theme-faces)
+    (my/ui-refresh-theme-faces)))
 
 (setq-default eglot-workspace-configuration '())
 

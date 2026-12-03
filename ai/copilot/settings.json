@@ -4,5 +4,8 @@
   "defaultPermissionMode": "assisted",
   "footer": {
     "showQuota": true
+  },
+  "sandbox": {
+    "enabled": false
   }
 }

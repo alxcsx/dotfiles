@@ -10,13 +10,14 @@
 
 (use-package elcord
   :if (my/discord-running-p)
-  :init
-  (setq elcord-refresh-rate 300  ; presence update every 5 minutes
-        elcord-idle-timer 600    ; "idle" status after 10 minutes
-        elcord-quiet t)          ; don't spam *Messages*
-  (elcord-mode t))
-
-;; (require 'extra/unchanged)
+  :defer 5
+  :custom
+  (elcord-refresh-rate 300)    ; presence update every 5 minutes
+  (elcord-idle-timer 600)      ; "idle" status after 10 minutes
+  (elcord-quiet t)             ; don't spam *Messages*
+  (elcord-autoreconnect nil)   ; avoid 15s reconnect timer loop
+  :config
+  (elcord-mode 1))
 
 (provide 'extra/misc)
 ;;; misc.el ends here

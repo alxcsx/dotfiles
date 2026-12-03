@@ -5,3 +5,4 @@ __pycache__/
 .pi/
 .agent/
 .agents/
+.codex/

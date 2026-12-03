@@ -12,6 +12,12 @@ EMACS_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/emacs"
 step "Install Rust LSP Booster" \
   cargo install emacs-lsp-booster
 
+# Mermaid CLI (`mmdc`) for inline flowchart/diagram rendering in Emacs Markdown view mode
+step --run-if 'command -v npm >/dev/null 2>&1' \
+  --skip-if 'command -v mmdc >/dev/null 2>&1' \
+  "Install Mermaid CLI (mmdc)" \
+  npm install -g @mermaid-js/mermaid-cli@latest
+
 step "Set Emacs config dir" \
   mkdir -p "$EMACS_CONFIG_DIR"
 
