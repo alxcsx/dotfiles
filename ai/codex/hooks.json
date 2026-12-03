@@ -9,8 +9,7 @@
             "timeout": 120,
             "type": "command"
           }
-        ],
-        "matcher": "Bash"
+        ]
       }
     ],
     "SessionStart": [

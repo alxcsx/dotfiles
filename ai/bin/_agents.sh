@@ -1,5 +1,28 @@
 # Shared helpers for ask and orch (sourced, not invoked directly).
 
+# Project identity: the physical git root of a directory, else the directory.
+# Usage: project_root [dir]
+project_root() {
+  local d="${1:-$PWD}"
+  git -C "$d" rev-parse --show-toplevel 2>/dev/null || (cd "$d" 2>/dev/null && pwd -P) || printf '%s' "$d"
+}
+
+# Identity shared by a repository and its worktrees.
+project_key() {
+  local d="${1:-$PWD}" common
+  common=$(git -C "$d" rev-parse --git-common-dir 2>/dev/null) || { project_root "$d"; return; }
+  (cd "$d" && cd "$common" && pwd -P)
+}
+
+# Project of a live local terminal, from where its foreground program runs now.
+# Labels are not trusted: they outlive the program that earned them.
+terminal_project() {
+  local dir
+  dir=$(hc get "$1" --json 2>/dev/null | jq -r '.foreground.cwd // .cwd // empty' 2>/dev/null) || return 1
+  [ -n "$dir" ] || return 1
+  project_root "$dir"
+}
+
 # Resolve short model aliases (agy and local-ai omp models) to CLI model IDs.
 # Usage: resolve_model <agent> <model> [effort]
 resolve_model() {
@@ -41,14 +64,30 @@ resolve_model() {
   esac
 }
 
-# Pane name: <agent>[-<model>][-<effort>]-<workspace>, max 32 chars (hc limit).
-# Usage: pane_name <agent> [model] [effort] [ws]
+# Pane name: <agent>[-<model>][-<effort>]-<project>-<hash>, max 32 chars (hc
+# limit). The hash of the full project path keeps same-named folders apart.
+# Usage: pane_name <agent> [model] [effort]
 pane_name() {
-  local agent="$1" model="${2:-}" effort="${3:-}" ws="${4:-}" slug=""
+  local agent="$1" model="${2:-}" effort="${3:-}" slug="" root ws checksum
   [ -n "$model" ] && slug="$slug-$(printf '%s' "$model" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9_\n-' '-')"
   [ -n "$effort" ] && slug="$slug-$(printf '%s' "$effort" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9_\n-' '-')"
+  root=$(project_root)
+  ws=$(basename "$root" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9_\n-' '-')
+  checksum=$(printf '%s' "$root" | cksum | awk '{print $1}')
+  printf '%s-%04d' "$(printf '%s' "${agent}${slug}-${ws}" | cut -c1-27)" "$((checksum % 10000))"
+}
+
+# Attach structured metadata to an Herdr pane for reliable discovery and app UI.
+label_pane() {
+  local target="$1" agent="$2" model="${3:-}" effort="${4:-}" ws="${5:-}" parent="${6:-}"
   [ -n "$ws" ] || ws=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" | tr -c 'A-Za-z0-9_\n-' '-')
-  printf '%s%s-%s' "$agent" "$slug" "$ws" | cut -c1-32
+  hc label "$target" \
+    "agent=$agent" \
+    "model=$model" \
+    "effort=$effort" \
+    "workspace=$ws" \
+    "role=worker" \
+    "parent=$parent" >/dev/null 2>&1 || true
 }
 
 # Append the agent's model flag to argv[].
@@ -84,23 +123,43 @@ append_permission_args() {
   local a="$1" mode="${2:-interactive}" spec="${3:-}"
   case "$a" in
   codex)
-    local state_dir="${XDG_STATE_HOME:-$HOME/.local/state}"
+    # No --add-dir for the state directory: it holds the gate's decision files,
+    # so a worker able to write there could approve its own requests.
     case "$mode" in
-    readonly) argv+=(-s read-only -a never) ;;
-    headless)
-      argv+=(-s workspace-write -a never)
-      [ -d "$state_dir" ] && argv+=(--add-dir "$state_dir")
-      ;;
-    *)
-      argv+=(--approve-for-me)
-      [ -d "$state_dir" ] && argv+=(--add-dir "$state_dir")
-      ;;
+    readonly) argv+=(-s read-only -c 'approval_policy="never"') ;;
+    headless) argv+=(-s workspace-write -c 'approval_policy="never"') ;;
+    *) argv+=(--approve-for-me) ;; # implies workspace-write; rejects -s
     esac
     ;;
   copilot)
+    # Persist folder trust only for a real project, never $HOME or a loose
+    # directory. Headless runs use the per-run --trust-folder instead.
+    local copilot_home="${COPILOT_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/copilot}"
+    local trust_dir
+    trust_dir=$(git rev-parse --show-toplevel 2>/dev/null || true)
+    if [ "$mode" = interactive ] && [ -n "$trust_dir" ] && [ "$trust_dir" != "$HOME" ] &&
+      command -v node >/dev/null 2>&1; then
+      mkdir -p "$copilot_home"
+      node - "$copilot_home/config.json" "$trust_dir" <<'JS'
+const fs = require("fs");
+const [file, dir] = process.argv.slice(2);
+let text = "";
+try { text = fs.readFileSync(file, "utf8"); } catch (e) { if (e.code !== "ENOENT") process.exit(0); }
+let config = {};
+// copilot writes // comment lines; never overwrite a file we cannot parse.
+try { if (text.trim()) config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, "")); } catch { process.exit(0); }
+const trusted = Array.isArray(config.trustedFolders) ? config.trustedFolders : [];
+if (!trusted.includes(dir)) {
+  config.trustedFolders = [...trusted, dir];
+  const header = (text.match(/^(\s*\/\/.*\n)+/) || [""])[0];
+  fs.writeFileSync(file, header + JSON.stringify(config, null, 2) + "\n");
+}
+JS
+    fi
     # Direct sudo is always blocked; git push is left to agent-gate so the
     # orchestrator can review and approve it.
     argv+=(--sandbox --assisted-approval --deny-tool="shell(sudo:*)")
+    [ "$mode" = headless ] && argv+=(--trust-folder)
     if [ "$mode" = readonly ]; then
       argv+=(--deny-tool="write")
     elif [ -n "$spec" ] && [ -f "$spec" ] && command -v jq >/dev/null 2>&1; then
@@ -130,7 +189,7 @@ build_clean_env() {
       ITERM_* | KITTY_* | WEZTERM_* | ALACRITTY_* | TMUX* | ZELLIJ* | \
       ANTIGRAVITY_* | __CF* | __MISE_ORIG_PATH | Apple_PubSub_* | \
       LaunchInstanceID | SECURITYSESSIONID | COMMAND_MODE | \
-      ASK_PARENT | ASK_READONLY | ASK_SPEC_FILES | \
+      ASK_* | \
       OPENAI_API_KEY | GEMINI_API_KEY)
       continue
       ;;

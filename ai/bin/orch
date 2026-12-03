@@ -22,13 +22,17 @@ pane_running() {
 
 start_pane() {
   local name="$1" agent="$2" model="$3"
-  pane_running "$name" && return 0
+  if pane_running "$name"; then
+    label_pane "$name" "$agent" "$model" "" "$ws" "${HC_TERMINAL_ID:-}"
+    return 0
+  fi
   local argv=("$(command -v "$agent")")
   append_model_args "$agent" "$model" ""
   append_permission_args "$agent" interactive ""
   # Outlive this launcher so closing the terminal does not kill the agents.
   hc run --bg --outlive-parent --name "$name" --cwd "$PWD" \
     env "${clean_env_args[@]}" "${argv[@]}" >/dev/null
+  label_pane "$name" "$agent" "$model" "" "$ws" "${HC_TERMINAL_ID:-}"
 }
 
 # hc keeps terminals in the background. The app only shows terminals that
@@ -77,9 +81,9 @@ fi
 # Usage: orch [agent[:model] ...]   (default: omp agy claude copilot codex)
 #   orch omp:deepseek-v4.1-flash omp:deepseek-v4-pro agy:hydrogen agy:argon
 # The same agent may appear with several models; each gets its own pane.
-# Panes are named per workspace (omp-dotfiles, ...) so each folder gets its
+# Panes are named per project (omp-dotfiles-1234, ...) so each one gets its
 # own set. `ask` resolves names the same way.
-ws=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" | tr -c 'A-Za-z0-9_\n-' '-')
+ws=$(basename "$(project_root)" | tr -c 'A-Za-z0-9_\n-' '-')
 
 build_clean_env
 
@@ -89,7 +93,7 @@ for spec in "$@"; do
   agent="${spec%%:*}" model=""
   [ "$spec" = "$agent" ] || model="${spec#*:}"
   command -v "$agent" >/dev/null 2>&1 || continue
-  name=$(pane_name "$agent" "$model" "" "$ws")
+  name=$(pane_name "$agent" "$model")
   start_pane "$name" "$agent" "$model"
   if [ "$agent" = agy ]; then
     confirm_agy_workspace "$name" >/dev/null 2>&1 &
