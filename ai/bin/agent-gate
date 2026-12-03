@@ -7,6 +7,8 @@
 # Usage: agent-gate [--client copilot|codex|claude|auto] [--event pre|stop|auto]
 set -euo pipefail
 
+SCRIPT_DIR=$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")" && pwd)
+
 client="auto"
 event="auto"
 while [ $# -gt 0 ]; do
@@ -61,11 +63,14 @@ if [ "$event" = auto ]; then
 fi
 
 if [ "$event" = stop ]; then
+  # Same precedence as below: the latest pane file wins over the environment;
+  # files without a workspace are from an older format.
   parent="${ASK_PARENT:-}"
-  pane_state=""
-  if [ -z "$parent" ] && [ -n "${HC_TERMINAL_ID:-}" ] && [ -f "$STATE_DIR/panes/${HC_TERMINAL_ID}.json" ]; then
-    pane_state="$STATE_DIR/panes/${HC_TERMINAL_ID}.json"
-    parent=$(jq -r '.parent // ""' "$pane_state" 2>/dev/null || true)
+  pane_state="$STATE_DIR/panes/${HC_TERMINAL_ID:-none}.json"
+  if [ -f "$pane_state" ] && jq -e '(.workspace // "") != ""' "$pane_state" >/dev/null 2>&1; then
+    parent=$(jq -r '.parent // ""' "$pane_state")
+  else
+    pane_state=""
   fi
   if [ -n "$parent" ]; then
     worker="${HC_TERMINAL_ID:-$client}"
@@ -76,8 +81,11 @@ if [ "$event" = stop ]; then
   exit 0
 fi
 
+# Codex rejects permissionDecision "allow": for it, allowing means staying silent
+# so its own sandbox and execpolicy still apply.
 emit_decision() {
   local decision="$1" reason="${2:-}"
+  [ "$client" = codex ] && [ "$decision" = allow ] && return 0
   if [ "$client" = copilot ]; then
     if [ -n "$reason" ]; then
       jq -n --arg d "$decision" --arg r "$reason" \
@@ -102,18 +110,26 @@ emit_decision() {
   fi
 }
 
-# Normalize tool name, shell command, and target file path across Claude/Codex/Copilot schemas.
+# Normalize tool name, shell command, and target paths across client schemas.
 tool=$(jq -r '.tool_name // .toolName // ""' <<<"$input")
-cmd=$(jq -r '
+args=$(jq -c '
   (.tool_input // .toolArgs // {}) as $a
-  | if ($a | type) == "string" then ($a | fromjson? // {}) else $a end
-  | .command // .cmd // ""
+  | if ($a | type) == "string" then ($a | fromjson? // {patch: $a}) else $a end
+  | if type == "object" then . else {} end
 ' <<<"$input")
-path=$(jq -r '
-  (.tool_input // .toolArgs // {}) as $a
-  | if ($a | type) == "string" then ($a | fromjson? // {}) else $a end
-  | .file_path // .path // .target_file // ""
-' <<<"$input")
+cmd=$(jq -r '.command // .cmd // "" | if type == "array" then join(" ") else tostring end' <<<"$args")
+path=$(jq -r '.file_path // .path // .target_file // "" | tostring' <<<"$args")
+patch=$(jq -r '.patch // .input // .command // "" | tostring' <<<"$args")
+# apply_patch carries its targets inside the patch text.
+patch_paths=""
+case "$patch" in
+*'*** Begin Patch'*)
+  patch_paths=$(printf '%s\n' "$patch" | sed -nE 's/^\*\*\* (Add File|Update File|Delete File|Move to): (.*)$/\2/p')
+  ;;
+esac
+cwd=$(jq -r '.cwd // ""' <<<"$input")
+[ -d "$cwd" ] || cwd="$PWD"
+cwd=$(cd "$cwd" && pwd -P)
 
 tool_lc=$(printf '%s' "$tool" | tr 'A-Z' 'a-z')
 
@@ -158,8 +174,39 @@ strip_safe_quotes() {
   ' <<<"$1"
 }
 
+# Is this one plain call of a coordination tool acceptable for this session?
+trusted_call() {
+  local bin="$1" sub="$2" arg="$3"
+  # Only the installed tools: another file with the same name is not trusted.
+  case "$bin" in
+  "$HOME/.local/bin/"* | "$SCRIPT_DIR/"*) bin="${bin##*/}" ;;
+  */*) return 1 ;;
+  esac
+  case "$bin" in
+  agent-quota | agents-index | privileged-request) return 0 ;;
+  orch) [ -z "$parent" ] ;;
+  ask)
+    case "$sub" in
+    --pending | --project) return 0 ;;
+    --reply) [ -z "$parent" ] || [ "$arg" = "$parent" ] ;;
+    # These run commands or rewrite branches; they are never pre-approved.
+    --verify | --land | --abort-worktree) return 1 ;;
+    *) [ -z "$parent" ] ;;
+    esac
+    ;;
+  hc)
+    case "$sub" in
+    ls | get) return 0 ;;
+    read | wait | events | templates | send) [ -z "$parent" ] ;;
+    *) return 1 ;;
+    esac
+    ;;
+  *) return 1 ;;
+  esac
+}
+
 is_safe_internal_cmd() {
-  local raw="$1" stripped first_line bin sub delim last_line ast
+  local raw="$1" stripped first_line bin sub arg delim end total ast
 
   # Prefer shfmt AST inspection when available (avoids regex/awk lexer pitfalls).
   if command -v shfmt >/dev/null 2>&1; then
@@ -170,21 +217,21 @@ is_safe_internal_cmd() {
       if jq -e '
         (.Stmts | length) == 1
         and .Stmts[0].Cmd.Type == "CallExpr"
+        and (.Stmts[0].Background != true)
+        and ((.Stmts[0].Cmd.Assigns // []) | length == 0)
         and ([.. | objects | select(.Type? == "CmdSubst" or .Type? == "ProcSubst")] | length) == 0
       ' >/dev/null 2>&1 <<<"$ast"; then
-        bin=$(jq -r '[.Stmts[0].Cmd.Args[0].Parts[]? | select(.Type == "Lit") | .Value] | join("")' <<<"$ast")
-        sub=$(jq -r '[.Stmts[0].Cmd.Args[1].Parts[]? | select(.Type == "Lit") | .Value] | join("")' <<<"$ast")
-        bin="${bin##*/}"
+        # Literal words only; anything expanded becomes "?" and matches nothing.
+        local word='def lit: if .Type == "Lit" or .Type == "SglQuoted" then .Value
+          elif .Type == "DblQuoted" then ([.Parts[]? | lit] | join("")) else "?" end;
+          [.Stmts[0].Cmd.Args[$i].Parts[]? | lit] | join("")'
+        bin=$(jq -r --argjson i 0 "$word" <<<"$ast")
+        sub=$(jq -r --argjson i 1 "$word" <<<"$ast")
+        arg=$(jq -r --argjson i 2 "$word" <<<"$ast")
         if jq -e '(.Stmts[0].Redirs // []) | length == 0' >/dev/null 2>&1 <<<"$ast"; then
-          case "$bin" in
-          ask | agent-quota | agents-index | orch | privileged-request) return 0 ;;
-          hc)
-            case "$sub" in
-            ls | get | read | send | wait | events | templates) return 0 ;;
-            esac
-            ;;
-          esac
-        elif [ "$bin" = "privileged-request" ] &&
+          trusted_call "$bin" "$sub" "$arg"
+          return
+        elif trusted_call "$bin" "" "" && [ "${bin##*/}" = "privileged-request" ] &&
           jq -e '(.Stmts[0].Redirs | length) == 1 and .Stmts[0].Redirs[0].Hdoc != null' >/dev/null 2>&1 <<<"$ast"; then
           return 0
         fi
@@ -195,44 +242,106 @@ is_safe_internal_cmd() {
 
   stripped=$(strip_safe_quotes "$raw")
 
-  # Allow multiline heredoc only for `privileged-request run ... <<DELIM ... DELIM`.
+  # Allow multiline heredoc only for `privileged-request run ... <<'DELIM'`
+  # where the first DELIM line is also the last line.
   if [[ "$stripped" == *$'\n'* ]]; then
     first_line="${stripped%%$'\n'*}"
-    if printf '%s' "$first_line" | grep -Eq '([;&|`]|[$][(]|[<>][(])'; then
+    if printf '%s' "$first_line" | grep -Eq '([;&|`>]|[$][(]|[<][(])'; then
       return 1
     fi
     read -r bin sub _ <<<"$first_line"
     [ "${bin##*/}" = "privileged-request" ] || return 1
-    if [[ "$raw" =~ \<\<-?[[:space:]]*[\'\"]?([A-Za-z_][A-Za-z0-9_]*)[\'\"]? ]]; then
-      delim="${BASH_REMATCH[1]}"
-      last_line=$(printf '%s\n' "$raw" | awk 'NF { line = $0 } END { print line }')
-      [ "$last_line" = "$delim" ] && return 0
-    fi
-    return 1
+    [[ "${raw%%$'\n'*}" =~ \<\<-?[[:space:]]*[\'\"]([A-Za-z_][A-Za-z0-9_]*)[\'\"][[:space:]]*$ ]] || return 1
+    delim="${BASH_REMATCH[1]}"
+    end=$(printf '%s\n' "$raw" | awk -v d="$delim" 'NR > 1 && $0 == d { print NR; exit }')
+    total=$(printf '%s\n' "$raw" | awk 'NF { n = NR } END { print n }')
+    [ -n "$end" ] && [ "$end" = "$total" ]
+    return
   fi
 
-  # Single-line command must not chain or substitute commands outside quotes.
-  if printf '%s' "$stripped" | grep -Eq '([;&|`]|[$][(]|[<>][(])'; then
+  # Single-line command must not chain, redirect or substitute outside quotes.
+  if printf '%s' "$stripped" | grep -Eq '([;&|`<>]|[$][(])'; then
     return 1
   fi
 
   read -r bin sub _ <<<"$stripped"
-  bin="${bin##*/}"
-  case "$bin" in
-  ask | agent-quota | agents-index | orch | privileged-request)
-    return 0
-    ;;
-  hc)
-    case "$sub" in
-    ls | get | read | send | wait | events | templates) return 0 ;;
-    *) return 1 ;;
-    esac
-    ;;
-  *)
-    return 1
-    ;;
-  esac
+  # The terminal id may be quoted, so take it from the unstripped command.
+  read -r _ _ arg _ <<<"$raw"
+  arg="${arg//[\"\']/}"
+  trusted_call "$bin" "$sub" "$arg"
 }
+
+# Physical path of a (possibly not yet existing) file, relative to the call cwd.
+canon() {
+  local p="$1" rest="" hops=0 link
+  case "$p" in
+  '~' | '~/'*) p="$HOME${p#\~}" ;;
+  '$HOME' | '$HOME/'*) p="$HOME${p#\$HOME}" ;;
+  '${HOME}' | '${HOME}/'*) p="$HOME${p#\$\{HOME\}}" ;;
+  esac
+  [[ "$p" == /* ]] || p="$cwd/$p"
+  while [ -L "$p" ] && [ "$hops" -lt 10 ]; do
+    link=$(readlink "$p")
+    [[ "$link" == /* ]] || link="$(dirname "$p")/$link"
+    p="$link"
+    hops=$((hops + 1))
+  done
+  while [ ! -d "$p" ]; do
+    rest="/$(basename "$p")$rest"
+    p=$(dirname "$p")
+  done
+  p=$(cd "$p" 2>/dev/null && pwd -P) || p=/
+  printf '%s%s' "${p%/}" "$rest"
+}
+
+within() {
+  case "$1/" in "$2"/*) ;; *) return 1 ;; esac
+  case "$1/" in */../*) return 1 ;; esac
+}
+
+# Git root of a path under $HOME (dot directories excluded: caches, tool state).
+other_project() {
+  local p="$1" home
+  home=$(cd "$HOME" && pwd -P)
+  within "$p" "$home" || return 1
+  case "${p#"$home"/}" in .*) return 1 ;; esac
+  within "$p" "$workspace" && return 1
+  while [ ! -d "$p" ]; do p=$(dirname "$p"); done
+  git -C "$p" rev-parse --show-toplevel 2>/dev/null
+}
+
+# Temp space and Claude Code's own scratch/memory: left to the client to approve.
+is_scratch() {
+  local d
+  for d in /tmp /private/tmp "${TMPDIR:-/tmp}" "${CLAUDE_CONFIG_DIR:-$HOME/.config/claude}/projects"; do
+    [ -d "$d" ] && within "$1" "$(cd "$d" && pwd -P)" && return 0
+  done
+  return 1
+}
+
+# --- Resolve delegation context ----------------------------------------------
+# The pane file written by the latest `ask` wins over the environment the pane
+# was started with. Files without a workspace are from an older format.
+parent="${ASK_PARENT:-}"
+readonly_mode="${ASK_READONLY:-0}"
+spec_files="${ASK_SPEC_FILES:-}"
+workspace="${ASK_WORKSPACE:-}"
+base_dir="${ASK_BASE:-}"
+pane_state="$STATE_DIR/panes/${HC_TERMINAL_ID:-none}.json"
+if [ -f "$pane_state" ] && jq -e '(.workspace // "") != ""' "$pane_state" >/dev/null 2>&1; then
+  parent=$(jq -r '.parent // ""' "$pane_state")
+  readonly_mode=$(jq -r 'if .readonly then "1" else "0" end' "$pane_state")
+  spec_files=$(jq -r '(.files // []) | join("\n")' "$pane_state")
+  workspace=$(jq -r '.workspace' "$pane_state")
+  base_dir=$(jq -r '.base // ""' "$pane_state")
+fi
+delegated=0
+[ -z "$parent$workspace" ] || delegated=1
+if [ "$delegated" = 1 ]; then
+  [ -n "$workspace" ] || workspace=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$cwd")
+  [ ! -d "$workspace" ] || workspace=$(cd "$workspace" && pwd -P)
+  [ -n "$base_dir" ] || base_dir="$workspace"
+fi
 
 # --- Rule 0: Trusted internal coordination tools (single, unchained command) --
 if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ] && is_safe_internal_cmd "$cmd"; then
@@ -243,7 +352,7 @@ fi
 # --- Rule 1: Hard boundaries (always enforced, orchestrated or not) ----------
 if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
   # Direct sudo is never allowed; must go through OS-native privileged-request.
-  if printf '%s' "$cmd" | grep -Eq '(^|[;&|(`[:space:]])sudo([[:space:]]|$)'; then
+  if printf '%s' "$cmd" | grep -Eq '(^|[;&|(`[:space:]])([^[:space:];&|]*/)?sudo([[:space:]]|$)'; then
     emit_decision "deny" 'Never run sudo directly. Declare sudo need at task start and use: privileged-request run "reason and rollback"'
     exit 0
   fi
@@ -255,20 +364,67 @@ if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
   fi
 fi
 
-# --- Resolve delegation context (env var or per-pane state written by ask) ---
-parent="${ASK_PARENT:-}"
-readonly_mode="${ASK_READONLY:-0}"
-spec_files="${ASK_SPEC_FILES:-}"
+# Not a delegated session: do not interfere beyond hard boundaries above.
+[ "$delegated" = 1 ] || exit 0
 
-if [ -z "$parent" ] && [ -n "${HC_TERMINAL_ID:-}" ] && [ -f "$STATE_DIR/panes/${HC_TERMINAL_ID}.json" ]; then
-  pane_state="$STATE_DIR/panes/${HC_TERMINAL_ID}.json"
-  parent=$(jq -r '.parent // ""' "$pane_state" 2>/dev/null || true)
-  [ "$readonly_mode" = 1 ] || readonly_mode=$(jq -r 'if .readonly then "1" else "0" end' "$pane_state" 2>/dev/null || echo 0)
-  [ -n "$spec_files" ] || spec_files=$(jq -r '(.files // []) | join("\n")' "$pane_state" 2>/dev/null || true)
+# --- Rule: Workers never approve, delegate or drive other terminals ----------
+if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
+  stripped=$(strip_safe_quotes "$cmd")
+  if printf '%s' "$stripped" | grep -Eq '(^|[;&|(`{])[[:space:]]*((env|command|exec|nohup|time|xargs|timeout[[:space:]]+[^[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:];&|]*/)?(orch([[:space:]]|$)|ask[[:space:]]|hc[[:space:]]+(send|keys|run|exec|file|kill|rm|interrupt|label|put|attach|server|machine|connect))'; then
+    emit_decision "deny" "Delegated workers cannot approve requests, start agents or drive other terminals. Only: ask --reply $parent '<report>'."
+    exit 0
+  fi
 fi
 
-# Not a delegated session: do not interfere beyond hard boundaries above.
-[ -n "$parent" ] || exit 0
+if [ "$is_shell_tool" = 1 ] && [[ "$cmd" == *"$STATE_DIR"* || "$cmd" == *state/agent-gate* ]]; then
+  emit_decision "deny" "Delegated workers cannot touch the permission gate state."
+  exit 0
+fi
+
+# --- Rule: Project boundary ---------------------------------------------------
+targets="$patch_paths"
+[ -z "$path" ] || targets="$path"$'\n'"$targets"
+within "$cwd" "$workspace" || {
+  emit_decision "deny" "Project boundary: working directory '$cwd' is outside '$workspace'."
+  exit 0
+}
+
+if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
+  # Leaving the project with cd / git -C.
+  while read -r target; do
+    [ -n "$target" ] || continue
+    target="${target##*[[:space:]]}"
+    target="${target//[\"\']/}"
+    [ "$target" != - ] || continue
+    if ! within "$(canon "$target")" "$workspace"; then
+      emit_decision "deny" "Project boundary: '$target' is outside '$workspace'."
+      exit 0
+    fi
+  done < <(printf '%s\n' "$cmd" | grep -Eo '(^|[;&|(])[[:space:]]*(cd|pushd|git[[:space:]]+-C)[[:space:]]+[^[:space:];&|)]+' || true)
+  # Naming a path that belongs to another project.
+  while read -r target; do
+    [ -n "$target" ] || continue
+    if repo=$(other_project "$(canon "$target")"); then
+      emit_decision "deny" "Project boundary: '$target' belongs to another project ($repo)."
+      exit 0
+    fi
+  done < <(printf '%s\n' "$cmd" | tr ' \t"'\''=<>;|&()' '\n' | grep -E '^(/|~/|\$HOME/|\$\{HOME\}/|\.\./)' || true)
+fi
+
+if [ "$is_shell_tool" = 0 ]; then
+  while IFS= read -r target; do
+    [ -n "$target" ] || continue
+    resolved=$(canon "$target")
+    if repo=$(other_project "$resolved"); then
+      emit_decision "deny" "Project boundary: '$target' belongs to another project ($repo)."
+      exit 0
+    fi
+    if [ "$is_write_tool" = 1 ] && ! within "$resolved" "$workspace" && ! is_scratch "$resolved"; then
+      emit_decision "deny" "Project boundary: cannot write '$target' outside '$workspace'."
+      exit 0
+    fi
+  done <<<"$targets"
+fi
 
 # --- Rule 2: Read-only spec enforcement --------------------------------------
 if [ "$readonly_mode" = 1 ] && [ "$is_write_tool" = 1 ]; then
@@ -283,7 +439,7 @@ reason_tag=""
 if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
   # Escalate git push (allowed if orchestrator approves), destructive git ops,
   # rm -rf, and network-mutating commands.
-  if printf '%s' "$cmd" | grep -Eq '(^|[;&|(`[:space:]])git[[:space:]]+(push|reset[[:space:]]+--hard|clean[[:space:]]+-[a-zA-Z]*f|branch[[:space:]]+-D|checkout[[:space:]]+--[[:space:]]+\.)'; then
+  if printf '%s' "$cmd" | grep -Eq '(^|[;&|(`[:space:]])git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+|[[:space:]]+--[^[:space:]]+)*[[:space:]]+(push|reset[[:space:]]+--hard|clean[[:space:]]+-[a-zA-Z]*f|branch[[:space:]]+-D|checkout[[:space:]]+--[[:space:]]+\.)'; then
     needs_review=1
     reason_tag="git-write"
   elif printf '%s' "$cmd" | grep -Eq '(^|[;&|(`[:space:]])rm[[:space:]]+-[a-zA-Z]*r'; then
@@ -295,42 +451,61 @@ if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
   fi
 fi
 
-if [ "$is_write_tool" = 1 ] && [ -n "$path" ]; then
-  base=$(basename "$path")
-  case "$base" in
-  .env | .env.* | *secret* | *credential*)
-    needs_review=1
-    reason_tag="sensitive-file"
-    ;;
-  esac
-  if [ "$needs_review" = 0 ] && [ -n "$spec_files" ]; then
+if [ "$is_write_tool" = 1 ]; then
+  while IFS= read -r target; do
+    [ -n "$target" ] || continue
+    resolved=$(canon "$target")
+    case "$(basename "$resolved")" in
+    .env | .env.* | *secret* | *credential*)
+      needs_review=1
+      reason_tag="sensitive-file"
+      path="$target"
+      break
+      ;;
+    esac
+    [ -n "$spec_files" ] || continue
     in_scope=0
     while IFS= read -r allowed; do
       [ -n "$allowed" ] || continue
-      case "$path" in
-      "$allowed" | */"$allowed" | "$allowed"/*) in_scope=1; break ;;
-      esac
+      for root in "$workspace" "$base_dir"; do
+        full="$allowed"
+        [[ "$full" == /* ]] || full="$root/${allowed#./}"
+        if within "$resolved" "${full%/}"; then in_scope=1; fi
+      done
     done <<<"$spec_files"
     if [ "$in_scope" = 0 ]; then
       needs_review=1
       reason_tag="out-of-spec-write"
+      path="$target"
+      break
     fi
-  fi
+  done <<<"$targets"
 fi
 
-# Routine in-scope operations pass without bothering the orchestrator.
+# Routine calls: approve in-project file edits; leave everything else (shell
+# commands, reads, MCP tools) to the client's own approval and sandbox.
 if [ "$needs_review" = 0 ]; then
-  emit_decision "allow"
+  while IFS= read -r target; do
+    [ -z "$target" ] || within "$(canon "$target")" "$workspace" || exit 0
+  done <<<"$targets"
+  if [ "$is_write_tool" = 1 ] && [ -n "${targets//[[:space:]]/}" ]; then
+    emit_decision "allow"
+  fi
   exit 0
 fi
 
 # --- Rule 4: Escalate to orchestrator over Herdr + decision file -------------
+if [ -z "$parent" ]; then
+  emit_decision "deny" "$reason_tag needs review and this run has no orchestrator."
+  exit 0
+fi
 mkdir -p "$STATE_DIR/requests"
 req_id="req-$(date +%s)-$$-$RANDOM"
 req_file="$STATE_DIR/requests/${req_id}.req.json"
 dec_file="$STATE_DIR/requests/${req_id}.decision.json"
 worker="${HC_TERMINAL_ID:-$client}"
 summary="${cmd:-$path}"
+[ "$is_shell_tool" = 1 ] || summary="${path:-$tool}"
 [ -n "$summary" ] || summary="$tool"
 # Keep the Herdr notification compact (single line, max 200 chars).
 summary_one=$(printf '%s' "$summary" | tr '\n\r\t' '   ' | cut -c1-200)
@@ -342,10 +517,11 @@ jq -n \
   --arg client "$client" \
   --arg tool "$tool" \
   --arg tag "$reason_tag" \
-  --arg cmd "$cmd" \
+  --arg cmd "$([ "$is_shell_tool" = 1 ] && printf '%s' "$cmd")" \
   --arg path "$path" \
-  --arg cwd "$PWD" \
-  '{id: $id, worker: $worker, parent: $parent, client: $client, tool: $tool, tag: $tag, command: $cmd, path: $path, cwd: $cwd}' \
+  --arg cwd "$cwd" \
+  --arg project "$workspace" \
+  '{project: $project, id: $id, worker: $worker, parent: $parent, client: $client, tool: $tool, tag: $tag, command: $cmd, path: $path, cwd: $cwd}' \
   >"$req_file"
 
 trap 'rm -f "$req_file" "$dec_file"' EXIT

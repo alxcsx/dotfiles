@@ -33,6 +33,11 @@ tests and troubleshoots; do not spend credits on it.
   `omp`.
 - Keep context small: one task per session (`/clear` between tasks), and do not
   paste logs or file dumps into a session; send a path.
+- Repository boundary: each agent lives in the repository/workspace where it was
+  started. Read and edit only that repository and the files named in its task spec.
+  Never switch to another repository, infer a sibling checkout, or write in an
+  unrelated workspace. Stop and ask the orchestrator to delegate the task to the
+  correct repository instead.
 - Never run `sudo` directly. Warn the user at the start of the task whenever
   elevation will be needed (or pass `ask --sudo "<reason>"` / set `needs_sudo`
   in `--spec`). Submit one reviewed, idempotent script with
@@ -73,12 +78,18 @@ Avoid `omp:beam-free` (400 errors, corrupted paths), `omp:mimo-v2.6-flash`, and 
   `orch omp:deepseek-v4.1-flash omp:deepseek-v4-pro agy:hydrogen agy:argon`.
 - `ask <agent> --spec <file.json>` is optional, for tasks that need exact
   acceptance commands (`agents/task.schema.json`).
-- Permission review: `codex` and `copilot` run sandboxed with `agent-gate`.
-  When a delegated worker requests a sensitive action (including `git push`,
-  destructive git ops, recursive `rm`, or out-of-spec writes), the orchestrator
-  receives `PERM_REQUEST(<id>) ...`. Review it and run `ask --allow <id>` or
-  `ask --deny <id> "<reason>"` (`ask --pending` lists open requests). `sudo`
-  cannot be approved by an orchestrator and always requires `privileged-request`.
+- Project scope: the project is the git root of the current directory. `ask`
+  only reaches panes working in that project (starting one if needed);
+  `ask --project` shows it and its live agents.
+- Permission review: `agent-gate` hooks `codex`, `claude` and `copilot`. Delegated workers
+  may edit inside the project (and the spec's `files`), may not touch other
+  projects, start agents or drive other terminals; they only `ask --reply`.
+  `git push`, destructive git ops, recursive `rm`, network commands, secret
+  files and out-of-spec writes send `PERM_REQUEST(<id>) ...` to the
+  orchestrator, who answers `ask --allow <id>` or `ask --deny <id> "<reason>"`
+  (`ask --pending` lists them). `claude` and `codex` stop being workers when
+  their turn ends; others stay one until `ask --release <terminal>`. `sudo` always requires `privileged-request`.
+  The gate is a guardrail on tool calls, not a sandbox.
 - `ask --headless <agent> "<task>"` is ONLY for when `HC_TERMINAL_ID` is unset (outside Herdr); do not use it for orchestration, because headless runs bypass Herdr and will not appear in Herdr.
 - `agent-quota` shows status, a routing recommendation, and known reset countdowns.
   OMP is live from `omp usage`. For other subscription agents, copy the reset timestamp

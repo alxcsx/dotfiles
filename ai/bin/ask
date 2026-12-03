@@ -4,7 +4,9 @@
 #   ask --reply <terminal> <text...>                     answer whoever delegated to you
 #   ask --allow <req-id> [reason...]                     approve a PERM_REQUEST from agent-gate
 #   ask --deny <req-id> [reason...]                      deny a PERM_REQUEST from agent-gate
-#   ask --pending                                        list pending permission requests
+#   ask --pending                                        list this project's permission requests
+#   ask --project                                        show this project and its live agents
+#   ask --release <terminal>                             stop treating a pane as a delegated worker
 #   ask --verify <spec.json> [workdir]                   run spec accept[] commands deterministically
 #   ask --land <worktree-path>                           rebase (or merge) worktree onto base branch and remove it
 #   ask --abort-worktree <worktree-path>                 discard a worktree and its branch
@@ -20,7 +22,7 @@ SCRIPT_DIR=$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
 GATE_DIR="${AGENT_GATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-gate}"
 
 usage() {
-  sed -n '2,13s/^# \{0,1\}//p' "$0" >&2
+  sed -n '2,15s/^# \{0,1\}//p' "$0" >&2
   exit 2
 }
 
@@ -39,39 +41,67 @@ self_name() {
   [ -n "$name" ] && printf '%s' "$name" || printf '%s' "$HC_TERMINAL_ID"
 }
 
-# This workspace's pane for the agent (and model/effort), else one named after it,
-# else (no model/effort given) any live terminal running it.
+# True when a terminal is on this machine and working in this project.
+in_project() {
+  case "$1" in */*) return 1 ;; esac
+  [ "$(hc_get_field "$1" state)" = live ] || return 1
+  [ "$(terminal_project "$1" || true)" = "$(project_root)" ]
+}
+
+# Addresses of live local terminals running an agent (any agent if empty).
+live_agents() {
+  hc ls --json 2>/dev/null |
+    jq -r --arg agent "${1:-}" --arg self "${HC_TERMINAL_ID:-}" '
+      .terminals[]
+      | select(.state == "live" and (.address | contains("/") | not))
+      | select($agent == "" or .agent == $agent)
+      | select(.address != $self)
+      | .address
+    ' 2>/dev/null || true
+}
+
+# This project's pane for the agent (and model/effort), else (no model/effort
+# given) any live terminal running it in this project. Never another project's.
 find_terminal() {
-  local name agent
-  for name in "$(pane_name "$1" "${2:-}" "${3:-}")" "$1"; do
-    if [ "$name" = "$1" ] && { [ -n "${2:-}" ] || [ -n "${3:-}" ]; }; then
-      continue
-    fi
-    if [ "$(hc_get_field "$name" state)" = live ]; then
-      echo "$name"
+  local name t
+  name=$(pane_name "$1" "${2:-}" "${3:-}")
+  if [ "$(hc_get_field "$name" address)" != "${HC_TERMINAL_ID:-}" ] && in_project "$name"; then
+    echo "$name"
+    return
+  fi
+  [ -z "${2:-}" ] && [ -z "${3:-}" ] || return 0
+  for t in $(live_agents "$(herdr_agent "$1")"); do
+    if in_project "$t"; then
+      echo "$t"
       return
     fi
   done
-  [ -z "${2:-}" ] && [ -z "${3:-}" ] || return 0
-  agent=$(herdr_agent "$1")
-  if command -v jq >/dev/null 2>&1; then
-    hc ls --json 2>/dev/null | jq -r --arg a "$agent" --arg self "${HC_TERMINAL_ID:-}" \
-      '[.terminals[]? | select(.agent == $a and .state == "live" and .address != $self) | .address][0] // empty' 2>/dev/null || true
-  else
-    hc ls --json 2>/dev/null | tr '{' '\n' |
-      grep "\"agent\":\"$agent\"" | grep '"state":"live"' |
-      grep -v "\"address\":\"${HC_TERMINAL_ID:-}\"" |
-      sed -n 's/.*"address":"\([^"]*\)".*/\1/p' | head -n1 || true
-  fi
+}
+
+show_project() {
+  local t
+  echo "project: $(project_root)"
+  command -v hc >/dev/null 2>&1 || return 0
+  for t in $(live_agents); do
+    in_project "$t" || continue
+    hc get "$t" --json | jq -r 'select((.agent // .status.app // "") | IN("", "zsh", "bash") | not)
+      | "\(.address)\t\(.agent // .status.app)\t\(.name // "-")\t\(.status.state // "-")"' 2>/dev/null || true
+  done
 }
 
 # Write a decision for a pending agent-gate permission request atomically.
 write_gate_decision() {
   local decision="$1" req_id="$2" reason="${3:-}"
   command -v jq >/dev/null 2>&1 || { echo "ask: --$decision needs jq" >&2; exit 1; }
-  local req_dir="$GATE_DIR/requests"
-  if [ ! -f "$req_dir/${req_id}.req.json" ]; then
+  local req_dir="$GATE_DIR/requests" owner
+  if [[ "$req_id" == */* ]] || [ ! -f "$req_dir/${req_id}.req.json" ]; then
     echo "ask: no pending request '$req_id' in $req_dir" >&2
+    exit 1
+  fi
+  # Inside Herdr only the delegating terminal may decide; a person outside may.
+  owner=$(jq -r '.parent // ""' "$req_dir/${req_id}.req.json")
+  if [ -n "${HC_TERMINAL_ID:-}" ] && [ "$HC_TERMINAL_ID" != "$owner" ]; then
+    echo "ask: request '$req_id' belongs to orchestrator '$owner', not '$HC_TERMINAL_ID'" >&2
     exit 1
   fi
   local tmp="$req_dir/.${req_id}.decision.$$.tmp"
@@ -80,17 +110,19 @@ write_gate_decision() {
   echo "$decision $req_id${reason:+ ($reason)}"
 }
 
+# Requests addressed to this terminal, plus any from this repository (including
+# its worktrees).
 list_pending_requests() {
-  local req_dir="$GATE_DIR/requests" f found=0
-  [ -d "$req_dir" ] || { echo "no pending permission requests"; return 0; }
+  local req_dir="$GATE_DIR/requests" f project found=0 key
+  command -v jq >/dev/null 2>&1 || { echo "ask: --pending needs jq" >&2; exit 1; }
+  key=$(project_key)
   for f in "$req_dir"/*.req.json; do
     [ -f "$f" ] || continue
+    project=$(jq -r '.project // ""' "$f")
+    [ "$(jq -r '.parent // ""' "$f")" = "${HC_TERMINAL_ID:-none}" ] ||
+      [ -z "$project" ] || [ "$(project_key "$project")" = "$key" ] || continue
     found=1
-    if command -v jq >/dev/null 2>&1; then
-      jq -r '"\(.id)\t[\(.tag)]\t\(.worker) (\(.client) \(.tool)): \(.command // .path)"' "$f"
-    else
-      basename "$f" .req.json
-    fi
+    jq -r '"\(.id)\t[\(.tag)]\t\(.worker) (\(.client) \(.tool)): \(if (.command // "") != "" then .command else .path end)"' "$f"
   done
   [ "$found" = 1 ] || echo "no pending permission requests"
 }
@@ -98,22 +130,19 @@ list_pending_requests() {
 # Persist delegation context for a pane so agent-gate works even on panes
 # started earlier by `orch`.
 write_pane_context() {
-  local target="$1" spec_file="${2:-}"
-  command -v jq >/dev/null 2>&1 || return 0
-  local target_id
-  target_id=$(hc_get_field "$target" address)
-  [ -n "$target_id" ] || return 0
+  local target="$1" spec_file="${2:-}" target_id files='[]' readonly=false
+  command -v jq >/dev/null 2>&1 || { echo "ask: delegation needs jq" >&2; exit 1; }
+  target_id=$(hc get "$target" --json | jq -r '.address // empty')
+  [ -n "$target_id" ] || { echo "ask: cannot resolve terminal '$target'" >&2; exit 1; }
+  if [ -n "$spec_file" ]; then
+    files=$(jq -c '.files // []' "$spec_file")
+    [ "$files" != '[]' ] || readonly=true
+  fi
   mkdir -p "$GATE_DIR/panes"
   local tmp="$GATE_DIR/panes/.${target_id}.$$.tmp"
-  if [ -n "$spec_file" ] && [ -f "$spec_file" ]; then
-    jq --arg parent "$HC_TERMINAL_ID" '{
-      parent: $parent,
-      readonly: (((.files // []) | length) == 0),
-      files: (.files // [])
-    }' "$spec_file" >"$tmp"
-  else
-    jq -n --arg parent "$HC_TERMINAL_ID" '{parent: $parent, readonly: false, files: []}' >"$tmp"
-  fi
+  jq -n --arg parent "$HC_TERMINAL_ID" --arg workspace "$(project_root)" --arg base "$(pwd -P)" \
+    --argjson readonly "$readonly" --argjson files "$files" \
+    '{parent: $parent, workspace: $workspace, base: $base, readonly: $readonly, files: $files}' >"$tmp"
   mv "$tmp" "$GATE_DIR/panes/${target_id}.json"
 }
 
@@ -128,15 +157,23 @@ render_spec() {
   else
     jq -e '
       type == "object"
+      and ((keys - ["goal","workspace","context","files","accept","effort","needs_sudo","sudo_reason","report_max_lines"]) | length == 0)
       and (.goal | type == "string" and length > 0)
+      and ((.workspace // "") | type == "string")
       and (.accept | type == "array" and length > 0 and all(type == "string" and length > 0))
-      and ((.context // []) | type == "array")
-      and ((.files // []) | type == "array")
-      and ((.report_max_lines // 15) | type == "number")
+      and ((.context // []) | type == "array" and all(type == "string"))
+      and ((.files // []) | type == "array" and all(type == "string"))
+      and ((.report_max_lines // 15) | type == "number" and . >= 1 and (floor == .))
       and ((.needs_sudo // false) | type == "boolean")
       and ((.sudo_reason // "") | type == "string")
     ' "$file" >/dev/null 2>&1 ||
       { echo "ask: invalid spec '$file': need goal and a non-empty accept[] of commands (agents/task.schema.json)" >&2; exit 1; }
+  fi
+  local wanted
+  wanted=$(jq -r '.workspace // empty' "$file")
+  if [ -n "$wanted" ] && [ "$(project_key "$wanted")" != "$(project_key)" ]; then
+    echo "ask: spec is for project '$wanted' but this is '$(project_root)'; run ask from there" >&2
+    exit 1
   fi
   jq -r --arg reply "$reply" '
     (.report_max_lines // 15) as $n
@@ -224,13 +261,16 @@ abort_worktree() {
 build_task() {
   local reply="$1" sudo_note="$2"
   shift 2
-  local prefix=""
+  local prefix="" workspace rendered
+  workspace=$(project_root)
+  prefix="REPOSITORY BOUNDARY: Operate only in $workspace. Never read, write, inspect, or change repositories outside this workspace. If the task points elsewhere, stop and ask the orchestrator to delegate it in the correct repository."$'\n'
   if [ -n "$sudo_note" ]; then
-    prefix="SUDO NOTICE: This task may require elevated privileges ($sudo_note). Warn the user up front before running privileged steps, never invoke sudo directly, and batch root commands into one \`privileged-request run \"reason and rollback\"\` call."$'\n'
+    prefix+="SUDO NOTICE: This task may require elevated privileges ($sudo_note). Warn the user up front before running privileged steps, never invoke sudo directly, and batch root commands into one \`privileged-request run \"reason and rollback\"\` call."$'\n'
   fi
   if [ "${1:-}" = --spec ]; then
     [ -n "${2:-}" ] || usage
-    printf '%s%s' "$prefix" "$(render_spec "$2" "$reply")"
+    rendered=$(render_spec "$2" "$reply") || exit 1
+    printf '%s%s' "$prefix" "$rendered"
   else
     printf '%s%s\n%s' "$prefix" "$*" "${reply//@N@/15}"
   fi
@@ -267,6 +307,9 @@ while [ $# -gt 0 ]; do
     need_hc
     target="$2"
     shift 2
+    # Worktrees of one repository count as the same project here.
+    dir=$(hc get "$target" --json 2>/dev/null | jq -r '.foreground.cwd // .cwd // empty')
+    [[ "$target" != */* ]] && [ -n "$dir" ] && [ "$(project_key "$dir")" = "$(project_key)" ] || { echo "ask: '$target' is not in project '$(project_root)'" >&2; exit 1; }
     exec hc send "$target" "REPORT($(self_name)): $*"
     ;;
   --allow)
@@ -285,6 +328,19 @@ while [ $# -gt 0 ]; do
     ;;
   --pending)
     list_pending_requests
+    exit 0
+    ;;
+  --project)
+    show_project
+    exit 0
+    ;;
+  --release)
+    [ $# -ge 2 ] || usage
+    if [ "${HC_TERMINAL_ID:-}" = "$2" ] || [[ "$2" == */* ]]; then
+      echo "ask: a pane cannot release itself" >&2
+      exit 1
+    fi
+    rm -f "$GATE_DIR/panes/$2.json"
     exit 0
     ;;
   --verify)
@@ -370,11 +426,15 @@ if [ "$agent" = omp ] && [[ "$model" == local-* || "$model" == llamacpp/* ]]; th
 fi
 
 # Use an isolated git worktree when requested for write tasks.
-workdir="$PWD"
 wt_path=""
 if [ "$worktree" = 1 ] && [ "$spec_readonly" = 0 ]; then
+  if [ -n "$spec_file" ]; then
+    spec_file="$(cd "$(dirname "$spec_file")" && pwd -P)/$(basename "$spec_file")"
+    set -- --spec "$spec_file"
+  fi
   wt_path=$(create_worktree "$agent")
-  workdir="$wt_path"
+  # From here on the worktree is the project: pane, context and boundary.
+  cd "$wt_path"
   echo "ask: created worktree $wt_path (land with: ask --land $wt_path)" >&2
 fi
 
@@ -385,6 +445,10 @@ if [ "$headless" = 1 ]; then
 
   # Propagate delegation context to agent-gate in headless runs too.
   [ -n "${HC_TERMINAL_ID:-}" ] && export ASK_PARENT="$HC_TERMINAL_ID"
+  ASK_WORKSPACE=$(project_root)
+  ASK_BASE=$(pwd -P)
+  export ASK_WORKSPACE ASK_BASE
+  unset ASK_SPEC_FILES
   export ASK_READONLY="$spec_readonly"
   if [ -n "$spec_file" ] && [ -f "$spec_file" ] && command -v jq >/dev/null 2>&1; then
     ASK_SPEC_FILES=$(jq -r '(.files // []) | join("\n")' "$spec_file" 2>/dev/null || true)
@@ -436,25 +500,37 @@ if [ "$headless" = 1 ]; then
   allow_setuid=0
   [ -n "$effective_sudo" ] && allow_setuid=1
   rc=0
-  (cd "$workdir" && exec_with_no_new_privs "$allow_setuid" "${argv[@]}") || rc=$?
+  (exec_with_no_new_privs "$allow_setuid" "${argv[@]}") || rc=$?
   if [ -n "$spec_file" ] && [ -f "$spec_file" ]; then
     echo "--- deterministic acceptance verification ---"
-    verify_spec_accept "$spec_file" "$workdir" || rc=$?
+    verify_spec_accept "$spec_file" "$PWD" || rc=$?
   fi
   exit "$rc"
 fi
 
 need_hc
 
+ws=$(basename "$(project_root)" | tr -c 'A-Za-z0-9_\n-' '-')
+# Build (and validate) the task before any pane is started or relabelled.
+# Agents with native Stop hooks (claude, codex) report automatically on turn end.
+case "$agent" in
+claude | codex) reply_instr="" ;;
+*) reply_instr="When finished, reply by running: ask --reply $HC_TERMINAL_ID '<at most @N@ lines, or a .agents/handoff/ path>'" ;;
+esac
+task=$(build_task "$reply_instr" "$sudo_reason" "$@")
 target=$(find_terminal "$agent" "$model" "$effort")
 if [ -z "$target" ]; then
   target=$(pane_name "$agent" "$model" "$effort")
+  if hc get "$target" >/dev/null 2>&1; then
+    echo "ask: terminal '$target' exists but is not working in $(project_root); check it with hc get" >&2
+    exit 1
+  fi
   argv=("$(command -v "$agent")")
   append_model_args "$agent" "$model" "$effort"
   append_effort_args "$agent" "$effort"
   append_permission_args "$agent" interactive ""
   build_clean_env
-  hc run --bg --outlive-parent --name "$target" --cwd "$workdir" env "ASK_PARENT=$HC_TERMINAL_ID" "${clean_env_args[@]}" "${argv[@]}" >/dev/null
+  hc run --bg --outlive-parent --name "$target" --cwd "$PWD" env "ASK_PARENT=$HC_TERMINAL_ID" "ASK_WORKSPACE=$(project_root)" "${clean_env_args[@]}" "${argv[@]}" >/dev/null
   # A send during boot can be dropped.
   hc wait "$target" >/dev/null
   if command -v herdr-app >/dev/null 2>&1 && herdr-app status >/dev/null 2>&1; then
@@ -463,12 +539,7 @@ if [ -z "$target" ]; then
   fi
 fi
 
+label_pane "$target" "$agent" "$model" "$effort" "$ws" "$HC_TERMINAL_ID"
 write_pane_context "$target" "$spec_file"
-# Agents with native Stop hooks (claude, codex) report automatically on turn end.
-case "$agent" in
-claude | codex) reply_instr="" ;;
-*) reply_instr="When finished, reply by running: ask --reply $HC_TERMINAL_ID '<at most @N@ lines, or a .agents/handoff/ path>'" ;;
-esac
-task=$(build_task "$reply_instr" "$sudo_reason" "$@")
 hc send "$target" "$task"
 echo "sent to $target; the reply will arrive as REPORT(...)"

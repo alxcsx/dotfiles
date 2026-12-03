@@ -2,33 +2,44 @@
 # Codex's workspace-write sandbox (e.g. talking to Herdr daemon or reading/writing
 # XDG state) without prompting the user on every invocation.
 
+# An "allow" rule runs outside the sandbox, so only replies and read-only views
+# are listed. Delegating (`ask <agent>`), `orch` and `hc send` go through
+# Codex's normal approval; permission decisions always prompt.
 prefix_rule(
-    pattern = ["ask"],
+    pattern = ["ask", ["--reply", "--pending", "--project"]],
     decision = "allow",
-    justification = "Internal agent delegation, replies, and permission-gate decisions",
+    justification = "Report to the orchestrator (ask enforces the same project) and read-only views",
     match = [
         "ask --reply t72 done",
         "ask --pending",
-        "ask --allow req-123 ok",
-        "ask --deny req-123 no",
-        "ask omp:deepseek-v4.1-flash check status",
+        "ask --project",
+    ],
+    not_match = [
+        "ask --headless codex task",
     ],
 )
 
 prefix_rule(
-    pattern = ["hc", ["ls", "get", "read", "send", "wait", "events", "templates"]],
+    pattern = ["ask", ["--allow", "--deny", "--release"]],
+    decision = "prompt",
+    justification = "Permission decisions are reviewed",
+    match = [
+        "ask --allow req-123 ok",
+        "ask --deny req-123 no",
+    ],
+)
+
+prefix_rule(
+    pattern = ["hc", ["ls", "get"]],
     decision = "allow",
-    justification = "Read-only and messaging Herdr commands (excludes arbitrary hc run/exec/file)",
+    justification = "List terminals",
     match = [
         "hc ls --json",
         "hc get t72 --json",
-        "hc read agy --lines 30",
-        "hc send t72 hello",
-        "hc wait t72",
     ],
     not_match = [
+        "hc send t72 hello",
         "hc run bash",
-        "hc exec uname",
         "hc kill t72",
     ],
 )
@@ -50,16 +61,6 @@ prefix_rule(
     match = [
         "agents-index",
         "agents-index /tmp/repo",
-    ],
-)
-
-prefix_rule(
-    pattern = ["orch"],
-    decision = "allow",
-    justification = "Launch agent panes in Herdr",
-    match = [
-        "orch",
-        "orch omp:deepseek-v4.1-flash agy:hydrogen",
     ],
 )
 
