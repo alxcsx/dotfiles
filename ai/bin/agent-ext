@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""List and toggle skills, extensions, plugins and MCP servers of every harness.
+
+  agent-ext list [--json]
+  agent-ext enable|disable <harness:kind:name>     for people; agent-gate denies agents
+  agent-ext overlay <kind:name>...                 omp config overlay with more disabled
+
+Toggles apply to new sessions. They are written to this repository where the
+installer would otherwise undo them. Safety hooks are listed but locked.
+~tok estimates what the names and descriptions add to a session's context.
+"""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HOME = Path.home()
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
+STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state")
+REPO = Path(os.environ.get("AGENT_EXT_REPO") or Path(__file__).resolve().parent.parent)
+OMP_HOME = Path(os.environ.get("OMP_AGENT_DIR") or HOME / ".omp/agent")
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or CONFIG / "claude")
+OMP_CONFIG = REPO / "omp/config.yml"
+LOCKED = {"omp:extension-module:agent-gate", "omp:extension-module:herdr-omp-agent-state"}
+
+
+def die(message):
+    sys.exit(f"agent-ext: {message}")
+
+
+def run(*argv):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return subprocess.CompletedProcess(argv, 1, "", str(error))
+
+
+def load(text, fallback):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return fallback
+
+
+def read(path):
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def item(harness, kind, name, enabled, detail="", tokens=0):
+    ident = f"{harness}:{kind}:{name}"
+    return {
+        "id": ident, "harness": harness, "kind": kind, "name": name, "enabled": enabled,
+        "locked": kind == "hook" or ident in LOCKED, "detail": detail, "tokens": tokens,
+    }  # fmt: skip
+
+
+def skill_meta(path):
+    """(name, description) from a SKILL.md front matter."""
+    front = re.match(r"---\n(.*?)\n---", read(path), re.DOTALL)
+    text = front[1] if front else ""
+    name = re.search(r"^name:\s*(.+)$", text, re.MULTILINE)
+    description = re.search(r"^description:\s*(.+(?:\n[ \t]+.+)*)", text, re.MULTILINE)
+    return (name[1].strip().strip("\"'") if name else path.parent.name,
+            " ".join(description[1].split()) if description else "")  # fmt: skip
+
+
+def skill_tokens(folder):
+    return sum(len(" ".join(skill_meta(p))) for p in Path(folder).glob("**/SKILL.md")) // 4
+
+
+def omp_disabled(text=None):
+    text = read(OMP_CONFIG) if text is None else text
+    block = re.search(r"^disabledExtensions:[ \t]*\n((?:[ \t]+-[^\n]*\n?)*)", text, re.MULTILINE)
+    return [line.split("-", 1)[1].strip().strip("\"'") for line in block[1].splitlines()] if block else []
+
+
+def write_omp_disabled(entries):
+    """Rewrite only that list, so the rest of the file keeps its comments."""
+    text = read(OMP_CONFIG)
+    block = "disabledExtensions:" + ("\n" + "".join(f"  - {e}\n" for e in entries) if entries else " []\n")
+    pattern = r"^disabledExtensions:[ \t]*(?:\[\])?[ \t]*\n?(?:[ \t]+-[^\n]*\n?)*"
+    new, count = re.subn(pattern, lambda _: block, text, count=1, flags=re.MULTILINE)
+    OMP_CONFIG.write_text(new if count else text.rstrip("\n") + "\n" + block)
+
+
+def omp_items():
+    off = set(omp_disabled())
+    found = []
+    for path in sorted((OMP_HOME / "extensions").glob("*.ts")):
+        found.append(item("omp", "extension-module", path.stem, f"extension-module:{path.stem}" not in off))
+    for name, server in load(read(REPO / "mcp.json"), {}).get("mcpServers", {}).items():
+        found.append(item("omp", "mcp", name, f"mcp:{name}" not in off, server.get("command") or server.get("url", "")))
+    roots = [OMP_HOME / "skills", HOME / ".agents/skills", Path.cwd() / ".omp/skills", Path.cwd() / ".agents/skills"]
+    seen = set()
+    for root in roots:
+        for path in sorted(root.glob("**/SKILL.md")):
+            name, description = skill_meta(path)
+            if name not in seen:
+                seen.add(name)
+                found.append(item("omp", "skill", name, f"skill:{name}" not in off, description[:200],
+                                  len(f"{name} {description}") // 4))  # fmt: skip
+    plugins = load(run("omp", "plugin", "list", "--json").stdout, {})
+    for plugin in [*plugins.get("npm", []), *plugins.get("marketplace", [])]:
+        name = plugin.get("name") or plugin.get("id")
+        if name:
+            found.append(item("omp", "plugin", name, plugin.get("enabled", True), plugin.get("version", "")))
+    found.append(item("omp", "hook", "agent-gate", True, "permission policy"))
+    return found
+
+
+def claude_items():
+    found = []
+    for plugin in load(run("claude", "plugin", "list", "--json").stdout, []):
+        path = plugin.get("installPath", "")
+        found.append(item("claude", "plugin", plugin["id"], bool(plugin.get("enabled")),
+                          f"{plugin.get('scope', '')} · MCP: {', '.join(plugin.get('mcpServers') or {}) or 'none'}",
+                          skill_tokens(path) if path else 0))  # fmt: skip
+    for path in sorted((CLAUDE / "skills").glob("*/SKILL.md")):
+        name, description = skill_meta(path)
+        entry = item("claude", "skill", name, True, description[:200], len(f"{name} {description}") // 4)
+        found.append({**entry, "locked": True})  # no switch from the command line
+    found.append(item("claude", "hook", "agent-gate", True, "permission policy"))
+    return found
+
+
+def agy_items():
+    found = []
+    for plugin in load(run("agy", "plugin", "list", "--json").stdout, []):
+        path = plugin.get("path", "")
+        found.append(item("agy", "plugin", plugin["name"], bool(plugin.get("enabled")),
+                          f"{len(plugin.get('skills') or [])} skills", skill_tokens(path) if path else 0))  # fmt: skip
+    found.append(item("agy", "hook", "agent-gate", True, "permission policy"))
+    return found
+
+
+def collect():
+    with ThreadPoolExecutor() as pool:
+        return [i for group in pool.map(lambda f: f(), (omp_items, claude_items, agy_items)) for i in group]
+
+
+def remember_claude(name, enabled):
+    """The installer merges this file over the live settings: keep it in step."""
+    path = REPO / "claude/settings.json"
+    settings = load(read(path), None)
+    if settings is None:
+        die(f"cannot parse {path}; toggle applied but a reinstall may undo it")
+    settings.setdefault("enabledPlugins", {})[name] = enabled
+    path.write_text(json.dumps(settings, indent=2) + "\n")
+
+
+def toggle(ident, enabled):
+    target = next((i for i in collect() if i["id"] == ident), None)
+    if not target:
+        die(f"unknown item '{ident}' (see agent-ext list)")
+    if target["locked"]:
+        die(f"'{ident}' is locked")
+    if target["enabled"] == enabled:
+        return
+    harness, kind, name = ident.split(":", 2)
+    verb = "enable" if enabled else "disable"
+    if harness == "omp" and kind != "plugin":
+        key = f"{kind}:{name}"
+        entries = [e for e in omp_disabled() if e != key]
+        write_omp_disabled(entries if enabled else [*entries, key])
+    else:
+        done = run(harness, "plugin", verb, name)
+        if done.returncode:
+            die(f"{harness} could not {verb} {name}: {(done.stderr or done.stdout).strip()}")
+        if harness == "claude":
+            remember_claude(name, enabled)
+    print(f"{verb}d {ident}; applies to new sessions")
+
+
+def overlay(extra):
+    """A config file for `omp --config` that switches more things off for one run."""
+    entries = list(dict.fromkeys([*omp_disabled(), *extra]))
+    text = "disabledExtensions:\n" + "".join(f"  - {json.dumps(e)}\n" for e in entries)
+    path = STATE / "agents/overlays" / f"{hashlib.sha1(text.encode()).hexdigest()[:10]}.yml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def main(argv):
+    match argv:
+        case ["list", "--json"]:
+            print(json.dumps(collect()))
+        case ["list"]:
+            for i in collect():
+                state = "locked" if i["locked"] else "on" if i["enabled"] else "off"
+                cost = f"~{i['tokens']} tok" if i["tokens"] else ""
+                print(f"{state:<7} {i['id']:<55} {cost:<10} {i['detail'][:60]}")
+        case ["enable" | "disable" as verb, ident]:
+            toggle(ident, verb == "enable")
+        case ["overlay", *extra] if extra:
+            if any(f"omp:{e}" in LOCKED for e in extra):
+                die("a locked item cannot be switched off")
+            print(overlay(extra))
+        case _:
+            sys.exit(__doc__.strip())
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

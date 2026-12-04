@@ -1,0 +1,10 @@
+{
+  "agent-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "agent-gate --client agy --event pre", "timeout": 120 }]
+      }
+    ]
+  }
+}

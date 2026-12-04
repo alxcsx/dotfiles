@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Session habits, enforced by hooks (claude settings.json, omp/extensions/agent-context.ts).
+
+Reads one hook event as JSON on stdin and answers in Claude's hook format:
+  Stop                       tell the person when the context has grown too large
+  UserPromptSubmit           have the agent leave notes; offer the last session's notes
+  PostToolUse(ExitPlanMode)  after plan approval, the agent decides how to delegate
+
+Thresholds in tokens: AGENT_CONTEXT_WARN (100000), AGENT_CONTEXT_URGENT (150000).
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "agents/context"
+NOTES = ".agents/handoff/session.md"
+NOTES_SECONDS = 72 * 3600
+DELEGATE = (
+    "Plan approved. Decide yourself how to carry it out; do not ask the user how. Make small changes "
+    "(about two files or fewer) directly. Otherwise write each independent task as a spec in "
+    ".agents/specs/<topic>.json (goal, context, files, accept) and run `ask auto --spec <file>`. "
+    "When a child wrote the change, or it is larger than small, run `ask review <what to check>`. "
+    "Check results with `ask --verify <spec>` before saying the work is done."
+)
+SAVE = (
+    f"This session's context is large (~{{size}}k tokens). Finish only the current step, write {NOTES} "
+    "(goal, state, decisions, next steps; at most 30 lines), and tell the user to start a new session."
+)
+
+
+def threshold(name, fallback):
+    try:
+        return int(os.environ.get(name) or fallback)
+    except ValueError:
+        return fallback
+
+
+def transcript_tokens(path):
+    """Context size of the last main-conversation reply, from the end of the transcript."""
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(max(os.path.getsize(path) - 2_000_000, 0))
+            lines = handle.read().decode(errors="replace").splitlines()
+    except (OSError, TypeError):
+        return 0
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+            if entry.get("isSidechain"):
+                continue
+            usage = entry["message"]["usage"]
+            keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
+            total = sum(usage.get(k) or 0 for k in keys)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if total:
+            return total
+    return 0
+
+
+def level_of(tokens):
+    if tokens >= threshold("AGENT_CONTEXT_URGENT", 150_000):
+        return 2
+    return int(tokens >= threshold("AGENT_CONTEXT_WARN", 100_000))
+
+
+def answer(event):
+    name = event.get("hook_event_name")
+    if name == "PostToolUse":
+        if event.get("tool_name") != "ExitPlanMode" or not os.environ.get("HC_TERMINAL_ID"):
+            return {}
+        return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": DELEGATE}}
+    if name not in ("Stop", "UserPromptSubmit"):
+        return {}
+    tokens = event.get("tokens") or transcript_tokens(event.get("transcript_path"))
+    level, size = level_of(tokens), round(tokens / 1000)
+    session = "".join(c for c in str(event.get("session_id", "")) if c.isalnum() or c in "-_") or "unknown"
+    path = STATE / f"{session}.json"
+    try:
+        seen = json.loads(path.read_text())
+    except (OSError, ValueError):
+        seen = {}
+    out, context = {}, []
+    # Said once per level, and on every turn once urgent.
+    if name == "Stop":
+        if level and (level == 2 or seen.get("told", 0) < level):
+            urgency = "Start a new session now" if level == 2 else "Start a new session after this task"
+            out["systemMessage"] = f"Context is ~{size}k tokens. {urgency} (notes go to {NOTES})."
+        seen["told"] = level
+    else:
+        if level and (level == 2 or seen.get("asked", 0) < level):
+            context.append(SAVE.format(size=size))
+        seen["asked"] = level
+        notes = Path(event.get("cwd") or ".") / NOTES
+        if not seen.get("started") and notes.is_file() and time.time() - notes.stat().st_mtime < NOTES_SECONDS:
+            context.append(f"A previous session left notes in {NOTES}; read them if this request continues that work.")
+        seen["started"] = True
+    if context:
+        out["hookSpecificOutput"] = {"hookEventName": name, "additionalContext": "\n".join(context)}
+    STATE.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(seen))
+    return out
+
+
+def main():
+    if os.environ.get("ASK_PARENT"):  # children live for one task
+        return
+    try:
+        out = answer(json.load(sys.stdin))
+    except (OSError, ValueError, AttributeError) as error:
+        sys.exit(f"agent-context: {error}")  # exit 1: reported, never blocks
+    if out:
+        print(json.dumps(out))
+
+
+if __name__ == "__main__":
+    main()

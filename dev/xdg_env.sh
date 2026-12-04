@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # --- Rust (.cargo, .rustup) ---
 export CARGO_HOME="$XDG_DATA_HOME/cargo"
 export RUSTUP_HOME="$XDG_DATA_HOME/rustup"
@@ -27,7 +28,6 @@ export __GL_SHADER_DISK_CACHE_PATH="$XDG_CACHE_HOME/nv"
 export CUDA_CACHE_PATH="$XDG_CACHE_HOME/nv"
 
 # --- AI STUF
-export COPILOT_HOME="$XDG_DATA_HOME/copilot"
 export PI_CODING_AGENT_DIR="$XDG_CONFIG_HOME/pi"
 export CLAUDE_CONFIG_DIR="$XDG_CONFIG_HOME/claude"
 export OLLAMA_MODELS="$XDG_DATA_HOME/ollama/models"
@@ -49,7 +49,7 @@ export MACHINE_STORAGE_PATH="$XDG_DATA_HOME/containers/podman/machine"
 export DOCKER_CONFIG="$XDG_CONFIG_HOME/docker"
 
 if [ "$(uname -s)" = "Darwin" ]; then
-	export DOCKER_HOST="unix://$HOME/.local/share/containers/podman/machine/podman-machine-default/podman.sock"
+  export DOCKER_HOST="unix://$HOME/.local/share/containers/podman/machine/podman-machine-default/podman.sock"
 else
-	export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/podman/podman.sock"
+  export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/podman/podman.sock"
 fi

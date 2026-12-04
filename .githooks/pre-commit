@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Format and lint only what is being committed, and keep the shared rules short.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 1
+fail=0
+check() { "$@" || fail=1; }
+need() { command -v "$1" >/dev/null 2>&1 || {
+  echo "pre-commit: $1 is missing" >&2
+  fail=1; return 1
+}; }
+
+shell=() python=()
+while IFS= read -r -d '' f; do
+  case "$f" in
+  *.zsh | zsh/*) continue ;;
+  *.sh) shell+=("$f") ;;
+  *.py) python+=("$f") ;;
+  *) case "$(head -n1 "$f" 2>/dev/null)" in
+    '#!'*python*) python+=("$f") ;;
+    '#!'*sh*) shell+=("$f") ;;
+    esac ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+if [ ${#shell[@]} -gt 0 ]; then
+  need shfmt && check shfmt -d "${shell[@]}"
+  # No rc file: following sourced files makes install scripts take minutes.
+  need shellcheck && check timeout 60 shellcheck --norc -S warning -e SC1090,SC1091,SC2154 "${shell[@]}"
+fi
+if [ ${#python[@]} -gt 0 ] && need ruff; then
+  check ruff check --quiet "${python[@]}"
+  check ruff format --diff "${python[@]}"
+fi
+
+lines=$(git show :ai/agents/AGENTS.md 2>/dev/null | wc -l)
+if [ "$lines" -gt 60 ]; then
+  echo "pre-commit: ai/agents/AGENTS.md has $lines lines (max 60); move rules into tooling" >&2
+  fail=1
+fi
+exit "$fail"

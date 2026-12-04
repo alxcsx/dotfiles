@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Tests run before every push, so no prompt has to ask for it.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+for t in ai/bin/test-*.sh; do
+  echo "pre-push: $t"
+  timeout 120 "$t"
+done

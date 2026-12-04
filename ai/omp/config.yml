@@ -1,14 +1,18 @@
 modelRoles:
-  plan: opencode-go/deepseek-v4-pro:high
-  advisor: opencode-go/deepseek-v4-pro:high
-  task: opencode-go/deepseek-v4.1-flash:medium
-  smol: opencode-go/deepseek-v4.1-flash:low
-  commit: opencode-go/deepseek-v4.1-flash:low
-  default: opencode-go/hy4-flash-free
-defaultThinkingLevel: medium
+  plan: openai-codex/gpt-6.2-sol:high
+  advisor: openai-codex/gpt-6.2-sol:high
+  task: github-copilot/mai-code-2:auto
+  smol: llamacpp/local-code:high
+  commit: github-copilot/mai-code-2-flash:low
+  default: openai-codex/gpt-6.2-sol:auto
+  judge: opencode-go/jev-1.13-free
+defaultThinkingLevel: auto
 enabledProviders:
   - opencode-go
+  - openai-codex
+  - github-copilot
   - llamacpp
+  - openrouter
 disabledExtensions:
   - context-file:user:GEMINI.md
   - context-file:user:CLAUDE.md
@@ -18,12 +22,31 @@ advisor:
   immuneTurns: 3
 task:
   maxConcurrency: 3
+# agent-gate may wait up to 110s for the orchestrator to decide.
+extensionHandlers:
+  toolCallTimeoutMs: 120000
 retry:
+  usageAwareFallback: true
   fallbackChains:
+    judge:
+      - openrouter/perplexity/pplx-decider-flash-v1.3:free
     plan:
-      - opencode-go/deepseek-v4.1-flash:max
+      - opencode-go/deepseek-v4-pro:high
+      - github-copilot/mai-code-2:high
     advisor:
-      - opencode-go/deepseek-v4.1-flash:high
+      - opencode-go/deepseek-v4-pro:high
+      - github-copilot/mai-code-2:high
+    task:
+      - openai-codex/gpt-6.2-sol:medium
+      - opencode-go/deepseek-v4.1-flash:max
+    default:
+      - github-copilot/mai-code-2:high
+      - opencode-go/deepseek-v4.1-flash:max
+    commit:
+      - opencode-go/deepseek-v4.1-flash:low
+    smol:
+      - github-copilot/mai-code-2-flash:low
+      - opencode-go/deepseek-v4.1-flash:low
 symbolPreset: nerd
 composer:
   shape: band

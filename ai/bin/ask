@@ -1,545 +1,515 @@
-#!/usr/bin/env bash
-# Delegate to another agent over Herdr core (hc), or run it headless.
-#   ask [--effort <level>] [--sudo <reason>] [--worktree] <agent[:model]> <task...>
-#   ask --reply <terminal> <text...>                     answer whoever delegated to you
-#   ask --allow <req-id> [reason...]                     approve a PERM_REQUEST from agent-gate
-#   ask --deny <req-id> [reason...]                      deny a PERM_REQUEST from agent-gate
-#   ask --pending                                        list this project's permission requests
-#   ask --project                                        show this project and its live agents
-#   ask --release <terminal>                             stop treating a pane as a delegated worker
-#   ask --verify <spec.json> [workdir]                   run spec accept[] commands deterministically
-#   ask --land <worktree-path>                           rebase (or merge) worktree onto base branch and remove it
-#   ask --abort-worktree <worktree-path>                 discard a worktree and its branch
-#   ask --headless [--effort <level>] [--sudo <reason>] [--worktree] <agent[:model]> <task...>
-#   ask [--headless] [--effort <level>] [--sudo <reason>] [--worktree] <agent[:model]> --spec <file.json>
-# Agents: omp, claude, agy, copilot, codex, feynman (see ~/.omp/agent/AGENTS.md).
-set -euo pipefail
+#!/usr/bin/env python3
+"""Delegate to a child agent in Herdr core (hc).
 
-SCRIPT_DIR=$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")" && pwd)
-# shellcheck source=_agents.sh
-. "$SCRIPT_DIR/_agents.sh"
+  ask [options] <role|agent[:model]> <task...>   start a named child for one task
+  ask [options] <role|agent[:model]> --spec <file.json>
+      --effort <level>   --sudo <reason>   --keep (stay open after reporting)
+      --no-sandbox (omp and claude children are sandboxed on Linux unless elevation is declared)
+  ask auto <task...>               let the judge model choose the role
+  ask --to <child> <text...>       follow up with one of your children
+  ask --reply <text...>            (child) report to your parent
+  ask --ls                         your live children
+  ask --done <child>|--all         close children
+  ask --pending                    permission requests addressed to you
+  ask --allow|--deny <req-id> [reason...]
+  ask --verify <spec.json> [dir]   run the spec's accept[] commands
+  ask --stats                      reports, duration and accept[] results per model
 
-GATE_DIR="${AGENT_GATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-gate}"
+Roles are listed in agents/roles.json; the first candidate with quota wins.
+A child belongs to the terminal and git project that started it, ends with its
+parent, and is closed and removed once it has reported.
+"""
 
-usage() {
-  sed -n '2,15s/^# \{0,1\}//p' "$0" >&2
-  exit 2
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+ROLES = BIN.parent / "agents" / "roles.json"
+GATE = Path(
+    os.environ.get("AGENT_GATE_DIR")
+    or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "agent-gate"
+)
+HC = os.environ.get("AGENT_GATE_HC") or "hc"
+MAX_CHILDREN = 3
+REPORT_CHARS = 1200
+CHECK_SECONDS = 90  # for all accept[] commands; stop hooks do not wait forever
+AGENTS = ("omp", "claude", "agy")
+BLOCKED_MODELS = ("beam-free", "mimo-v2.6-flash", "glm-5.3-flash")
+AGY_MODELS = {  # alias: (model id prefix, highest effort suffix)
+    "neon": ("gemini-4-neon", "xhigh"),
+    "hydrogen": ("gemini-4-hydrogen", "xhigh"),
+    "carbon": ("gemini-4-carbon", "high"),
+    "opus": ("claude-opus-5-5", "high"),
+    "sonnet": ("claude-sonnet-5-5", "high"),
 }
 
-# Herdr's detected agent id for each short name.
-herdr_agent() {
-  case "$1" in
-  claude) echo claude-code ;;
-  agy) echo antigravity ;;
-  *) echo "$1" ;;
-  esac
-}
 
-self_name() {
-  local name
-  name=$(hc_get_field "$HC_TERMINAL_ID" name)
-  [ -n "$name" ] && printf '%s' "$name" || printf '%s' "$HC_TERMINAL_ID"
-}
+def die(message, code=1):
+    print(f"ask: {message}", file=sys.stderr)
+    sys.exit(code)
 
-# True when a terminal is on this machine and working in this project.
-in_project() {
-  case "$1" in */*) return 1 ;; esac
-  [ "$(hc_get_field "$1" state)" = live ] || return 1
-  [ "$(terminal_project "$1" || true)" = "$(project_root)" ]
-}
 
-# Addresses of live local terminals running an agent (any agent if empty).
-live_agents() {
-  hc ls --json 2>/dev/null |
-    jq -r --arg agent "${1:-}" --arg self "${HC_TERMINAL_ID:-}" '
-      .terminals[]
-      | select(.state == "live" and (.address | contains("/") | not))
-      | select($agent == "" or .agent == $agent)
-      | select(.address != $self)
-      | .address
-    ' 2>/dev/null || true
-}
+def run(*argv, **kw):
+    return subprocess.run(argv, capture_output=True, text=True, **kw)
 
-# This project's pane for the agent (and model/effort), else (no model/effort
-# given) any live terminal running it in this project. Never another project's.
-find_terminal() {
-  local name t
-  name=$(pane_name "$1" "${2:-}" "${3:-}")
-  if [ "$(hc_get_field "$name" address)" != "${HC_TERMINAL_ID:-}" ] && in_project "$name"; then
-    echo "$name"
-    return
-  fi
-  [ -z "${2:-}" ] && [ -z "${3:-}" ] || return 0
-  for t in $(live_agents "$(herdr_agent "$1")"); do
-    if in_project "$t"; then
-      echo "$t"
-      return
-    fi
-  done
-}
 
-show_project() {
-  local t
-  echo "project: $(project_root)"
-  command -v hc >/dev/null 2>&1 || return 0
-  for t in $(live_agents); do
-    in_project "$t" || continue
-    hc get "$t" --json | jq -r 'select((.agent // .status.app // "") | IN("", "zsh", "bash") | not)
-      | "\(.address)\t\(.agent // .status.app)\t\(.name // "-")\t\(.status.state // "-")"' 2>/dev/null || true
-  done
-}
+def hc(*args):
+    done = run(HC, *args)
+    if done.returncode:
+        die(f"hc {args[0]} failed: {done.stderr.strip() or done.stdout.strip()}")
+    return done.stdout
 
-# Write a decision for a pending agent-gate permission request atomically.
-write_gate_decision() {
-  local decision="$1" req_id="$2" reason="${3:-}"
-  command -v jq >/dev/null 2>&1 || { echo "ask: --$decision needs jq" >&2; exit 1; }
-  local req_dir="$GATE_DIR/requests" owner
-  if [[ "$req_id" == */* ]] || [ ! -f "$req_dir/${req_id}.req.json" ]; then
-    echo "ask: no pending request '$req_id' in $req_dir" >&2
-    exit 1
-  fi
-  # Inside Herdr only the delegating terminal may decide; a person outside may.
-  owner=$(jq -r '.parent // ""' "$req_dir/${req_id}.req.json")
-  if [ -n "${HC_TERMINAL_ID:-}" ] && [ "$HC_TERMINAL_ID" != "$owner" ]; then
-    echo "ask: request '$req_id' belongs to orchestrator '$owner', not '$HC_TERMINAL_ID'" >&2
-    exit 1
-  fi
-  local tmp="$req_dir/.${req_id}.decision.$$.tmp"
-  jq -n --arg d "$decision" --arg r "$reason" '{decision: $d, reason: $r}' >"$tmp"
-  mv "$tmp" "$req_dir/${req_id}.decision.json"
-  echo "$decision $req_id${reason:+ ($reason)}"
-}
 
-# Requests addressed to this terminal, plus any from this repository (including
-# its worktrees).
-list_pending_requests() {
-  local req_dir="$GATE_DIR/requests" f project found=0 key
-  command -v jq >/dev/null 2>&1 || { echo "ask: --pending needs jq" >&2; exit 1; }
-  key=$(project_key)
-  for f in "$req_dir"/*.req.json; do
-    [ -f "$f" ] || continue
-    project=$(jq -r '.project // ""' "$f")
-    [ "$(jq -r '.parent // ""' "$f")" = "${HC_TERMINAL_ID:-none}" ] ||
-      [ -z "$project" ] || [ "$(project_key "$project")" = "$key" ] || continue
-    found=1
-    jq -r '"\(.id)\t[\(.tag)]\t\(.worker) (\(.client) \(.tool)): \(if (.command // "") != "" then .command else .path end)"' "$f"
-  done
-  [ "$found" = 1 ] || echo "no pending permission requests"
-}
+def terminal(ref):
+    done = run(HC, "get", ref, "--json")
+    return json.loads(done.stdout) if done.returncode == 0 else None
 
-# Persist delegation context for a pane so agent-gate works even on panes
-# started earlier by `orch`.
-write_pane_context() {
-  local target="$1" spec_file="${2:-}" target_id files='[]' readonly=false
-  command -v jq >/dev/null 2>&1 || { echo "ask: delegation needs jq" >&2; exit 1; }
-  target_id=$(hc get "$target" --json | jq -r '.address // empty')
-  [ -n "$target_id" ] || { echo "ask: cannot resolve terminal '$target'" >&2; exit 1; }
-  if [ -n "$spec_file" ]; then
-    files=$(jq -c '.files // []' "$spec_file")
-    [ "$files" != '[]' ] || readonly=true
-  fi
-  mkdir -p "$GATE_DIR/panes"
-  local tmp="$GATE_DIR/panes/.${target_id}.$$.tmp"
-  jq -n --arg parent "$HC_TERMINAL_ID" --arg workspace "$(project_root)" --arg base "$(pwd -P)" \
-    --argjson readonly "$readonly" --argjson files "$files" \
-    '{parent: $parent, workspace: $workspace, base: $base, readonly: $readonly, files: $files}' >"$tmp"
-  mv "$tmp" "$GATE_DIR/panes/${target_id}.json"
-}
 
-# Validate a task spec (preferring check-jsonschema when installed) and render
-# it as the message to send. $2 is the reply instruction appended at the end.
-render_spec() {
-  local file="$1" reply="$2" schema="$SCRIPT_DIR/../agents/task.schema.json"
-  command -v jq >/dev/null 2>&1 || { echo "ask: --spec needs jq" >&2; exit 1; }
-  if command -v check-jsonschema >/dev/null 2>&1 && [ -f "$schema" ]; then
-    check-jsonschema --schemafile "$schema" "$file" >/dev/null 2>&1 ||
-      { echo "ask: invalid spec '$file' against $schema" >&2; exit 1; }
-  else
-    jq -e '
-      type == "object"
-      and ((keys - ["goal","workspace","context","files","accept","effort","needs_sudo","sudo_reason","report_max_lines"]) | length == 0)
-      and (.goal | type == "string" and length > 0)
-      and ((.workspace // "") | type == "string")
-      and (.accept | type == "array" and length > 0 and all(type == "string" and length > 0))
-      and ((.context // []) | type == "array" and all(type == "string"))
-      and ((.files // []) | type == "array" and all(type == "string"))
-      and ((.report_max_lines // 15) | type == "number" and . >= 1 and (floor == .))
-      and ((.needs_sudo // false) | type == "boolean")
-      and ((.sudo_reason // "") | type == "string")
-    ' "$file" >/dev/null 2>&1 ||
-      { echo "ask: invalid spec '$file': need goal and a non-empty accept[] of commands (agents/task.schema.json)" >&2; exit 1; }
-  fi
-  local wanted
-  wanted=$(jq -r '.workspace // empty' "$file")
-  if [ -n "$wanted" ] && [ "$(project_key "$wanted")" != "$(project_key)" ]; then
-    echo "ask: spec is for project '$wanted' but this is '$(project_root)'; run ask from there" >&2
-    exit 1
-  fi
-  jq -r --arg reply "$reply" '
-    (.report_max_lines // 15) as $n
-    | (if (.needs_sudo // false) or ((.sudo_reason // "") | length > 0) then
-        "SUDO NOTICE: This task may require elevated privileges ("
-        + (if ((.sudo_reason // "") | length > 0) then .sudo_reason else "declared in spec" end)
-        + "). Warn the user up front before running privileged steps, never invoke sudo directly, and batch root commands into one `privileged-request run \"reason and rollback\"` call.\n"
-      else "" end)
-    + "Goal: \(.goal)\n"
-    + (if (.context // []) | length > 0 then "Read first: \(.context | join(", ")).\n" else "" end)
-    + (if (.files // []) | length > 0 then "You may edit only: \(.files | join(", ")).\n" else "Read-only: do not edit files.\n" end)
-    + "Acceptance:\n"
-    + (.accept | map("- " + .) | join("\n"))
-    + (if ($reply | length) > 0 then "\n" + ($reply | sub("@N@"; ($n | tostring))) else "" end)
-  ' "$file"
-}
+def me():
+    own = os.environ.get("HC_TERMINAL_ID")
+    if not own:
+        die("not inside a Herdr terminal")
+    return own
 
-# Deterministically execute each command in spec.accept[] and report pass/fail.
-verify_spec_accept() {
-  local spec="$1" dir="${2:-$PWD}" cmd out rc=0 failed=0
-  command -v jq >/dev/null 2>&1 || { echo "ask: --verify needs jq" >&2; return 1; }
-  [ -f "$spec" ] || { echo "ask: spec not found: $spec" >&2; return 1; }
-  while IFS= read -r cmd; do
-    [ -n "$cmd" ] || continue
-    out=$(cd "$dir" && bash -c "$cmd" 2>&1) && rc=0 || rc=$?
-    last_line=$(printf '%s\n' "$out" | awk 'NF{l=$0} END{print l}')
-    if [ "$rc" -eq 0 ]; then
-      printf '[PASS] %s%s\n' "$cmd" "${last_line:+ — $last_line}"
-    else
-      printf '[FAIL (exit %d)] %s%s\n' "$rc" "$cmd" "${last_line:+ — $last_line}" >&2
-      failed=1
-    fi
-  done < <(jq -r '(.accept // [])[]' "$spec")
-  return "$failed"
-}
 
-# Create an isolated git worktree for a delegated task.
-create_worktree() {
-  local tag="$1" repo_root branch wt_dir
-  repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "ask: --worktree requires a git repository" >&2; exit 1; }
-  branch="ask/${tag}-$(date +%s)-$$"
-  wt_dir="${repo_root}/.git/ask-worktrees/${tag}-$$"
-  mkdir -p "$(dirname "$wt_dir")"
-  git -C "$repo_root" worktree add -b "$branch" "$wt_dir" HEAD >/dev/null
-  printf '%s' "$wt_dir"
-}
+def git(directory, *args):
+    done = run("git", "-C", str(directory), *args)
+    return done.stdout.strip() if done.returncode == 0 else ""
 
-# Rebase (or merge if rebase conflicts) a worktree branch back into the current
-# branch and remove the worktree + branch. Never creates a PR.
-land_worktree() {
-  local wt="$1" repo_root wt_branch base_branch
-  [ -d "$wt" ] || { echo "ask: worktree not found: $wt" >&2; exit 1; }
-  repo_root=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
-  repo_root=$(cd "$repo_root/.." && pwd)
-  wt_branch=$(git -C "$wt" rev-parse --abbrev-ref HEAD)
-  base_branch=$(git -C "$repo_root" rev-parse --abbrev-ref HEAD)
-  if [ -n "$(git -C "$wt" status --porcelain)" ]; then
-    echo "ask: worktree '$wt' has uncommitted changes; commit or discard them first" >&2
-    exit 1
-  fi
-  if git -C "$wt" rebase "$base_branch" >/dev/null 2>&1; then
-    git -C "$repo_root" merge --ff-only "$wt_branch"
-  else
-    git -C "$wt" rebase --abort >/dev/null 2>&1 || true
-    echo "ask: rebase conflicted; falling back to direct merge" >&2
-    git -C "$repo_root" merge --no-edit "$wt_branch"
-  fi
-  git -C "$repo_root" worktree remove "$wt"
-  git -C "$repo_root" branch -d "$wt_branch"
-  echo "landed $wt_branch into $base_branch and removed worktree"
-}
 
-abort_worktree() {
-  local wt="$1" repo_root wt_branch
-  [ -d "$wt" ] || { echo "ask: worktree not found: $wt" >&2; exit 1; }
-  repo_root=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
-  repo_root=$(cd "$repo_root/.." && pwd)
-  wt_branch=$(git -C "$wt" rev-parse --abbrev-ref HEAD)
-  git -C "$repo_root" worktree remove --force "$wt"
-  git -C "$repo_root" branch -D "$wt_branch" >/dev/null 2>&1 || true
-  echo "aborted worktree $wt ($wt_branch)"
-}
+def project_root(directory="."):
+    return git(directory, "rev-parse", "--show-toplevel") or str(Path(directory).resolve())
 
-# Build the task text from `--spec <file>` or the remaining words.
-build_task() {
-  local reply="$1" sudo_note="$2"
-  shift 2
-  local prefix="" workspace rendered
-  workspace=$(project_root)
-  prefix="REPOSITORY BOUNDARY: Operate only in $workspace. Never read, write, inspect, or change repositories outside this workspace. If the task points elsewhere, stop and ask the orchestrator to delegate it in the correct repository."$'\n'
-  if [ -n "$sudo_note" ]; then
-    prefix+="SUDO NOTICE: This task may require elevated privileges ($sudo_note). Warn the user up front before running privileged steps, never invoke sudo directly, and batch root commands into one \`privileged-request run \"reason and rollback\"\` call."$'\n'
-  fi
-  if [ "${1:-}" = --spec ]; then
-    [ -n "${2:-}" ] || usage
-    rendered=$(render_spec "$2" "$reply") || exit 1
-    printf '%s%s' "$prefix" "$rendered"
-  else
-    printf '%s%s\n%s' "$prefix" "$*" "${reply//@N@/15}"
-  fi
-}
 
-need_hc() {
-  if [ -z "${HC_TERMINAL_ID:-}" ]; then
-    echo "ask: not inside a Herdr terminal; use --headless" >&2
-    exit 1
-  fi
-}
+def project_key(directory="."):
+    """Shared by a repository and its worktrees."""
+    common = git(directory, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return hashlib.sha1((common or project_root(directory)).encode()).hexdigest()[:10]
 
-parse_target() {
-  agent="${1%%:*}"
-  model=""
-  [ "$1" = "$agent" ] || model="${1#*:}"
-  case "$agent" in
-  omp | claude | agy | copilot | codex | feynman) ;;
-  *)
-    echo "ask: unknown agent '$agent'" >&2
-    exit 1
-    ;;
-  esac
-}
 
-headless=0
-worktree=0
-effort=""
-sudo_reason=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-  --reply)
-    [ $# -ge 3 ] || usage
-    need_hc
-    target="$2"
-    shift 2
-    # Worktrees of one repository count as the same project here.
-    dir=$(hc get "$target" --json 2>/dev/null | jq -r '.foreground.cwd // .cwd // empty')
-    [[ "$target" != */* ]] && [ -n "$dir" ] && [ "$(project_key "$dir")" = "$(project_key)" ] || { echo "ask: '$target' is not in project '$(project_root)'" >&2; exit 1; }
-    exec hc send "$target" "REPORT($(self_name)): $*"
-    ;;
-  --allow)
-    [ $# -ge 2 ] || usage
-    req_id="$2"
-    shift 2
-    write_gate_decision allow "$req_id" "$*"
-    exit 0
-    ;;
-  --deny)
-    [ $# -ge 2 ] || usage
-    req_id="$2"
-    shift 2
-    write_gate_decision deny "$req_id" "$*"
-    exit 0
-    ;;
-  --pending)
-    list_pending_requests
-    exit 0
-    ;;
-  --project)
-    show_project
-    exit 0
-    ;;
-  --release)
-    [ $# -ge 2 ] || usage
-    if [ "${HC_TERMINAL_ID:-}" = "$2" ] || [[ "$2" == */* ]]; then
-      echo "ask: a pane cannot release itself" >&2
-      exit 1
-    fi
-    rm -f "$GATE_DIR/panes/$2.json"
-    exit 0
-    ;;
-  --verify)
-    [ $# -ge 2 ] || usage
-    verify_spec_accept "$2" "${3:-$PWD}"
-    exit $?
-    ;;
-  --land)
-    [ $# -eq 2 ] || usage
-    land_worktree "$2"
-    exit 0
-    ;;
-  --abort-worktree)
-    [ $# -eq 2 ] || usage
-    abort_worktree "$2"
-    exit 0
-    ;;
-  --worktree)
-    worktree=1
-    shift
-    ;;
-  --headless)
-    headless=1
-    shift
-    ;;
-  --effort)
-    [ $# -ge 2 ] || usage
-    effort="$2"
-    shift 2
-    ;;
-  --effort=*)
-    effort="${1#*=}"
-    shift
-    ;;
-  --sudo)
-    [ $# -ge 2 ] || usage
-    sudo_reason="$2"
-    shift 2
-    ;;
-  --sudo=*)
-    sudo_reason="${1#*=}"
-    shift
-    ;;
-  -h | --help) usage ;;
-  -*) usage ;;
-  *) break ;;
-  esac
-done
+def children():
+    own = me()
+    listed = json.loads(hc("ls", "--json", "--label", "ask=1"))["terminals"]
+    found = [terminal(t["address"]) for t in listed]
+    return [t for t in found if t and t.get("parent") == own]
 
-[ $# -ge 2 ] || usage
-parse_target "$1"
-shift
 
-spec_file=""
-spec_readonly=0
-spec_sudo=""
-if [ "${1:-}" = --spec ] && [ -n "${2:-}" ]; then
-  spec_file="$2"
-  if command -v jq >/dev/null 2>&1 && [ -f "$spec_file" ]; then
-    [ -n "$effort" ] || effort=$(jq -r '.effort // empty' "$spec_file" 2>/dev/null || true)
-    [ "$(jq -r '(.files // []) | length' "$spec_file" 2>/dev/null || echo 1)" -eq 0 ] && spec_readonly=1
-    if [ "$(jq -r '.needs_sudo // false' "$spec_file" 2>/dev/null || echo false)" = true ] ||
-      [ -n "$(jq -r '.sudo_reason // empty' "$spec_file" 2>/dev/null || true)" ]; then
-      spec_sudo=$(jq -r 'if (.sudo_reason // "") != "" then .sudo_reason else "declared in spec" end' "$spec_file" 2>/dev/null || echo "declared in spec")
-    fi
-  fi
-fi
+def own_child(ref):
+    for t in children():
+        if ref in (t["address"], t.get("name")):
+            if t["labels"].get("project") != project_key():
+                die(f"'{ref}' works on another project; run ask from there")
+            return t
+    die(f"'{ref}' is not one of your children (see ask --ls)")
 
-# Warn up front if the task declares elevated privilege requirements.
-effective_sudo="${sudo_reason:-$spec_sudo}"
-if [ -n "$effective_sudo" ]; then
-  echo "ask: SUDO NOTICE — this task may request elevation via privileged-request ($effective_sudo)" >&2
-fi
 
-# Apply programmatic quota routing before building CLI flags.
-apply_quota_routing "$SCRIPT_DIR/agent-quota" "$agent"
+def close_later(address):
+    """Kill after a short delay, so the caller (possibly that child) can finish."""
+    subprocess.Popen(
+        ["sh", "-c", 'sleep 3; "$0" kill "$1"', HC, address],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
-if [ "$agent" = omp ] && [[ "$model" == local-* || "$model" == llamacpp/* ]]; then
-  if command -v curl >/dev/null 2>&1 && ! curl -fsS --max-time 1 http://127.0.0.1:58000/v1/models >/dev/null 2>&1; then
-    echo "ask: local llamacpp daemon is not responding on 127.0.0.1:58000 (start with: systemctl --user start llamacpp-daemon.service)" >&2
-    exit 1
-  fi
-fi
 
-# Use an isolated git worktree when requested for write tasks.
-wt_path=""
-if [ "$worktree" = 1 ] && [ "$spec_readonly" = 0 ]; then
-  if [ -n "$spec_file" ]; then
-    spec_file="$(cd "$(dirname "$spec_file")" && pwd -P)/$(basename "$spec_file")"
-    set -- --spec "$spec_file"
-  fi
-  wt_path=$(create_worktree "$agent")
-  # From here on the worktree is the project: pane, context and boundary.
-  cd "$wt_path"
-  echo "ask: created worktree $wt_path (land with: ask --land $wt_path)" >&2
-fi
+def history_path():
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "agents" / "history.jsonl"
 
-if [ "$headless" = 1 ]; then
-  task=$(build_task "Reply in at most @N@ lines." "$sudo_reason" "$@")
-  perm_mode=headless
-  [ "$spec_readonly" = 1 ] && perm_mode=readonly
 
-  # Propagate delegation context to agent-gate in headless runs too.
-  [ -n "${HC_TERMINAL_ID:-}" ] && export ASK_PARENT="$HC_TERMINAL_ID"
-  ASK_WORKSPACE=$(project_root)
-  ASK_BASE=$(pwd -P)
-  export ASK_WORKSPACE ASK_BASE
-  unset ASK_SPEC_FILES
-  export ASK_READONLY="$spec_readonly"
-  if [ -n "$spec_file" ] && [ -f "$spec_file" ] && command -v jq >/dev/null 2>&1; then
-    ASK_SPEC_FILES=$(jq -r '(.files // []) | join("\n")' "$spec_file" 2>/dev/null || true)
-    export ASK_SPEC_FILES
-  fi
+def log(event, name, text, **extra):
+    """Append to the history the board shows; never let logging break a delegation."""
+    path = history_path()
+    entry = {"at": int(time.time()), "event": event, "name": name, "text": text, **extra}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as handle:
+            handle.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
 
-  case "$agent" in
-  omp)
-    argv=(omp -p "$task")
-    append_model_args "$agent" "$model" "$effort"
-    append_effort_args "$agent" "$effort"
-    ;;
-  claude)
-    argv=(claude -p)
-    [ -n "$model" ] || model=haiku
-    append_model_args "$agent" "$model" "$effort"
-    append_effort_args "$agent" "$effort"
-    argv+=("$task")
-    ;;
-  copilot)
-    argv=(copilot -p "$task" -s)
-    append_model_args "$agent" "$model" "$effort"
-    append_effort_args "$agent" "$effort"
-    append_permission_args "$agent" "$perm_mode" "$spec_file"
-    ;;
-  agy)
-    argv=(agy -p "$task")
-    append_model_args "$agent" "$model" "$effort"
-    append_effort_args "$agent" "$effort"
-    ;;
-  codex)
-    argv=(codex exec)
-    append_model_args "$agent" "$model" "$effort"
-    append_effort_args "$agent" "$effort"
-    append_permission_args "$agent" "$perm_mode" "$spec_file"
-    argv+=("$task")
-    ;;
-  feynman)
-    argv=(feynman "--prompt=$task")
-    append_model_args "$agent" "$model" "$effort"
-    append_effort_args "$agent" "$effort"
-    ;;
-  *)
-    echo "ask: no headless mode for '$agent'" >&2
-    exit 1
-    ;;
-  esac
 
-  allow_setuid=0
-  [ -n "$effective_sudo" ] && allow_setuid=1
-  rc=0
-  (exec_with_no_new_privs "$allow_setuid" "${argv[@]}") || rc=$?
-  if [ -n "$spec_file" ] && [ -f "$spec_file" ]; then
-    echo "--- deterministic acceptance verification ---"
-    verify_spec_accept "$spec_file" "$PWD" || rc=$?
-  fi
-  exit "$rc"
-fi
+def check_accept():
+    """Run the spec's accept[] where the child runs (so inside its sandbox)."""
+    commands = json.loads(os.environ.get("ASK_ACCEPT") or "[]")
+    if not commands:
+        return ""
+    deadline, passed, failed = time.monotonic() + CHECK_SECONDS, 0, []
+    for command in commands:
+        try:
+            left = max(deadline - time.monotonic(), 1)
+            ok = run("bash", "-c", command, cwd=os.environ.get("ASK_BASE") or None, timeout=left).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        passed += ok
+        if not ok:
+            failed.append(command)
+    return f"CHECKS {passed}/{len(commands)}" + (f" (failed: {'; '.join(failed)[:200]})" if failed else "") + "\n"
 
-need_hc
 
-ws=$(basename "$(project_root)" | tr -c 'A-Za-z0-9_\n-' '-')
-# Build (and validate) the task before any pane is started or relabelled.
-# Agents with native Stop hooks (claude, codex) report automatically on turn end.
-case "$agent" in
-claude | codex) reply_instr="" ;;
-*) reply_instr="When finished, reply by running: ask --reply $HC_TERMINAL_ID '<at most @N@ lines, or a .agents/handoff/ path>'" ;;
-esac
-task=$(build_task "$reply_instr" "$sudo_reason" "$@")
-target=$(find_terminal "$agent" "$model" "$effort")
-if [ -z "$target" ]; then
-  target=$(pane_name "$agent" "$model" "$effort")
-  if hc get "$target" >/dev/null 2>&1; then
-    echo "ask: terminal '$target' exists but is not working in $(project_root); check it with hc get" >&2
-    exit 1
-  fi
-  argv=("$(command -v "$agent")")
-  append_model_args "$agent" "$model" "$effort"
-  append_effort_args "$agent" "$effort"
-  append_permission_args "$agent" interactive ""
-  build_clean_env
-  hc run --bg --outlive-parent --name "$target" --cwd "$PWD" env "ASK_PARENT=$HC_TERMINAL_ID" "ASK_WORKSPACE=$(project_root)" "${clean_env_args[@]}" "${argv[@]}" >/dev/null
-  # A send during boot can be dropped.
-  hc wait "$target" >/dev/null
-  if command -v herdr-app >/dev/null 2>&1 && herdr-app status >/dev/null 2>&1; then
-    tid=$(hc_get_field "$target" address)
-    [ -n "$tid" ] && herdr-app do terminal.keep --terminal "$tid" --place tab >/dev/null 2>&1 || true
-  fi
-fi
+def stats():
+    started, runs = {}, {}
+    try:
+        lines = history_path().read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e["event"] == "start" and "model" in e:
+            started[e["name"]] = e
+            key = (e.get("role", ""), e["model"])
+            runs.setdefault(key, {"started": 0, "seconds": [], "passed": 0, "checked": 0})["started"] += 1
+        elif e["event"] == "report" and e["name"] in started:
+            first = started.pop(e["name"])
+            row = runs[(first.get("role", ""), first["model"])]
+            row["seconds"].append(e["at"] - first["at"])
+            if "checks" in e:
+                done, total = e["checks"]
+                row["checked"] += 1
+                row["passed"] += done == total
+    if not runs:
+        return print("no delegations logged yet")
+    print(f"{'role':<10} {'model':<40} {'started':>7} {'reported':>8} {'median':>7} {'checks ok':>9}")
+    for (role, model), row in sorted(runs.items()):
+        seconds = sorted(row["seconds"])
+        median = f"{seconds[len(seconds) // 2] // 60}m" if seconds else "-"
+        checks = f"{row['passed']}/{row['checked']}" if row["checked"] else "-"
+        print(f"{role:<10} {model:<40} {row['started']:>7} {len(seconds):>8} {median:>7} {checks:>9}")
 
-label_pane "$target" "$agent" "$model" "$effort" "$ws" "$HC_TERMINAL_ID"
-write_pane_context "$target" "$spec_file"
-hc send "$target" "$task"
-echo "sent to $target; the reply will arrive as REPORT(...)"
+
+def report(text):
+    """Send a child's result to the parent hc recorded; there is no other target."""
+    outbox = os.environ.get("ASK_OUTBOX")
+    if outbox:  # sandboxed: no Herdr socket; agent-sandbox forwards this
+        text = check_accept() + text
+        draft = Path(outbox) / f".report-{secrets.token_hex(4)}"
+        draft.write_text(json.dumps({"text": text}))
+        draft.rename(Path(outbox) / f"{draft.name[1:]}.json")
+        return
+    own = terminal(me())
+    if not own or own.get("labels", {}).get("ask") != "1" or not own.get("parent"):
+        die("this terminal is not a delegated child")
+    name = own.get("name") or own["address"]
+    text = check_accept() + (text.strip() or "finished")
+    found = re.match(r"CHECKS (\d+)/(\d+)", text)
+    checks = {"checks": [int(found[1]), int(found[2])]} if found else {}
+    if len(text) > REPORT_CHARS:
+        path = Path(project_root()) / ".agents" / "handoff" / f"{name}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # A child could have planted a symlink pointing outside its project.
+        if not path.resolve().is_relative_to(Path(project_root()).resolve()):
+            die(f"refusing to write the report outside the project: {path}")
+        path.write_text(f"# Report from {name}\n\n{text}\n")
+        message = f"{text[:300]}… (full report: {path})"
+    else:
+        message = text
+    hc("send", own["parent"], f"REPORT({name}): {message}")
+    log("report", name, text, **checks)
+    if own["labels"].get("keep") != "1":
+        close_later(own["address"])
+
+
+def quota():
+    done = run(str(BIN / "agent-quota"))
+    rows = {line.split()[0]: line.split()[1] for line in done.stdout.splitlines() if len(line.split()) > 2}
+    forced = bool(re.search(r"^economy: ON \(forced\)", done.stdout, re.MULTILINE))
+    return rows, forced
+
+
+def classify(task, roles):
+    """Rank the role descriptions against the task with omp's free judge model."""
+    with tempfile.TemporaryDirectory() as directory:
+        for name, role in roles.items():
+            (Path(directory) / f"{name}.txt").write_text(role["when"])
+        try:
+            done = run("omp", "find", task[:2000], directory, "--json", "--quiet", timeout=20)
+            ranking = json.loads(done.stdout)["ranking"]
+            if ranking["ranker"] == "judge":
+                return Path(ranking["read"][0]).stem
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, IndexError):
+            pass
+    print("ask: judge unavailable; using role 'implement'", file=sys.stderr)
+    return "implement"
+
+
+def quota_row(agent, model):
+    if agent == "omp":
+        if model.startswith("local-"):
+            return "llamacpp"
+        return {"openai-codex": "codex", "github-copilot": "copilot", "llamacpp": "llamacpp"}.get(
+            model.split("/")[0], "omp"
+        )
+    if agent == "agy":
+        return "agy-3p" if model in ("opus", "sonnet", "gpt-oss") else "agy"
+    return agent
+
+
+def pick(target, rows):
+    """Resolve a role or agent[:model] to (role, agent, model)."""
+    roles = json.loads(ROLES.read_text())
+    if target in roles:
+        candidates = [c.partition(":")[::2] for c in roles[target]["agents"]]
+        for wanted in (("ok", "low"), ("unknown",)):
+            for agent, model in candidates:
+                free = model.endswith("-free")
+                if shutil.which(agent) and (free or rows.get(quota_row(agent, model), "unknown") in wanted):
+                    return target, agent, model
+        die(f"no candidate for role '{target}' has quota (see agent-quota)")
+    agent, _, model = target.partition(":")
+    if agent not in AGENTS:
+        die(f"unknown role or agent '{target}' (roles: {', '.join(roles)}; agents: {', '.join(AGENTS)})")
+    if rows.get(quota_row(agent, model)) == "out" and not model.endswith("-free"):
+        die(f"'{target}' is out of quota (see agent-quota); use a role to pick another")
+    return agent, agent, model
+
+
+def agent_argv(agent, model, effort, task):
+    if any(bad in model for bad in BLOCKED_MODELS):
+        die(f"model '{model}' is blocked (broken tool calling)")
+    argv = [shutil.which(agent) or die(f"'{agent}' is not installed")]
+    if model:
+        if agent == "omp" and model.startswith("local-"):
+            model = f"llamacpp/{model}"
+        elif agent == "agy" and model in AGY_MODELS:
+            prefix, top = AGY_MODELS[model]
+            level = {"": "medium", "none": "low", "off": "low", "minimal": "low", "max": top}.get(effort, effort)
+            model = f"{prefix}-{top if level == 'xhigh' else level}"
+        elif agent == "agy" and model == "gpt-oss":
+            model = "gpt-oss-120b-medium"
+        argv += ["--model", model]
+    if effort:
+        argv += ["--thinking" if agent == "omp" else "--effort", effort]
+    # The task is part of the launch, so it cannot be lost while the agent boots.
+    return argv + (["-i", task] if agent == "agy" else [task])
+
+
+def load_spec(path):
+    try:
+        spec = json.loads(Path(path).read_text())
+        assert spec["goal"] and spec["accept"] and all(isinstance(c, str) and c for c in spec["accept"])
+    except (OSError, ValueError, KeyError, TypeError, AssertionError):
+        die(f"invalid spec '{path}': need goal and a non-empty accept[] (agents/task.schema.json)")
+    wanted = spec.get("workspace")
+    if wanted and project_key(wanted) != project_key():
+        die(f"spec is for project '{wanted}' but this is '{project_root()}'")
+    return spec
+
+
+def spec_task(spec):
+    lines = [f"Goal: {spec['goal']}"]
+    if spec.get("context"):
+        lines.append(f"Read first: {', '.join(spec['context'])}.")
+    lines.append(
+        f"You may edit only: {', '.join(spec['files'])}." if spec.get("files") else "Read-only: do not edit files."
+    )
+    return "\n".join(lines + ["Acceptance:"] + [f"- {c}" for c in spec["accept"]])
+
+
+def confirm_agy_trust(name):
+    """Delegating expresses trust in this workspace; answer only that dialog."""
+    for _ in range(50):
+        screen = run(HC, "read", name).stdout
+        if "Do you trust the contents of this project?" in screen and "> Yes, I trust this folder" in screen:
+            run(HC, "send", "--force", name, "")
+            return
+        time.sleep(0.2)
+
+
+def spawn(target, args, effort, sudo, keep, sandbox):
+    own = me()
+    if (terminal(own) or {}).get("labels", {}).get("ask") == "1" or os.environ.get("ASK_PARENT"):
+        die("delegated children cannot start agents")
+    live = children()
+    if len(live) >= MAX_CHILDREN:
+        die(f"already {len(live)} children ({', '.join(t['name'] for t in live)}); ask --done one first")
+    spec = load_spec(args[1]) if args[0] == "--spec" and len(args) == 2 else None
+    rows, forced = quota()
+    if target == "auto":
+        text = spec["goal"] if spec else " ".join(args)
+        target = classify(text, json.loads(ROLES.read_text()))
+    role, agent, model = pick(target, rows)
+    if spec:
+        effort = effort or spec.get("effort", "")
+        sudo = sudo or (spec.get("sudo_reason") or ("declared in spec" if spec.get("needs_sudo") else ""))
+    # Economy is per provider: only a tight (or forced) one is throttled.
+    if not effort and (forced or rows.get(quota_row(agent, model)) == "low"):
+        effort = "low"
+    effort = effort or json.loads(ROLES.read_text()).get(role, {}).get("effort", "")
+    root = project_root()
+    slug = re.sub(r"[^a-z0-9-]+", "-", f"{role}-{Path(root).name}".lower())[:27].strip("-")
+    name = f"{slug}-{secrets.token_hex(2)}"
+    text = spec_task(spec) if spec else " ".join(args)
+    summary = " ".join((spec["goal"] if spec else text).split())[:120]
+    task = text
+    if agent == "agy":  # no stop hook: it has to report itself
+        task += "\nWhen finished, run: ask --reply '<short report>'"
+    if sudo:
+        print(f"ask: SUDO NOTICE: this task may request elevation ({sudo})", file=sys.stderr)
+        task += f"\nElevation is expected ({sudo}): batch it into one `privileged-request run` call."
+    if (Path(root) / ".agents").is_dir():
+        run(str(BIN / "agents-index"), root)
+
+    context = {
+        "ASK_PARENT": own,
+        "ASK_WORKSPACE": root,
+        "ASK_BASE": os.getcwd(),
+        "ASK_READONLY": "1" if spec and not spec.get("files") else "0",
+        "ASK_SPEC_FILES": "\n".join((spec or {}).get("files", [])),
+        "ASK_ACCEPT": json.dumps((spec or {}).get("accept", [])),
+    }
+    # hc shows argv to anyone listing terminals, so secrets are never forwarded.
+    skip = re.compile(
+        r"^(HC_|HERDR_|ASK_|TERM|TMUX|ZELLIJ|KITTY_|ANTIGRAVITY_|SHLVL$|PWD$|OLDPWD$|_$)"
+        r"|TOKEN|SECRET|PASSWORD|API_KEY"
+    )
+    env = [f"{k}={v}" for k, v in os.environ.items() if not skip.search(k)]
+    env += [f"{k}={v}" for k, v in context.items()]
+    argv = agent_argv(agent, model, effort, task)
+    # A role may start omp with less loaded (see agents/roles.json "disable").
+    unused = json.loads(ROLES.read_text()).get(role, {}).get("disable")
+    if agent == "omp" and unused:
+        made = run(str(BIN / "agent-ext"), "overlay", *unused)
+        if made.returncode:
+            die(f"cannot build the role profile: {made.stderr.strip()}")
+        argv[1:1] = ["--config", made.stdout.strip()]
+    # agy signs in through the desktop keyring, which the sandbox hides.
+    sandbox = sandbox and agent != "agy" and not sudo and sys.platform == "linux" and bool(shutil.which("bwrap"))
+    if sandbox:
+        flags = ["--readonly"] if context["ASK_READONLY"] == "1" else []
+        argv = [str(BIN / "agent-sandbox"), "--workspace", root, *flags, "--", *argv]
+    # Without a declared elevation need the kernel refuses privilege gain.
+    elif not sudo and sys.platform == "linux" and shutil.which("setpriv"):
+        argv = [shutil.which("setpriv"), "--no-new-privs", *argv]
+    if not sandbox:
+        print("ask: this child runs WITHOUT a sandbox", file=sys.stderr)
+    labels = {
+        "ask": "1",
+        "role": role,
+        "agent": agent,
+        "model": model,
+        "effort": effort,
+        "project": project_key(),
+        "task": summary,
+        "keep": "1" if keep else "0",
+        "where": f"{Path(root).name} / {role}",
+    }
+    command = [HC, "run", "--bg", "--rm", "--name", name, "--parent", own, "--cwd", os.getcwd()]
+    for key, value in labels.items():
+        if value:
+            command += ["--label", f"{key}={value}"]
+    done = run(*command, "--", "env", *env, *argv)
+    if done.returncode:
+        die(f"could not start child: {done.stderr.strip()}")
+    if agent == "agy":
+        confirm_agy_trust(name)
+    if shutil.which("herdr-app") and run("herdr-app", "status").returncode == 0:
+        child = terminal(name)  # None if it already exited and --rm removed it
+        if child:
+            run("herdr-app", "do", "terminal.keep", "--terminal", child["address"], "--place", "tab")
+    log("start", name, f"{agent}:{model}\n\n{text}", role=role, model=f"{agent}:{model}")
+    print(f"started {name} ({agent}{':' + model if model else ''}); its reply arrives as REPORT({name})")
+
+
+def decide(decision, request, reason):
+    path = GATE / "requests" / f"{request}.req.json"
+    if "/" in request or not path.is_file():
+        die(f"no pending request '{request}'")
+    owner = json.loads(path.read_text()).get("parent", "")
+    if os.environ.get("HC_TERMINAL_ID") not in (None, "", owner):
+        die(f"request '{request}' belongs to '{owner}'")
+    temp = path.parent / f".{request}.{os.getpid()}.tmp"
+    temp.write_text(json.dumps({"decision": decision, "reason": reason}))
+    temp.rename(path.parent / f"{request}.decision.json")
+    print(f"{decision} {request}" + (f" ({reason})" if reason else ""))
+
+
+def pending():
+    own, found = os.environ.get("HC_TERMINAL_ID"), False
+    for path in sorted((GATE / "requests").glob("*.req.json")):
+        r = json.loads(path.read_text())
+        if own and r.get("parent") != own:
+            continue
+        found = True
+        print(
+            f"{r['id']}\t[{r['tag']}]\t{r['worker']} ({r['client']} {r['tool']}): {r.get('command') or r.get('path')}"
+        )
+    if not found:
+        print("no pending permission requests")
+
+
+def verify(path, directory):
+    failed = 0
+    for command in load_spec(path)["accept"]:
+        done = subprocess.run(
+            ["bash", "-c", command], cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        )
+        last = next((line for line in reversed(done.stdout.splitlines()) if line.strip()), "")
+        print(f"[{'FAIL' if done.returncode else 'PASS'}] {command}" + (f" — {last}" if last else ""))
+        failed |= bool(done.returncode)
+    return failed
+
+
+def main(argv):
+    effort = sudo = ""
+    keep, sandbox = False, True
+    while argv and argv[0].startswith("-"):
+        flag, rest = argv[0], argv[1:]
+        if flag == "--reply" and rest:
+            return report(" ".join(rest))
+        if flag == "--report":  # used by agent-gate's stop hook
+            return report(sys.stdin.read())
+        if flag == "--to" and len(rest) > 1:
+            child = own_child(rest[0])
+            hc("send", child["address"], " ".join(rest[1:]))
+            return
+        if flag == "--stats":
+            return stats()
+        if flag == "--ls":
+            for t in children():
+                labels = t["labels"]
+                print(f"{t['name']}\t{labels.get('agent')}:{labels.get('model', '')}\tturn {t.get('turn')}")
+            return
+        if flag == "--done" and rest:
+            for t in children() if rest[0] == "--all" else [own_child(rest[0])]:
+                hc("kill", t["address"])
+                print(f"closed {t['name']}")
+            return
+        if flag == "--pending":
+            return pending()
+        if flag in ("--allow", "--deny") and rest:
+            return decide(flag[2:], rest[0], " ".join(rest[1:]))
+        if flag == "--verify" and rest:
+            sys.exit(verify(rest[0], rest[1] if len(rest) > 1 else "."))
+        if flag == "--keep":
+            keep, argv = True, rest
+        elif flag == "--no-sandbox":
+            sandbox, argv = False, rest
+        elif flag == "--effort" and rest:
+            effort, argv = rest[0], rest[1:]
+        elif flag == "--sudo" and rest:
+            sudo, argv = rest[0], rest[1:]
+        elif flag in ("-h", "--help"):
+            print(__doc__.strip())
+            return
+        else:
+            die(__doc__.strip(), 2)
+    if len(argv) < 2:
+        die(__doc__.strip(), 2)
+    spawn(argv[0], argv[1:], effort, sudo, keep, sandbox)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -6,3 +6,6 @@ __pycache__/
 .agent/
 .agents/
 .codex/
+*.yml.lock
+/ai/herdr-app/mods/**/gpui-kit.d.ts
+/ai/herdr-app/mods/**/jsconfig.json

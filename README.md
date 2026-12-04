@@ -10,7 +10,7 @@ Modular dotfiles manager for Arch Linux and macOS, orchestrated via `dot.sh`.
 - `emacs/` - Emacs configuration and launchers
 - `arch/` - Arch Linux desktop environment (Hyprland, Noctalia, host overrides)
 - `arch_server/` - Arch Linux server helpers (including `sudo-queue`)
-- `ai/` - Cross-agent orchestration (`ask`, `orch`, `agent-gate`, `agent-quota`, `omp`, `codex`, `claude`, `copilot`)
+- `ai/` - Cross-agent orchestration (`ask`, `agent-gate`, `agent-quota`, `omp`, `claude`, `agy`)
 - `local-ai/` - Local `llama.cpp` router (`llamacpp-daemon.service`), hardware/host presets, and on-demand GGUF puller (`local-ai-pull`)
 - `ai-assistant/` - Optional Linux server tooling for Hermes fleet and Laya ([setup](ai-assistant/README.md))
 - `macos/` - macOS-specific setup

@@ -5,8 +5,8 @@ set -euo pipefail
 
 export PI_CODING_AGENT_DIR="${OMP_AGENT_DIR:-$HOME/.omp/agent}"
 
-# config.yml only enables opencode-go; do not let stray metered keys
-# authenticate another provider.
+# Providers authenticate by subscription login; do not let stray metered keys
+# take over.
 unset OPENAI_API_KEY GEMINI_API_KEY
 
 OMP_BIN_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/omp/bin"

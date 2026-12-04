@@ -1,163 +1,226 @@
-#!/usr/bin/env bash
-# Shared quota board so the orchestrator knows who is available.
-#   agent-quota                          show every agent, routing state, and economy mode
-#   agent-quota set <agent> ok|low|out <reset-at> [note...]  record provider reset & note
-#   agent-quota economy [on|off|auto]    get or set token economy mode (default: auto)
-# omp is read live from `omp usage --json` (OpenCode Go 5h/weekly/monthly
-# windows). Claude Code, agy, copilot, and codex currently have no supported
-# CLI endpoint for subscription reset times; record the time their provider
-# shows rather than inferring it from local transcripts.
-set -euo pipefail
+#!/usr/bin/env python3
+"""Shared quota board, read live from each harness's own CLI.
 
-STATE="${XDG_STATE_HOME:-$HOME/.local/state}/agents/quota"
-ECONOMY_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/agents/economy"
-AGENTS="agy claude copilot codex"
-USE_BEFORE_RESET_SECONDS=$((12 * 60 * 60))
-mkdir -p "$(dirname "$STATE")"
-touch "$STATE"
+  agent-quota                          show every provider, routing state and economy mode
+  agent-quota economy [on|off|auto]    get or set token economy mode (default: auto)
+  agent-quota --refresh                ignore the cache
+  agent-quota --json                   the same board for programs
 
-reset_epoch() {
-  local reset_at="${1:-}" value
-  [ -n "$reset_at" ] || return 1
-  [[ "$reset_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || return 1
-  value="${reset_at/Z/+00:00}"
-  value="${value%:*}${value: -2}"
-  date -j -f '%Y-%m-%dT%H:%M:%S%z' "$value" +%s 2>/dev/null ||
-    date -d "$reset_at" +%s 2>/dev/null
-}
+omp (OpenCode Go, Codex, Copilot) comes from `omp usage --json`, agy from
+`agy usage --json` and claude from `claude -p /usage` (spends no tokens).
+"""
 
-duration() {
-  local seconds="$1" hours minutes
-  [ "$seconds" -gt 0 ] || { printf 'now'; return; }
-  hours=$((seconds / 3600))
-  minutes=$(((seconds % 3600) / 60))
-  if [ "$hours" -gt 0 ]; then
-    printf '%dh%02dm' "$hours" "$minutes"
-  else
-    printf '%dm' "$minutes"
-  fi
-}
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
 
-if [ "${1:-}" = set ]; then
-  [ $# -ge 4 ] || { sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
-  agent="$2" status="$3" reset_at="$4"
-  shift 4
-  user_note="$*"
-  case " $AGENTS " in *" $agent "*) ;; *) echo "agent-quota: unknown agent '$agent'" >&2; exit 2 ;; esac
-  case "$status" in ok | low | out) ;; *) echo "agent-quota: status must be ok, low or out" >&2; exit 2 ;; esac
-  reset_epoch "$reset_at" >/dev/null || {
-    echo "agent-quota: reset-at must be ISO 8601, e.g. 2026-11-28T02:00:00-03:00" >&2
-    exit 2
-  }
-  grep -v "^$agent " "$STATE" >"$STATE.tmp" || true
-  printf '%s %s %s %s%s\n' "$agent" "$status" "$reset_at" "$(date +%s)" "${user_note:+ $user_note}" >>"$STATE.tmp"
-  mv "$STATE.tmp" "$STATE"
-  exit 0
-fi
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "agents"
+CACHE = STATE / "quota.json"
+ECONOMY = STATE / "economy"
+CACHE_TTL = 120
+PREFER_NOW = 12 * 3600
+LOW = 0.2
+OMP_PROVIDERS = {"opencode-go": "omp", "openai-codex": "codex", "github-copilot": "copilot"}
+AGENTS = ["omp", "codex", "copilot", "agy", "agy-3p", "claude"]
+DISPLAY_NAMES = {"omp": "OpenCode Go", "agy": "agy-gemini", "agy-3p": "agy-claude"}
 
-if [ "${1:-}" = economy ]; then
-  if [ $# -eq 2 ]; then
-    case "$2" in on | off | auto) printf '%s\n' "$2" >"$ECONOMY_FILE"; exit 0 ;; *)
-      echo "agent-quota: economy mode must be on, off or auto" >&2; exit 2 ;; esac
-  elif [ $# -gt 2 ]; then
-    echo "agent-quota: usage: agent-quota economy [on|off|auto]" >&2; exit 2
-  fi
-fi
 
-claude_5h() {
-  local dir="${CLAUDE_CONFIG_DIR:-$HOME/.config/claude}/projects"
-  [ -d "$dir" ] || return 0
-  find "$dir" -name '*.jsonl' -mmin -300 -print0 2>/dev/null |
-    xargs -0 cat 2>/dev/null |
-    grep -o '"output_tokens":[0-9]*' |
-    awk -F: '{s+=$2} END {printf "%d output tokens in the last 5h", s}'
-}
+def run(*argv):
+    # A usage probe is not a delegated worker: it must not report to anyone.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ASK_") and k != "HC_TERMINAL_ID"}
+    return subprocess.run(
+        argv, capture_output=True, text=True, timeout=45, check=True, env=env, cwd=STATE, stdin=subprocess.DEVNULL
+    ).stdout
 
-# state = out if any window is exhausted, low from 80% used, else ok.
-omp_usage() {
-  command -v jq >/dev/null 2>&1 || { echo "unknown no jq"; return; }
-  omp usage --json 2>/dev/null | jq -r '
-    [.reports[].limits[]] as $l
-    | if ($l | length) == 0 then "unknown no usage data"
-      else (if any($l[]; .status == "exhausted") then "out"
-            elif any($l[]; .amount.usedFraction >= 0.8) then "low" else "ok" end)
-        + " " + ([$l[] | "\(.window.id) \((.amount.usedFraction * 100) | floor)%"] | join(", "))
-      end' || echo "unknown omp usage failed"
-}
 
-economy_reasons=()
-read -r omp_status omp_note <<<"$(omp_usage)"
-[ "$omp_status" = out ] && omp_note="$omp_note; free models only"
-if [ "$omp_status" = low ] || [ "$omp_status" = out ]; then
-  economy_reasons+=("omp $omp_status")
-fi
+# A window is (label, remaining fraction, reset epoch or None).
+def omp_windows():
+    found = {}
+    for report in json.loads(run("omp", "usage", "--json"))["reports"]:
+        name = OMP_PROVIDERS.get(report.get("provider"))
+        for limit in report.get("limits", []) if name else []:
+            left = limit.get("amount", {}).get("remainingFraction")
+            if left is None:
+                continue
+            window = limit.get("window") or {}
+            reset = window.get("resetsAt")
+            found.setdefault(name, []).append(
+                (window.get("id") or limit.get("id"), left, reset / 1000 if reset else None)
+            )
+    return found
 
-rows=()
-for agent in $AGENTS; do
-  line=$(grep "^$agent " "$STATE" || true)
-  user_note=""
-  if [ -n "$line" ]; then
-    read -r _ status reset_at ts user_note <<<"$line"
-    reset=$(reset_epoch "$reset_at" || true)
-    remaining=$((reset - $(date +%s)))
-    if [ "$remaining" -le 0 ]; then
-      route="refresh"
-      note="reset passed; refresh from provider"
-    elif [ "$status" = out ]; then
-      route="wait"
-      note="resets in $(duration "$remaining")"
-      economy_reasons+=("$agent out")
-    elif [ "$remaining" -le "$USE_BEFORE_RESET_SECONDS" ]; then
-      route="prefer-now"
-      note="use before reset in $(duration "$remaining")"
-      [ "$status" = low ] && economy_reasons+=("$agent low")
-    else
-      route="normal"
-      note="resets in $(duration "$remaining")"
-      [ "$status" = low ] && economy_reasons+=("$agent low")
-    fi
-  else
-    status=ok route=normal note="reset unknown"
-  fi
-  [ "$agent" = claude ] && note="$note; $(claude_5h)"
-  [ -n "$user_note" ] && note="$note; $user_note"
-  rows+=("$(printf '%-8s %-5s %-12s %s' "$agent" "$status" "$route" "$note")")
-done
 
-economy_pref="auto"
-[ -f "$ECONOMY_FILE" ] && economy_pref=$(tr -d '[:space:]' <"$ECONOMY_FILE")
-case "$economy_pref" in
-on) economy_state="on"; economy_why="forced" ;;
-off) economy_state="off"; economy_why="forced" ;;
-*)
-  if [ ${#economy_reasons[@]} -gt 0 ]; then
-    economy_state="on"
-    economy_why="auto: $(IFS=', '; echo "${economy_reasons[*]}")"
-  else
-    economy_state="off"
-    economy_why="auto"
-  fi
-  ;;
-esac
+def agy_windows():
+    found = {}
+    for group in json.loads(run("agy", "usage", "--json"))["command"]["data"]["groups"]:
+        name = "agy" if group["name"].startswith("Gemini") else "agy-3p"
+        for b in group["buckets"]:
+            if b.get("disabled"):
+                continue
+            reset = b.get("reset_time")
+            found.setdefault(name, []).append(
+                (
+                    b["window"],
+                    b["remaining_fraction"],
+                    datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp() if reset else None,
+                )
+            )
+    return found
 
-if [ "${1:-}" = economy ]; then
-  printf '%s (%s)\n' "$economy_state" "$economy_why"
-  exit 0
-fi
 
-printf '%-8s %-5s %-12s %s\n' agent state route note
-printf '%-8s %-5s %-12s %s\n' omp "$omp_status" live "$omp_note"
-for row in "${rows[@]}"; do
-  printf '%s\n' "$row"
-done
+def claude_reset(text):
+    """'Dec 4, 12:50am (America/Recife)' or 'Dec 4, 9pm (...)' to an epoch."""
+    m = re.match(r"(\w{3}) (\d+), (\d+)(?::(\d+))?(am|pm) \(([^)]+)\)", text)
+    if not m:
+        return None
+    from zoneinfo import ZoneInfo
 
-llamacpp_status() {
-  local url="${LLAMACPP_URL:-http://127.0.0.1:58000/v1/models}"
-  if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 1 "$url" >/dev/null 2>&1; then
-    printf '%-8s %-5s %-12s %s\n' llamacpp ok local "local-code, local-general, local-fast ready"
-  else
-    printf '%-8s %-5s %-12s %s\n' llamacpp out offline "start llamacpp-daemon.service"
-  fi
-}
-llamacpp_status
-printf 'economy: %s (%s)\n' "$(printf '%s' "$economy_state" | tr '[:lower:]' '[:upper:]')" "$economy_why"
+    month, day, hour, minute, half, zone = m.groups()
+    tz = ZoneInfo(zone)
+    now = datetime.now(tz)
+    when = datetime.strptime(f"{now.year} {month} {day}", "%Y %b %d").replace(
+        hour=int(hour) % 12 + (12 if half == "pm" else 0), minute=int(minute or 0), tzinfo=tz
+    )
+    if (now - when).days > 180:
+        when = when.replace(year=now.year + 1)
+    return when.timestamp()
+
+
+def claude_windows():
+    # GUI launchers (Herdr app) miss the shell's XDG variables; without this claude looks logged out.
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "claude"
+    if xdg.is_dir():
+        os.environ.setdefault("CLAUDE_CONFIG_DIR", str(xdg))
+    out = json.loads(run("claude", "-p", "/usage", "--output-format", "json", "--no-session-persistence"))
+    windows = []
+    for label, pattern in (("5h", r"Current session"), ("7d", r"Current week \(all models\)")):
+        m = re.search(pattern + r": (\d+(?:\.\d+)?)% used(?: · resets ([^\n]+))?", out["result"])
+        if m:
+            windows.append((label, 1 - float(m[1]) / 100, claude_reset(m[2] or "")))
+    return {"claude": windows} if windows else {}
+
+
+def collect(refresh):
+    if not refresh:
+        try:
+            if time.time() - CACHE.stat().st_mtime < CACHE_TTL:
+                return json.loads(CACHE.read_text())
+        except (OSError, ValueError):
+            pass
+
+    def safe(probe):
+        try:
+            return probe()
+        except Exception:  # a missing or logged-out CLI only blanks its own rows
+            return {}
+
+    found = {}
+    with ThreadPoolExecutor() as pool:
+        for result in pool.map(safe, (omp_windows, agy_windows, claude_windows)):
+            found.update(result)
+    CACHE.write_text(json.dumps(found))
+    return found
+
+
+def duration(seconds):
+    seconds = max(0, int(seconds))
+    days, hours, minutes = seconds // 86400, seconds % 86400 // 3600, seconds % 3600 // 60
+    return f"{days}d{hours}h" if days else f"{hours}h{minutes}m"
+
+
+def pool_row(name, state, route, note, windows=()):
+    return {
+        "name": name,
+        "display_name": DISPLAY_NAMES.get(name, name),
+        "state": state,
+        "route": route,
+        "note": note,
+        "windows": windows,
+    }
+
+
+def row(name, windows, now):
+    """Describe quota windows without making the UI parse the printed note.
+
+    >>> r = row("omp", [("weekly", 0.25, 190000), ("5h", 0.5, None)], 10000)
+    >>> r["name"], r["display_name"], r["state"]
+    ('omp', 'OpenCode Go', 'ok')
+    >>> r["windows"]
+    [{'label': 'weekly', 'used_percent': 75, 'reset_epoch': 190000, 'resets_in': '2d2h'}, {'label': '5h', 'used_percent': 50, 'reset_epoch': None, 'resets_in': None}]
+    """
+    if not windows:
+        return pool_row(name, "unknown", "unknown", "no usage data; check login")
+    worst = min(w[1] for w in windows)
+    state = "out" if worst <= 0 else "low" if worst <= LOW else "ok"
+    usage = [
+        {
+            "label": label,
+            "used_percent": round((1 - left) * 100),
+            "reset_epoch": reset,
+            "resets_in": duration(reset - now) if reset is not None else None,
+        }
+        for label, left, reset in windows
+    ]
+    notes = [f"{w['label']} {w['used_percent']}%" + (f" ({w['resets_in']})" if w["resets_in"] else "") for w in usage]
+    # The window that resets last is the one whose leftover quota would be lost.
+    longest = max((w for w in windows if w[2]), key=lambda w: w[2], default=None)
+    if state == "out":
+        route = "wait"
+    elif longest and longest[2] - now <= PREFER_NOW:
+        route = "prefer-now"
+    else:
+        route = "normal"
+    return pool_row(name, state, route, "used: " + ", ".join(notes), usage)
+
+
+def llamacpp():
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:58000/v1/models", timeout=1):
+            return "ok", "local", "local-code, local-general, local-fast ready"
+    except OSError:
+        return "out", "local", "daemon not responding"
+
+
+def main(args):
+    STATE.mkdir(parents=True, exist_ok=True)
+    if args[:1] == ["economy"] and len(args) > 1:
+        if len(args) != 2 or args[1] not in ("on", "off", "auto"):
+            sys.exit("agent-quota: usage: agent-quota economy [on|off|auto]")
+        ECONOMY.write_text(args[1] + "\n")
+        return
+    if args not in ([], ["--refresh"], ["--json"], ["economy"]):
+        sys.exit(__doc__.strip())
+    found = collect(args == ["--refresh"])
+    now = time.time()
+    rows = [row(name, found.get(name), now) for name in AGENTS]
+    pref = ECONOMY.read_text().strip() if ECONOMY.exists() else "auto"
+    if pref in ("on", "off"):
+        economy, why = pref, "forced"
+    else:
+        # One empty pool is routine; economy starts when little is left to fall back on.
+        healthy = sum(r["state"] == "ok" for r in rows)
+        tight = ", ".join(f"{r['name']} {r['state']}" for r in rows if r["state"] in ("low", "out"))
+        economy = "on" if healthy < 2 else "off"
+        why = f"auto: {healthy} healthy" + (f"; tight: {tight}" if tight else "")
+    if args == ["economy"]:
+        print(f"{economy} ({why})")
+        return
+    rows.append(pool_row("llamacpp", *llamacpp()))
+    if args == ["--json"]:
+        print(json.dumps({"economy": economy, "why": why, "rows": rows}))
+        return
+    print(f"{'agent':<8} {'state':<7} {'route':<12} note")
+    for r in rows:
+        print("{name:<8} {state:<7} {route:<12} {note}".format_map(r))
+    print(f"economy: {economy.upper()} ({why})")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
