@@ -1,0 +1,680 @@
+// Board for the agent system: permissions, questions, tasks, usage, reports.
+// All data comes from `agent-board --json`; this file only draws it.
+// Toggle with ctrl-shift-a. Keys: r refresh, Esc close.
+
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { exec, run, notify, checking, props, openOverlay, closeOverlay, setBadge, shared, setShared, theme, window, layout } from "herdr";
+
+const EMPTY = { usage: { rows: [], economy: "unknown" }, tasks: [], waiting: [], permissions: [], history: [] };
+const SIZES = {
+  buttonHeight: 24,
+  buttonIcon: 24,
+  buttonText: 12,
+  buttonIconText: 17,
+  cardPadding: 8,
+  cardGap: 8,
+  cardRadius: 8,
+  cardTextGap: 4,
+  pillText: 11,
+  boardHeaderHeight: 40,
+  boardHeaderPadding: 12,
+  bodyPadding: 12,
+  bodyGap: 12,
+  boardRadius: 8,
+};
+
+const USAGE_SIZES = {
+  rowGap: 2,
+  rowPaddingX: 8,
+  rowPaddingY: 6,
+  windowGap: 2,
+  windowTopPadding: 2,
+  providerText: 13,
+  detailText: 10,
+  progressHeight: 8,
+};
+
+// Backend provider keys stay unchanged; only their labels are presentation-specific.
+
+const PROVIDER_NAMES = {
+  omp: "OpenCode GO",
+  codex: "Codex",
+  copilot: "Copilot",
+  agy: "AGY-Gemini",
+  "agy-3p": "AGY-Claude",
+  claude: "Claude",
+  llamacpp: "Llama.Cpp",
+};
+
+function providerDisplayName(row) {
+  const mappedName = PROVIDER_NAMES[row.name];
+  return typeof mappedName === "string"
+    ? mappedName
+    : row.display_name ?? row.name;
+}
+
+const clip = (text, size) => {
+  const flat = (text ?? "").replace(/\s+/g, " ").trim();
+  return flat.length > size ? `${flat.slice(0, size - 1)}…` : flat;
+};
+
+function shown(node, id) {
+  return !!node && !node.hidden && (node.id === id || !!node.children?.some((child) => shown(child, id)));
+}
+
+function relativeTime(at, now) {
+  if (!Number.isFinite(at) || at <= 0) return "";
+  const seconds = Math.max(0, Math.floor(now - at));
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function resetText(window, now) {
+  if (!window.resets_in) return "";
+  if (window.reset_epoch - now <= 86400) return window.resets_in;
+  const date = new Date(window.reset_epoch * 1000);
+  const hour = String(date.getHours()).padStart(2, "0");
+  const minute = String(date.getMinutes()).padStart(2, "0");
+  return `${window.resets_in} · ${MONTHS[date.getMonth()]} ${date.getDate()}, ${hour}:${minute}`;
+}
+
+export default class AgentBoard extends View {
+  init(_props, cx) {
+    const p = props();
+    this.entry = p?.entry;
+    this.docked = !!p?.docked;
+    this.nextRefresh = 0;
+    this.handle = cx.focus_handle();
+    if (!this.docked && !checking()) this.handle.focus();
+    if (this.entry) return;
+    this.data = EMPTY;
+    this.loadError = "";
+    this.commandError = "";
+    this.loading = false;
+    this.seen = null;
+    if (checking()) return;
+    cx.timer.every(5000, (cx) => {
+      if (this.docked) this.refreshDock(cx);
+      else if (window()?.visible) this.refresh(cx);
+    });
+    if (!this.docked) this.refresh(cx, false);
+  }
+
+  refreshDock(cx, repaint = true) {
+    if (!window()?.visible || !shown(layout(), "board")) {
+      this.nextRefresh = 0;
+    } else if (!this.loading && Date.now() >= this.nextRefresh) {
+      this.refresh(cx, repaint);
+    }
+  }
+
+  dismiss() {
+    if (this.docked) {
+      run("layout.hide", { id: "board" });
+    } else {
+      closeOverlay(props()?.overlay);
+    }
+  }
+
+  refresh(cx, repaint = true) {
+    if (this.loading) return;
+    this.nextRefresh = Date.now() + 5000;
+    this.loading = true;
+    if (repaint) cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const result = await exec("agent-board", ["--json"], { timeout: 90000 });
+        if (result.code !== 0) throw new Error(result.stderr || "agent-board failed");
+        this.data = JSON.parse(result.stdout);
+        this.loadError = "";
+        if (!this.docked) this.announce();
+      } catch (error) {
+        this.loadError = String(error);
+      }
+      if (this.nextRefresh) this.nextRefresh = Date.now() + 5000;
+      this.loading = false;
+      cx.notify();
+    });
+  }
+
+  // Herdr already announces blocked agents; permission requests are ours.
+  announce() {
+    const ids = this.data.permissions.map((p) => p.id);
+    // In the agents layout the strip sends these, even with the board closed.
+    if (this.seen && shared("layout") !== "agents") {
+      for (const p of this.data.permissions.filter((p) => !this.seen.includes(p.id)))
+        notify({ title: `Permission: ${p.tag}`, body: clip(p.detail, 120), level: "warning" });
+    }
+    this.seen = ids;
+    const count = ids.length + this.data.waiting.length;
+    setBadge(count ? String(count) : null);
+  }
+
+  command(program, args, cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const result = await exec(program, args);
+        this.commandError = result.code === 0 ? "" : result.stderr.trim() || result.stdout.trim()
+          || `${program} exited with code ${result.code}`;
+      } catch (error) {
+        this.commandError = String(error);
+      }
+      this.refresh(cx, false);
+      cx.notify();
+    });
+  }
+
+  focusControl(_e, cx) {
+    this.handle.focus();
+    cx.stop_propagation();
+  }
+
+  button(id, label, primary, onClick, icon) {
+    const t = theme();
+    return h_flex()
+      .id(id)
+      .h(SIZES.buttonHeight)
+      .when(Boolean(icon), (el) => el
+        .w(SIZES.buttonIcon)
+        .accessibility_label(label)
+        .tooltip(label))
+      .when(!icon, (el) => el.px(8))
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .rounded(4)
+      .border_1()
+      .border_color(primary ? t.solid : t.border)
+      .bg(primary ? t.solid : t.raised)
+      .text_color(primary ? t.solid_foreground : t.foreground)
+      .text_size(SIZES.buttonText)
+      .cursor_pointer()
+      .hover((s) => s.bg(primary ? t.solid : t.hover).opacity(primary ? 0.85 : 1))
+      .on_mouse_down("left", (e, cx) => this.focusControl(e, cx))
+      .on_click(onClick)
+      .child(icon
+        ? div().text_size(SIZES.buttonIconText).child(icon)
+        : label);
+  }
+
+  cardHeading(title, status, color) {
+    const t = theme();
+    return h_flex()
+      .gap(4)
+      .items_center()
+      .child(div()
+        .flex_1()
+        .min_w(0)
+        .truncate()
+        .font_medium()
+        .text_color(t.foreground)
+        .child(title))
+      .when(Boolean(status), (el) => el.child(div()
+        .max_w("50%")
+        .px(4)
+        .truncate()
+        .rounded_full()
+        .bg(t.background)
+        .text_size(SIZES.pillText)
+        .text_color(color)
+        .child(status)));
+  }
+
+  card(id, title, detail, status, color, buttons = []) {
+    const t = theme();
+    return h_flex()
+      .id(id)
+      .flex_none()
+      .p(SIZES.cardPadding)
+      .gap(SIZES.cardGap)
+      .items_center()
+      .rounded(SIZES.cardRadius)
+      .border_1()
+      .border_color(t.border)
+      .bg(t.raised)
+      .child(v_flex()
+        .flex_1()
+        .min_w(0)
+        .gap(SIZES.cardTextGap)
+        .child(this.cardHeading(title, status, color))
+        .when(Boolean(detail), (el) => el.child(div()
+          .text_size(SIZES.pillText)
+          .text_color(t.muted)
+          .child(detail))))
+      .children(buttons);
+  }
+
+  sectionHeader(key, title, trailing, foldable, folded) {
+    const t = theme();
+    return h_flex()
+      .id(key)
+      .gap(8)
+      .items_center()
+      .when(foldable, (el) => el
+        .h(26)
+        .px(4)
+        .rounded(5)
+        .cursor_pointer()
+        .accessibility_label(`${folded ? "Expand" : "Collapse"} ${title}`)
+        .hover((s) => s.bg(t.hover))
+        .on_mouse_down("left", (e, cx) => this.focusControl(e, cx))
+        .on_click(() => setShared(key, !folded))
+        .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`)
+          .size(11)
+          .flex_none()
+          .text_color(t.muted)))
+      .child(div()
+        .flex_1()
+        .font_semibold()
+        .text_size(12)
+        .text_color(t.muted)
+        .child(title))
+      .when(Boolean(trailing), (el) => el.child(div()
+        .flex_none()
+        .text_size(SIZES.pillText)
+        .text_color(t.dim)
+        .child(trailing)));
+  }
+
+  section(title, trailing, cards, foldable = false) {
+    // Folded card builders stay lazy so closed sections do no render work.
+    const key = `agent-board.fold.${title}`;
+    const folded = foldable && shared(key) === true;
+    return v_flex()
+      .flex_none()
+      .gap(4)
+      .child(this.sectionHeader(key, title, trailing, foldable, folded))
+      .when(!folded, (el) => el.children(cards()));
+  }
+
+  usageWindow(window, now, color) {
+    const t = theme();
+    const used = window.used_percent;
+    const width = Math.max(0, Math.min(100, used));
+    const reset = resetText(window, now);
+    return v_flex()
+      .gap(USAGE_SIZES.windowGap)
+      .pt(USAGE_SIZES.windowTopPadding)
+      .child(h_flex()
+        .gap(8)
+        .items_center()
+        .text_size(USAGE_SIZES.detailText)
+        .text_color(t.muted)
+        .child(div()
+          .flex_1()
+          .min_w(0)
+          .truncate()
+          .child(window.label))
+        .child(div()
+          .flex_none()
+          .child(`${used}%`)))
+      .child(h_flex()
+        .gap(8)
+        .items_center()
+        .child(div()
+          .w("40%")
+          .h(USAGE_SIZES.progressHeight)
+          .flex_none()
+          .rounded_full()
+          .bg(t.background)
+          .overflow_hidden()
+          .when(width > 0, (el) => el.child(div()
+            .w(`${width}%`)
+            .h_full()
+            .rounded_full()
+            .bg(color))))
+        .when(Boolean(reset), (el) => el.child(div()
+          .flex_1()
+          .min_w(0)
+          .text_right()
+          .text_size(USAGE_SIZES.detailText)
+          .text_color(t.muted)
+          .child(reset))));
+  }
+
+  usageRow(row, now) {
+    const t = theme();
+    const color = { ok: t.done, low: t.accent, out: t.blocked }[row.state] ?? t.muted;
+    const windows = row.windows ?? [];
+    return v_flex()
+      .gap(USAGE_SIZES.rowGap)
+      .px(USAGE_SIZES.rowPaddingX)
+      .py(USAGE_SIZES.rowPaddingY)
+      .rounded(SIZES.cardRadius)
+      .border_1()
+      .border_color(t.border)
+      .bg(t.raised)
+      .child(h_flex()
+        .gap(8)
+        .items_center()
+        .child(div()
+          .flex_1()
+          .font_medium()
+          .text_size(USAGE_SIZES.providerText)
+          .text_color(t.foreground)
+          .child(providerDisplayName(row)))
+        .child(div()
+          .px(4)
+          .rounded_full()
+          .bg(t.background)
+          .text_size(USAGE_SIZES.detailText)
+          .text_color(color)
+          .child(row.state)))
+      .children(windows.length
+        ? windows.map((window) => this.usageWindow(window, now, color))
+        : [div()
+          .text_size(USAGE_SIZES.detailText)
+          .text_color(t.dim)
+          .child(row.note)]);
+  }
+
+  permissionCards(data) {
+    const t = theme();
+    return data.permissions.map((permission) => this.card(
+      `perm-${permission.id}`,
+      permission.tag,
+      [permission.worker, clip(permission.detail, 160)].filter(Boolean).join(" · "),
+      "Pending",
+      t.blocked,
+      [
+        this.button(
+          `allow-${permission.id}`,
+          "Allow",
+          true,
+          (_e, cx) => this.command(
+            "ask",
+            ["--allow", permission.id, "approved on the board"],
+            cx,
+          ),
+        ),
+        this.button(
+          `deny-${permission.id}`,
+          "Deny",
+          false,
+          (_e, cx) => this.command(
+            "ask",
+            ["--deny", permission.id, "denied on the board"],
+            cx,
+          ),
+        ),
+      ],
+    ));
+  }
+
+  waitingCards(data, focusAgent) {
+    const t = theme();
+    return data.waiting.map((waiting) => this.card(
+      `wait-${waiting.address}`,
+      waiting.name,
+      clip(waiting.message, 200),
+      waiting.kind,
+      t.blocked,
+      [this.button(
+        `answer-${waiting.address}`,
+        "Answer",
+        true,
+        focusAgent(waiting.address),
+      )],
+    ));
+  }
+
+  taskCards(data, focusAgent) {
+    const t = theme();
+    if (!data.tasks.length) {
+      return [div().text_color(t.dim).child("No delegated tasks.")];
+    }
+    return data.tasks.map((task) => {
+      const stateColors = { working: t.working, done: t.done, blocked: t.blocked };
+      return this.card(
+        `task-${task.address}`,
+        task.name,
+        [task.model, clip(task.task, 110)].filter(Boolean).join(" · "),
+        task.state,
+        stateColors[task.state] ?? t.muted,
+        [
+          this.button(`open-${task.address}`, "Open", false, focusAgent(task.address)),
+          this.button(
+            `stop-${task.address}`,
+            "Stop",
+            false,
+            (_e, cx) => this.command("hc", ["kill", task.address], cx),
+          ),
+        ],
+      );
+    });
+  }
+
+  usageCards(data, now) {
+    const t = theme();
+    return data.usage.rows.length
+      ? data.usage.rows.map((row) => this.usageRow(row, now))
+      : [div().text_color(t.dim).child("No usage data.")];
+  }
+
+  recentCards(data, now) {
+    const t = theme();
+    return data.history.length
+      ? data.history.map((entry, index) => this.recentRow(entry, index, now, t))
+      : [div().text_color(t.dim).child("No recent activity.")];
+  }
+
+  eventHeader(entry, now, t) {
+    const time = relativeTime(entry.at, now);
+    return h_flex()
+      .gap(8)
+      .items_center()
+      .child(div()
+        .flex_none()
+        .px(6)
+        .py(2)
+        .rounded_full()
+        .bg(t.background)
+        .text_size(SIZES.pillText)
+        .text_color(entry.event === "report" ? t.done : t.accent)
+        .child(entry.event))
+      .child(div()
+        .flex_1()
+        .min_w(0)
+        .truncate()
+        .font_medium()
+        .text_color(t.foreground)
+        .child(entry.name))
+      .when(Boolean(time), (el) => el.child(div()
+        .flex_none()
+        .text_size(SIZES.pillText)
+        .text_color(t.dim)
+        .child(time)));
+  }
+
+  recentRow(entry, index, now, t) {
+    return v_flex()
+      .id(`log-${index}`)
+      .flex_none()
+      .p(SIZES.cardPadding)
+      .gap(SIZES.cardTextGap)
+      .rounded(SIZES.cardRadius)
+      .border_1()
+      .border_color(t.border)
+      .bg(t.raised)
+      .hover((s) => s.bg(t.hover))
+      .accessibility_label(`${entry.event}: ${entry.name}. Open full text`)
+      .cursor_pointer()
+      .on_mouse_down("left", (e, cx) => this.focusControl(e, cx))
+      .on_click(() => openOverlay({
+        mod: "agent-board",
+        kind: "dialog",
+        width: 600,
+        height: 0.65,
+        props: { entry },
+      }))
+      .child(this.eventHeader(entry, now, t))
+      .child(div()
+        .min_w(0)
+        .max_h(32)
+        .overflow_hidden()
+        .text_size(12)
+        .line_height(1.33)
+        .text_color(t.muted)
+        .child(clip(entry.text, 180)));
+  }
+
+  renderEntry() {
+    const t = theme();
+    return v_flex()
+      .id("agent-board-entry")
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        if (e.key !== "escape") return;
+        this.dismiss();
+        cx.stop_propagation();
+      })
+      .size_full()
+      .min_h(0)
+      .rounded(SIZES.boardRadius)
+      .bg(t.popover)
+      .text_size(13)
+      .child(h_flex()
+        .flex_none()
+        .px(14)
+        .py(8)
+        .gap(12)
+        .items_center()
+        .border_b(1)
+        .border_color(t.border)
+        .child(div()
+          .flex_1()
+          .min_w(0)
+          .child(this.eventHeader(this.entry, Date.now() / 1000, t)))
+        .child(this.button("close-entry", "Close", false, () => this.dismiss())))
+      .child(v_flex()
+        .id("agent-board-entry-text")
+        .flex_1()
+        .min_h(0)
+        .p(14)
+        .overflow_y_scrollbar()
+        .child(div()
+          .flex_none()
+          .w_full()
+          .whitespace_normal()
+          .text_color(t.foreground)
+          .child(this.entry.text)));
+  }
+
+  boardHeader(t) {
+    return h_flex()
+      .h(SIZES.boardHeaderHeight)
+      .flex_none()
+      .px(SIZES.boardHeaderPadding)
+      .items_center()
+      .gap(8)
+      .border_b(1)
+      .border_color(t.border)
+      .child(div()
+        .flex_1()
+        .font_semibold()
+        .text_size(13)
+        .text_color(t.foreground)
+        .child("Agent board"))
+      .when(this.loading && this.data !== EMPTY, (el) => el.child(div()
+        .text_size(SIZES.pillText)
+        .text_color(t.dim)
+        .child("Refreshing…")))
+      .child(this.button(
+        "refresh",
+        "Refresh",
+        false,
+        (_e, clickCx) => this.refresh(clickCx),
+        "↻",
+      ))
+      .when(!this.docked, (el) => el.child(
+        this.button("close", "Close", false, () => this.dismiss()),
+      ));
+  }
+
+  boardError(message) {
+    return div()
+      .px(SIZES.boardHeaderPadding)
+      .pt(8)
+      .text_color(theme().blocked)
+      .child(clip(message, 200));
+  }
+
+  boardSections(data, now) {
+    const t = theme();
+    const permissions = this.permissionCards(data);
+    const focusAgent = (address) => (_e, _cx) => run("agent.focus", { terminal: address });
+    const waiting = this.waitingCards(data, focusAgent);
+    return v_flex()
+      .id("agent-board-body")
+      .flex_1()
+      .min_h(0)
+      .p(SIZES.bodyPadding)
+      .gap(SIZES.bodyGap)
+      .overflow_y_scrollbar()
+      .when(Boolean(permissions.length), (el) => el.child(
+        this.section("Permissions", String(permissions.length), () => permissions),
+      ))
+      .when(Boolean(waiting.length), (el) => el.child(
+        this.section("Waiting on you", String(waiting.length), () => waiting),
+      ))
+      .when(data !== EMPTY, (el) => el
+        .child(this.section(
+          "Tasks",
+          String(data.tasks.length),
+          () => this.taskCards(data, focusAgent),
+          true,
+        ))
+        .child(this.section(
+          "Usage",
+          `Economy: ${data.usage.economy}`,
+          () => this.usageCards(data, now),
+          true,
+        ))
+        .child(this.section(
+          "Recent",
+          String(data.history.length),
+          () => this.recentCards(data, now),
+          true,
+        )))
+      .when(data === EMPTY && !this.loadError, (el) => el.child(div()
+        .text_color(t.dim)
+        .child("Loading board…")));
+  }
+
+  handleBoardKey(e, cx) {
+    if (e.key === "escape") this.dismiss();
+    else if (e.key === "r") this.refresh(cx);
+    else return;
+    cx.stop_propagation();
+  }
+
+  render(cx) {
+    if (this.entry) return this.renderEntry();
+    if (this.docked && !checking()) this.refreshDock(cx, false);
+    const t = theme();
+    const now = Date.now() / 1000;
+    return v_flex()
+      .id("agent-board")
+      .track_focus(this.handle)
+      .when(this.docked, (el) => el.on_mouse_down("left", () => this.handle.focus()))
+      .on_key_down((e, keyCx) => this.handleBoardKey(e, keyCx))
+      .size_full()
+      .min_h(0)
+      .overflow_hidden()
+      .when(!this.docked, (el) => el
+        .rounded(SIZES.boardRadius)
+        .border_1()
+        .border_color(t.border))
+      .bg(t.background)
+      .text_size(12)
+      .child(this.boardHeader(t))
+      .when(Boolean(this.commandError), (el) => el.child(this.boardError(this.commandError)))
+      .when(Boolean(this.loadError), (el) => el.child(this.boardError(this.loadError)))
+      .child(this.boardSections(this.data, now));
+  }
+}

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Global git hooks (core.hooksPath). commit-msg removes AI attribution, whatever
+# agent wrote it; then the repository's own hook of the same name runs, since a
+# global hooksPath would otherwise silently disable it.
+set -euo pipefail
+name=$(basename "$0")
+
+if [ "$name" = commit-msg ]; then
+  ai='noreply@anthropic\.com|claude (code|opus|sonnet|haiku|fable)|<[^>]*(copilot|codex|openai|gemini|antigravity|anthropic|oh-my-pi|omp\.sh)[^>]*>|: *(claude|copilot|codex|gemini|antigravity|oh-my-pi) *<'
+  clean=$(mktemp)
+  grep -viE "^(co-authored-by|assisted-by|generated-by):.*($ai)|^.{0,4}generated with \[?(claude|codex|copilot|gemini|antigravity|oh-my-pi)" "$1" >"$clean" || true
+  cat "$clean" >"$1"
+  rm -f "$clean"
+fi
+
+# During `git init` the repository does not exist yet; a failure here would abort it.
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+own="$common/hooks/$name"
+if [ -x "$own" ] && ! [ "$own" -ef "$0" ]; then
+  exec "$own" "$@"
+fi

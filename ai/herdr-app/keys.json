@@ -1,5 +1,10 @@
 {
   "global": {
-    "ctrl-shift-a": "mod.open:agent-gate"
+    "ctrl-shift-a": "mod.open:agent-board",
+    "ctrl-shift-e": "mod.open:agent-ext"
+  },
+  "layout:agents": {
+    "ctrl-shift-g": "layout.toggle:board",
+    "ctrl-shift-j": "layout.toggle:strip"
   }
 }

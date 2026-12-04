@@ -22,6 +22,6 @@ if "$root/ai/bin/privileged-request" run "empty" </dev/null 2>/dev/null; then
 fi
 
 queue=$(mktemp -d)
-output=$(printf 'id\n' | OSTYPE=linux-gnu SUDO_QUEUE_DIR="$queue" PATH="/usr/bin:/bin" "$root/ai/bin/privileged-request" run "test queue")
+output=$(printf 'id\n' | OSTYPE=linux-gnu SUDO_QUEUE_DIR="$queue" SSH_CONNECTION=test PATH="/usr/bin:/bin" "$root/ai/bin/privileged-request" run "test queue")
 grep -q '^queued ' <<<"$output"
 test -f "$queue"/*.sh

@@ -1,0 +1,44 @@
+{
+  "implement": {
+    "when": "Write or change code: add a feature, fix a straightforward bug, write tests, refactor.",
+    "agents": [
+      "omp:openai-codex/gpt-6.2-sol",
+      "omp:github-copilot/mai-code-2",
+      "agy:neon",
+      "omp:opencode-go/deepseek-v4.1-flash"
+    ]
+  },
+  "hard": {
+    "when": "Needs deep reasoning: intermittent failures, race conditions, performance, architecture, redesign.",
+    "agents": [
+      "omp:openai-codex/gpt-6.2-sol",
+      "claude:opus",
+      "agy:neon",
+      "omp:opencode-go/deepseek-v4-pro"
+    ],
+    "effort": "high"
+  },
+  "review": {
+    "when": "Review, audit or give a second opinion on existing changes without editing them.",
+    "agents": [
+      "agy:neon",
+      "omp:openai-codex/gpt-6.2-sol",
+      "claude:sonnet"
+    ],
+    "disable": [
+      "mcp:chrome-devtools"
+    ]
+  },
+  "quick": {
+    "when": "Trivial: list files, look something up, rename, fix a typo, summarize a short text.",
+    "agents": [
+      "omp:llamacpp/local-code",
+      "omp:github-copilot/mai-code-2-flash",
+      "omp:opencode-go/hy4-flash-free",
+      "agy:carbon"
+    ],
+    "disable": [
+      "mcp:chrome-devtools"
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "place": "none",
+  "title": "Agent board",
+  "overlay": {
+    "kind": "window",
+    "key": "agent-board",
+    "keep": true,
+    "width": 600,
+    "height": 0.85
+  },
+  "palette": [
+    {
+      "title": "Agent board",
+      "command": "mod.open",
+      "args": {
+        "name": "agent-board"
+      },
+      "words": "agents tasks permissions usage"
+    }
+  ]
+}

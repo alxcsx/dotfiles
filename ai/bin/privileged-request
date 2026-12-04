@@ -42,7 +42,9 @@ check)
       echo 'Linux: no Polkit dialog or approval queue available'; exit 1
     fi
     ;;
-  *) echo "unsupported platform: $platform"; exit 1 ;;
+  *)
+    echo "unsupported platform: $platform"; exit 1
+    ;;
   esac
   exit 0
   ;;
@@ -54,7 +56,9 @@ run)
 esac
 
 body=$(cat)
-[ -n "${body//[[:space:]]/}" ] || { echo 'privileged-request: empty script' >&2; exit 2; }
+[ -n "${body//[[:space:]]/}" ] || {
+  echo 'privileged-request: empty script' >&2; exit 2
+}
 tmp=$(mktemp "${TMPDIR:-/tmp}/privileged-request.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 umask 077
@@ -73,9 +77,13 @@ linux*)
     pkexec /bin/bash "$tmp"
   else
     queue="$REPO_DIR/arch_server/sudo-queue/sudo-queue"
-    [ -x "$queue" ] || { echo 'privileged-request: Polkit and sudo-queue are unavailable' >&2; exit 1; }
+    [ -x "$queue" ] || {
+      echo 'privileged-request: Polkit and sudo-queue are unavailable' >&2; exit 1
+    }
     "$queue" add "$reason" <"$tmp"
   fi
   ;;
-*) echo "privileged-request: unsupported platform '$platform'" >&2; exit 1 ;;
+*)
+  echo "privileged-request: unsupported platform '$platform'" >&2; exit 1
+  ;;
 esac

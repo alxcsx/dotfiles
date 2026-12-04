@@ -1,5 +1,5 @@
 {
-  "model": "sonnet",
+  "model": "opusplan",
   "effortLevel": "medium",
   "theme": "dark",
   "enabledPlugins": {
@@ -27,7 +27,41 @@
             "command": "agent-gate --client claude --event stop"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agent-context"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agent-context"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "ExitPlanMode",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agent-context"
+          }
+        ]
       }
     ]
+  },
+  "includeCoAuthoredBy": false,
+  "attribution": {
+    "commit": "",
+    "pr": ""
   }
 }
