@@ -1,0 +1,18 @@
+{
+  "place": "none",
+  "title": "Extensions",
+  "overlay": {
+    "width": 720,
+    "height": 0.8
+  },
+  "palette": [
+    {
+      "title": "Extensions",
+      "command": "mod.open",
+      "args": {
+        "name": "agent-ext"
+      },
+      "words": "skills plugins mcp agents"
+    }
+  ]
+}

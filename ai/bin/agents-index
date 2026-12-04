@@ -6,7 +6,9 @@ set -euo pipefail
 
 root="${1:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 dir="$root/.agents"
-[ -d "$dir" ] || { echo "agents-index: no $dir" >&2; exit 1; }
+[ -d "$dir" ] || {
+  echo "agents-index: no $dir" >&2; exit 1
+}
 
 {
   echo "# Agent index"

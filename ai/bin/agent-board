@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""One snapshot of the agent system, for the Herdr board or a shell.
+
+agent-board [--json]
+
+usage        quota per pool (agent-quota)
+tasks        delegated children and what they were asked (hc labels)
+waiting      agents blocked on a person: questions and dialogs (hc status)
+permissions  agent-gate requests awaiting a decision
+history      recent delegations and reports (written by ask)
+"""
+
+import json
+import os
+import subprocess
+import sys
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+GATE = Path(os.environ.get("AGENT_GATE_DIR") or STATE / "agent-gate")
+HISTORY = STATE / "agents" / "history.jsonl"
+HC = os.environ.get("AGENT_GATE_HC") or "hc"
+
+
+def output(*argv):
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout if done.returncode == 0 else ""
+
+
+def load(text, fallback):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return fallback
+
+
+def usage():
+    return load(output(str(BIN / "agent-quota"), "--json"), {"rows": [], "economy": "unknown"})
+
+
+def terminals():
+    listed = load(output(HC, "ls", "--json"), {}).get("terminals", [])
+    local = [t["address"] for t in listed if "/" not in t["address"]]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        found = pool.map(lambda a: load(output(HC, "get", a, "--json"), None), local)
+    return [t for t in found if t]
+
+
+def task(t):
+    labels = t.get("labels") or {}
+    return {
+        "address": t["address"], "name": t.get("name") or t["address"], "parent": t.get("parent"),
+        "role": labels.get("role", ""), "model": f"{labels.get('agent', '')}:{labels.get('model', '')}".rstrip(":"),
+        "where": labels.get("where", ""), "task": labels.get("task", ""),
+        "state": (t.get("status") or {}).get("state") or t.get("state", ""), "since_ms": t.get("created_ms"),
+    }  # fmt: skip
+
+
+def waiting(t):
+    status = t.get("status") or {}
+    if status.get("state") != "blocked":
+        return None
+    labels = t.get("labels") or {}
+    return {
+        "address": t["address"], "name": t.get("name") or labels.get("where") or t["address"],
+        "kind": status.get("kind") or "blocked", "message": status.get("msg") or "",
+    }  # fmt: skip
+
+
+def permissions():
+    found = []
+    for path in sorted((GATE / "requests").glob("*.req.json")):
+        if path.with_name(path.name.replace(".req.json", ".decision.json")).exists():
+            continue
+        request = load(path.read_text(), None)
+        if request:
+            found.append({
+                "id": request.get("id", ""), "tag": request.get("tag", ""), "worker": request.get("worker", ""),
+                "detail": request.get("command") or request.get("path") or "", "project": request.get("project", ""),
+            })  # fmt: skip
+    return found
+
+
+def history(limit=15):
+    try:
+        with HISTORY.open() as handle:
+            lines = deque(handle, maxlen=limit)
+    except OSError:
+        return []
+    return [entry for entry in (load(line, None) for line in reversed(lines)) if entry]
+
+
+def snapshot():
+    with ThreadPoolExecutor() as pool:
+        quota, live = pool.submit(usage), pool.submit(terminals)
+        live = live.result()
+        return {
+            "usage": quota.result(),
+            "tasks": [task(t) for t in live if (t.get("labels") or {}).get("ask") == "1"],
+            "waiting": [w for w in map(waiting, live) if w],
+            "permissions": permissions(),
+            "history": history(),
+        }
+
+
+def main(argv):
+    if argv not in ([], ["--json"]):
+        sys.exit(__doc__.strip())
+    data = snapshot()
+    if argv:
+        print(json.dumps(data))
+        return
+    print(f"economy: {data['usage']['economy']}")
+    for row in data["usage"]["rows"]:
+        print(f"  {row['name']:<8} {row['state']:<7} {row['note']}")
+    for title, key, line in (
+        ("tasks", "tasks", lambda t: f"{t['name']}  {t['model']}  {t['state']}  {t['task']}"),
+        ("waiting on you", "waiting", lambda w: f"{w['name']}  [{w['kind']}]  {w['message'][:120]}"),
+        ("permissions", "permissions", lambda p: f"{p['id']}  [{p['tag']}]  {p['detail'][:120]}"),
+        ("recent", "history", lambda h: f"{h['event']:<6} {h['name']}  {' '.join(h['text'].split())[:100]}"),
+    ):
+        print(f"{title}:" + ("" if data[key] else " none"))
+        for item in data[key]:
+            print(f"  {line(item)}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

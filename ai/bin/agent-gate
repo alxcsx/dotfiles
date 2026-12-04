@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
-# Shared PreToolUse permission gate for delegated agents (copilot, codex, etc.).
+# Shared PreToolUse permission gate for delegated agents (omp, claude, agy).
 # Reads hook JSON on stdin, enforces hard safety boundaries, and escalates
 # sensitive actions (e.g. git push, out-of-scope writes) to the orchestrator
 # terminal via Herdr (`hc send`) + file-based decision handoff.
 #
-# Usage: agent-gate [--client copilot|codex|claude|auto] [--event pre|stop|auto]
+# Usage: agent-gate [--client omp|claude|agy] [--event pre|stop|auto]
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")" && pwd)
 
-client="auto"
+client="claude"
 event="auto"
 while [ $# -gt 0 ]; do
   case "$1" in
   --client)
-    [ $# -ge 2 ] || { echo "agent-gate: --client requires a value" >&2; exit 2; }
+    [ $# -ge 2 ] || {
+      echo "agent-gate: --client requires a value" >&2; exit 2
+    }
     client="$2"
     shift 2
     ;;
@@ -23,7 +25,9 @@ while [ $# -gt 0 ]; do
     shift
     ;;
   --event)
-    [ $# -ge 2 ] || { echo "agent-gate: --event requires a value" >&2; exit 2; }
+    [ $# -ge 2 ] || {
+      echo "agent-gate: --event requires a value" >&2; exit 2
+    }
     event="$2"
     shift 2
     ;;
@@ -46,12 +50,25 @@ input=$(cat)
 [ -n "$input" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
-if [ "$client" = auto ]; then
-  if jq -e 'has("toolName") or has("toolArgs")' >/dev/null 2>&1 <<<"$input"; then
-    client="copilot"
+# agy has its own hook protocol: translate, judge with the shared rules, and
+# translate back. Anything unexpected denies. It reports through `ask --reply`.
+if [ "$client" = agy ]; then
+  [ "$event" != stop ] || {
+    echo '{}'; exit 0
+  }
+  if request=$(jq -ce '.toolCall as $t | ($t.args // {}) as $a | {
+      tool_name: (if $t.name == "run_command" then "bash" else $t.name end),
+      cwd: ($a.Cwd // .cwd // .workspacePaths[0] // ""),
+      tool_input: (if $t.name == "run_command" then {command: $a.CommandLine}
+        else {file_path: ($a.TargetFile // $a.Path // $a.AbsolutePath // "")} end)
+    }' <<<"$input") && verdict=$("$SCRIPT_DIR/agent-gate" --client omp --event pre <<<"$request"); then
+    jq -n --argjson v "${verdict:-null}" '($v.hookSpecificOutput // {}) as $o
+      | {decision: ({allow: "auto_approve", deny: "deny"}[$o.permissionDecision // ""] // "allow")}
+      + (if $o.permissionDecisionReason then {reason: $o.permissionDecisionReason} else {} end)'
   else
-    client="codex"
+    echo '{"decision":"deny","reason":"agent-gate could not evaluate this call"}'
   fi
+  exit 0
 fi
 
 if [ "$event" = auto ]; then
@@ -63,51 +80,17 @@ if [ "$event" = auto ]; then
 fi
 
 if [ "$event" = stop ]; then
-  # Same precedence as below: the latest pane file wins over the environment;
-  # files without a workspace are from an older format.
-  parent="${ASK_PARENT:-}"
-  pane_state="$STATE_DIR/panes/${HC_TERMINAL_ID:-none}.json"
-  if [ -f "$pane_state" ] && jq -e '(.workspace // "") != ""' "$pane_state" >/dev/null 2>&1; then
-    parent=$(jq -r '.parent // ""' "$pane_state")
-  else
-    pane_state=""
-  fi
-  if [ -n "$parent" ]; then
-    worker="${HC_TERMINAL_ID:-$client}"
-    summary=$(jq -r '.last_assistant_message // .transcript_summary // .reason // "finished"' <<<"$input" | head -n 15 | tr '\r\t' '  ' | cut -c1-400)
-    "$HC_BIN" send "$parent" "REPORT($worker): $summary" >/dev/null 2>&1 || true
-    [ -n "$pane_state" ] && rm -f "$pane_state"
+  # A delegated child reports through ask, which only knows its real parent.
+  if [ -n "${ASK_PARENT:-}" ]; then
+    jq -r '.last_assistant_message // .transcript_summary // .reason // "finished"' <<<"$input" |
+      "$SCRIPT_DIR/ask" --report >/dev/null 2>&1 || true
   fi
   exit 0
 fi
 
-# Codex rejects permissionDecision "allow": for it, allowing means staying silent
-# so its own sandbox and execpolicy still apply.
 emit_decision() {
-  local decision="$1" reason="${2:-}"
-  [ "$client" = codex ] && [ "$decision" = allow ] && return 0
-  if [ "$client" = copilot ]; then
-    if [ -n "$reason" ]; then
-      jq -n --arg d "$decision" --arg r "$reason" \
-        '{permissionDecision: $d, permissionDecisionReason: $r}'
-    else
-      jq -n --arg d "$decision" '{permissionDecision: $d}'
-    fi
-  elif [ "$client" = codex ]; then
-    # Codex PreToolUse only supports permissionDecision: "deny" (with a reason);
-    # allowing a call is signaled by exiting 0 with no output.
-    [ "$decision" = deny ] || return 0
-    jq -n --arg r "${reason:-Blocked by agent-gate}" \
-      '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
-  else
-    if [ -n "$reason" ]; then
-      jq -n --arg d "$decision" --arg r "$reason" \
-        '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}'
-    else
-      jq -n --arg d "$decision" \
-        '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d}}'
-    fi
-  fi
+  jq -n --arg d "$1" --arg r "${2:-}" '{hookSpecificOutput: ({hookEventName: "PreToolUse", permissionDecision: $d}
+    + (if $r == "" then {} else {permissionDecisionReason: $r} end))}'
 }
 
 # Normalize tool name, shell command, and target paths across client schemas.
@@ -176,7 +159,7 @@ strip_safe_quotes() {
 
 # Is this one plain call of a coordination tool acceptable for this session?
 trusted_call() {
-  local bin="$1" sub="$2" arg="$3"
+  local bin="$1" sub="$2"
   # Only the installed tools: another file with the same name is not trusted.
   case "$bin" in
   "$HOME/.local/bin/"* | "$SCRIPT_DIR/"*) bin="${bin##*/}" ;;
@@ -184,20 +167,18 @@ trusted_call() {
   esac
   case "$bin" in
   agent-quota | agents-index | privileged-request) return 0 ;;
-  orch) [ -z "$parent" ] ;;
   ask)
     case "$sub" in
-    --pending | --project) return 0 ;;
-    --reply) [ -z "$parent" ] || [ "$arg" = "$parent" ] ;;
-    # These run commands or rewrite branches; they are never pre-approved.
-    --verify | --land | --abort-worktree) return 1 ;;
+    --pending | --ls) return 0 ;;
+    --reply) [ -n "$parent" ] ;;
+    --verify) return 1 ;; # runs commands: never pre-approved
     *) [ -z "$parent" ] ;;
     esac
     ;;
   hc)
     case "$sub" in
     ls | get) return 0 ;;
-    read | wait | events | templates | send) [ -z "$parent" ] ;;
+    read | wait | events | templates) [ -z "$parent" ] ;;
     *) return 1 ;;
     esac
     ;;
@@ -273,7 +254,9 @@ is_safe_internal_cmd() {
 
 # Physical path of a (possibly not yet existing) file, relative to the call cwd.
 canon() {
+  # shellcheck disable=SC2088 # matching a literal tilde on purpose
   local p="$1" rest="" hops=0 link
+  # shellcheck disable=SC2088 # matching a literal tilde on purpose
   case "$p" in
   '~' | '~/'*) p="$HOME${p#\~}" ;;
   '$HOME' | '$HOME/'*) p="$HOME${p#\$HOME}" ;;
@@ -320,21 +303,12 @@ is_scratch() {
 }
 
 # --- Resolve delegation context ----------------------------------------------
-# The pane file written by the latest `ask` wins over the environment the pane
-# was started with. Files without a workspace are from an older format.
+# Set by `ask` when it starts a child, and fixed for that process's lifetime.
 parent="${ASK_PARENT:-}"
 readonly_mode="${ASK_READONLY:-0}"
 spec_files="${ASK_SPEC_FILES:-}"
 workspace="${ASK_WORKSPACE:-}"
 base_dir="${ASK_BASE:-}"
-pane_state="$STATE_DIR/panes/${HC_TERMINAL_ID:-none}.json"
-if [ -f "$pane_state" ] && jq -e '(.workspace // "") != ""' "$pane_state" >/dev/null 2>&1; then
-  parent=$(jq -r '.parent // ""' "$pane_state")
-  readonly_mode=$(jq -r 'if .readonly then "1" else "0" end' "$pane_state")
-  spec_files=$(jq -r '(.files // []) | join("\n")' "$pane_state")
-  workspace=$(jq -r '.workspace' "$pane_state")
-  base_dir=$(jq -r '.base // ""' "$pane_state")
-fi
 delegated=0
 [ -z "$parent$workspace" ] || delegated=1
 if [ "$delegated" = 1 ]; then
@@ -364,14 +338,40 @@ if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
   fi
 fi
 
+# Inside Herdr no agent types into or ends a terminal directly: `ask` only
+# reaches its own children and parent, so nothing lands in another project.
+if [ -n "${HC_TERMINAL_ID:-}" ] && [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ] &&
+  printf '%s' "$(strip_safe_quotes "$cmd")" |
+  grep -Eq '(^|[;&|(`{[:space:]])([^[:space:];&|]*/)?hc[[:space:]]+((send|keys|interrupt|kill|rm|label)([[:space:]]|$)|run[[:space:]].*--(outlive-parent|no-parent))'; then
+  emit_decision "deny" "Use ask: --to <child>, --reply, --done <child>. Direct terminal control is blocked."
+  exit 0
+fi
+
+# Skipping git hooks would skip the attribution filter, lint and tests.
+if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ] &&
+  printf '%s' "$(strip_safe_quotes "$cmd")" |
+  grep -Eq '(^|[;&|(`{[:space:]])git[[:space:]][^;&|]*((commit|push)[^;&|]*--no-verify|core\.hooksPath)'; then
+  emit_decision "deny" "Agents do not skip or redirect git hooks."
+  exit 0
+fi
+
+# What every session loads is the person's choice: agents never switch skills,
+# plugins or MCP servers themselves (the board runs agent-ext for the person).
+if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ] &&
+  printf '%s' "$(strip_safe_quotes "$cmd")" |
+  grep -Eq '(^|[;&|(`{[:space:]])([^[:space:];&|]*/)?(agent-ext[[:space:]]+(enable|disable)|(claude|agy|omp)[[:space:]]+(plugin|mcp)[[:space:]]+(enable|disable|install|uninstall|add|remove))([[:space:]]|$)'; then
+  emit_decision "deny" "Only the person toggles skills, plugins and MCP servers (Herdr: ctrl-shift-e)."
+  exit 0
+fi
+
 # Not a delegated session: do not interfere beyond hard boundaries above.
 [ "$delegated" = 1 ] || exit 0
 
 # --- Rule: Workers never approve, delegate or drive other terminals ----------
 if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
   stripped=$(strip_safe_quotes "$cmd")
-  if printf '%s' "$stripped" | grep -Eq '(^|[;&|(`{])[[:space:]]*((env|command|exec|nohup|time|xargs|timeout[[:space:]]+[^[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:];&|]*/)?(orch([[:space:]]|$)|ask[[:space:]]|hc[[:space:]]+(send|keys|run|exec|file|kill|rm|interrupt|label|put|attach|server|machine|connect))'; then
-    emit_decision "deny" "Delegated workers cannot approve requests, start agents or drive other terminals. Only: ask --reply $parent '<report>'."
+  if printf '%s' "$stripped" | grep -Eq '(^|[;&|(`{])[[:space:]]*((env|command|exec|nohup|time|xargs|timeout[[:space:]]+[^[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:];&|]*/)?(ask[[:space:]]|hc[[:space:]]+(send|keys|run|exec|file|kill|rm|interrupt|label|put|attach|server|machine|connect))'; then
+    emit_decision "deny" "Delegated workers cannot approve requests, start agents or drive other terminals. Only: ask --reply '<report>'."
     exit 0
   fi
 fi
@@ -499,10 +499,12 @@ if [ -z "$parent" ]; then
   emit_decision "deny" "$reason_tag needs review and this run has no orchestrator."
   exit 0
 fi
-mkdir -p "$STATE_DIR/requests"
+[ -n "${ASK_OUTBOX:-}" ] || mkdir -p "$STATE_DIR/requests"
 req_id="req-$(date +%s)-$$-$RANDOM"
 req_file="$STATE_DIR/requests/${req_id}.req.json"
 dec_file="$STATE_DIR/requests/${req_id}.decision.json"
+# Sandboxed: the state directory is read-only; agent-sandbox files the request.
+[ -z "${ASK_OUTBOX:-}" ] || req_file="$ASK_OUTBOX/${req_id}.json"
 worker="${HC_TERMINAL_ID:-$client}"
 summary="${cmd:-$path}"
 [ "$is_shell_tool" = 1 ] || summary="${path:-$tool}"
@@ -522,11 +524,12 @@ jq -n \
   --arg cwd "$cwd" \
   --arg project "$workspace" \
   '{project: $project, id: $id, worker: $worker, parent: $parent, client: $client, tool: $tool, tag: $tag, command: $cmd, path: $path, cwd: $cwd}' \
-  >"$req_file"
+  >"$req_file.tmp"
+mv "$req_file.tmp" "$req_file"
 
-trap 'rm -f "$req_file" "$dec_file"' EXIT
+trap 'rm -f "$req_file" "$dec_file" 2>/dev/null || true' EXIT
 
-if ! "$HC_BIN" send "$parent" \
+if [ -z "${ASK_OUTBOX:-}" ] && ! "$HC_BIN" send "$parent" \
   "PERM_REQUEST($req_id) [$reason_tag] from $worker ($client $tool): $summary_one — decide: ask --allow $req_id | ask --deny $req_id '<reason>'" \
   >/dev/null 2>&1; then
   emit_decision "deny" "Could not reach orchestrator '$parent' to review $reason_tag request."
@@ -534,7 +537,7 @@ if ! "$HC_BIN" send "$parent" \
 fi
 
 # Poll for atomic decision file written by `ask --allow` / `ask --deny`.
-deadline=$(( $(date +%s) + TIMEOUT ))
+deadline=$(($(date +%s) + TIMEOUT))
 while [ "$(date +%s)" -lt "$deadline" ]; do
   if [ -f "$dec_file" ]; then
     decision=$(jq -r '.decision // "deny"' "$dec_file" 2>/dev/null || echo "deny")

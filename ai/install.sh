@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # name:		ai.install.sh
-# desc:		Configure AI agents (omp, Claude Code, Codex, Copilot, agy) and their orchestration.
+# desc:		Configure AI agents (omp, Claude Code, agy) and their orchestration.
 # author:	Alex Candido <github:alxcsx>
 
 if false; then
@@ -12,7 +12,6 @@ BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 OMP_HOME="$HOME/.omp/agent"
 OMP_BIN_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/omp/bin"
 CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$CONFIG_DIR/claude}"
-COPILOT_DIR="${COPILOT_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/copilot}"
 AGENTS_MD="$MODULE_DIR/agents/AGENTS.md"
 
 # Installers drop binaries here; make them resolvable in this shell too.
@@ -40,7 +39,7 @@ if (changed) fs.writeFileSync(dest, JSON.stringify(after, null, 2) + "\n");
 JS
 }
 
-## - omp + Herdr cross-agent orchestration (omp, agy, claude, copilot over hc) --
+## - omp + Herdr cross-agent orchestration (omp, agy, claude over hc) --
 install_or_update_omp() {
   if [ -x "$OMP_BIN_DIR/omp" ]; then
     PATH="$OMP_BIN_DIR:$PATH" "$OMP_BIN_DIR/omp" update
@@ -75,7 +74,15 @@ step "Install or update herdr-core (hc)" install_or_update_hc
 step "Install or update Herdr app (GUI)" install_herdr_app
 
 HERDR_APP_DIR="${HERDR_APP_HOME:-$CONFIG_DIR/herdr-app}"
-step "Create Herdr app config directories" mkdir -p "$HERDR_APP_DIR/themes" "$HERDR_APP_DIR/mods/agent-gate"
+step "Create Herdr app config directories" mkdir -p \
+  "$HERDR_APP_DIR/themes" "$HERDR_APP_DIR/layouts" \
+  "$HERDR_APP_DIR/mods/agent-board" "$HERDR_APP_DIR/mods/agent-ext" \
+  "$HERDR_APP_DIR/mods/agents-strip" "$HERDR_APP_DIR/mods/agents-tabs"
+for file in mod.json main.js foot-left.svg foot-right.svg preview.svg board.svg status.svg extensions.svg; do
+  link_file "$MODULE_DIR/herdr-app/mods/agents-tabs/$file" "$HERDR_APP_DIR/mods/agents-tabs/$file"
+done
+link_file "$MODULE_DIR/herdr-app/mods/agent-ext/mod.json" "$HERDR_APP_DIR/mods/agent-ext/mod.json"
+link_file "$MODULE_DIR/herdr-app/mods/agent-ext/main.js" "$HERDR_APP_DIR/mods/agent-ext/main.js"
 link_file -m "Link Herdr app theme (Gruber Darker)" \
   "$MODULE_DIR/herdr-app/themes/gruber-darker.json" "$HERDR_APP_DIR/themes/gruber-darker.json"
 step --skip-if 'merge_json --check "$MODULE_DIR/herdr-app/settings.json" "$HERDR_APP_DIR/settings.json"' \
@@ -84,13 +91,29 @@ step --skip-if 'merge_json --check "$MODULE_DIR/herdr-app/settings.json" "$HERDR
 step --skip-if 'merge_json --check "$MODULE_DIR/herdr-app/keys.json" "$HERDR_APP_DIR/keys.json"' \
   "Merge Herdr app keybindings" \
   merge_json "$MODULE_DIR/herdr-app/keys.json" "$HERDR_APP_DIR/keys.json"
-link_file "$MODULE_DIR/herdr-app/mods/agent-gate/mod.json" "$HERDR_APP_DIR/mods/agent-gate/mod.json"
-link_file "$MODULE_DIR/herdr-app/mods/agent-gate/main.js" "$HERDR_APP_DIR/mods/agent-gate/main.js"
+link_file "$MODULE_DIR/herdr-app/mods/agent-board/mod.json" "$HERDR_APP_DIR/mods/agent-board/mod.json"
+link_file "$MODULE_DIR/herdr-app/mods/agent-board/main.js" "$HERDR_APP_DIR/mods/agent-board/main.js"
+link_file "$MODULE_DIR/herdr-app/layouts/agents.json" "$HERDR_APP_DIR/layouts/agents.json"
+link_file "$MODULE_DIR/herdr-app/mods/agents-strip/mod.json" "$HERDR_APP_DIR/mods/agents-strip/mod.json"
+link_file "$MODULE_DIR/herdr-app/mods/agents-strip/main.js" "$HERDR_APP_DIR/mods/agents-strip/main.js"
+
+step --skip-if '[ "$(git -C "$MODULE_DIR" config core.hooksPath)" = .githooks ]' \
+  "Enable repository git hooks (format, lint, tests)" \
+  git -C "$MODULE_DIR" config core.hooksPath .githooks
+
+# Strips AI co-author lines from every repository's commits. An existing global
+# hooksPath of the person's own is left alone.
+step --run-if '[ -z "$(git config --global core.hooksPath)" ]' \
+  "Install global git hooks (no AI co-authors)" \
+  git config --global core.hooksPath "$MODULE_DIR/git-hooks"
 
 step "Create omp agent directory" mkdir -p "$OMP_HOME/extensions"
 link_file "$MODULE_DIR/omp/config.yml" "$OMP_HOME/config.yml"
 link_file "$MODULE_DIR/omp/models.yml" "$OMP_HOME/models.yml"
 link_file "$MODULE_DIR/mcp.json" "$OMP_HOME/mcp.json"
+link_file -m "Link omp permission gate extension" \
+  "$MODULE_DIR/omp/extensions/agent-gate.ts" "$OMP_HOME/extensions/agent-gate.ts"
+link_file "$MODULE_DIR/omp/extensions/agent-context.ts" "$OMP_HOME/extensions/agent-context.ts"
 link_file -m "Install omp launcher" "$MODULE_DIR/bin/omp" "$BIN_DIR/omp"
 
 # One instruction file for every agent (omp skips the other agents' copies
@@ -99,6 +122,9 @@ link_file -m "Link agent rules for omp" "$AGENTS_MD" "$OMP_HOME/AGENTS.md"
 
 step "Create Antigravity config directory" mkdir -p "$HOME/.gemini/config"
 link_file -m "Link agent rules for agy" "$AGENTS_MD" "$HOME/.gemini/GEMINI.md"
+step --skip-if 'merge_json --check "$MODULE_DIR/agy/hooks.json" "$HOME/.gemini/config/hooks.json"' \
+  "Merge Antigravity permission gate hook" \
+  merge_json "$MODULE_DIR/agy/hooks.json" "$HOME/.gemini/config/hooks.json"
 
 step "Create Claude Code config directory" mkdir -p "$CLAUDE_HOME/agents"
 step --skip-if 'merge_json --check "$MODULE_DIR/claude/settings.json" "$CLAUDE_HOME/settings.json"' \
@@ -124,20 +150,6 @@ install_claude_plugins() {
 }
 step "Install Claude Code plugins" install_claude_plugins
 
-step "Create Copilot config directory" mkdir -p "$COPILOT_DIR/hooks"
-step --skip-if 'merge_json --check "$MODULE_DIR/copilot/settings.json" "$COPILOT_DIR/settings.json"' \
-  "Merge Copilot settings" \
-  merge_json "$MODULE_DIR/copilot/settings.json" "$COPILOT_DIR/settings.json"
-link_file -m "Link agent rules for Copilot" "$AGENTS_MD" "$COPILOT_DIR/copilot-instructions.md"
-link_file -m "Link Copilot permission gate hook" "$MODULE_DIR/copilot/hooks/agent-gate.json" "$COPILOT_DIR/hooks/agent-gate.json"
-
-CODEX_DIR="${CODEX_HOME:-$HOME/.codex}"
-step "Create Codex config directory" mkdir -p "$CODEX_DIR/rules"
-link_file -m "Link agent rules for Codex" "$AGENTS_MD" "$CODEX_DIR/AGENTS.md"
-# Note: Codex requires trusting hooks once interactively via `/hooks`.
-link_file -m "Link Codex permission gate hook" "$MODULE_DIR/codex/hooks.json" "$CODEX_DIR/hooks.json"
-link_file -m "Link Codex internal tool rules" "$MODULE_DIR/codex/rules/internal.rules" "$CODEX_DIR/rules/internal.rules"
-
 # unset PI_CODING_AGENT_DIR (stale in shells started before pi was retired)
 # so herdr installs into omp's default agent dir.
 step --skip-if '[ -f "$OMP_HOME/extensions/herdr-omp-agent-state.ts" ]' \
@@ -152,20 +164,25 @@ step --skip-if '[ -f "$CLAUDE_HOME/hooks/herdr-agent-state.sh" ]' \
   "Install Herdr Claude Code integration" \
   env CLAUDE_CONFIG_DIR="$CLAUDE_HOME" herdr integration install claude
 
-step --skip-if '[ -f "$COPILOT_DIR/hooks/herdr-agent-state.sh" ]' \
-  "Install Herdr Copilot integration" \
-  env COPILOT_HOME="$COPILOT_DIR" herdr integration install copilot
-
-step --skip-if '[ -f "$CODEX_DIR/herdr-agent-state.sh" ]' \
-  "Install Herdr Codex integration" \
-  env CODEX_HOME="$CODEX_DIR" herdr integration install codex
-
 link_file -m "Install ask (agent delegation)" "$MODULE_DIR/bin/ask" "$BIN_DIR/ask"
 link_file -m "Install agent-gate (permission hook)" "$MODULE_DIR/bin/agent-gate" "$BIN_DIR/agent-gate"
-link_file -m "Install orch launcher" "$MODULE_DIR/bin/orch" "$BIN_DIR/orch"
+link_file -m "Install agent-context (session reminders)" "$MODULE_DIR/bin/agent-context" "$BIN_DIR/agent-context"
+link_file -m "Install agent-ext (skills and plugins)" "$MODULE_DIR/bin/agent-ext" "$BIN_DIR/agent-ext"
+link_file -m "Install agent-board snapshot" "$MODULE_DIR/bin/agent-board" "$BIN_DIR/agent-board"
 link_file -m "Install agent-quota board" "$MODULE_DIR/bin/agent-quota" "$BIN_DIR/agent-quota"
 link_file -m "Install privileged request helper" "$MODULE_DIR/bin/privileged-request" "$BIN_DIR/privileged-request"
 link_file -m "Install Chrome DevTools MCP launcher" "$MODULE_DIR/bin/mcp-chrome-devtools" "$BIN_DIR/mcp-chrome-devtools"
+# Links into this module whose source was removed (Codex/Copilot configs, old helpers).
+remove_stale_links() {
+  local f
+  for f in "$BIN_DIR"/{quota,codex-quota.py,orch} \
+    "${HERDR_APP_HOME:-$CONFIG_DIR/herdr-app}"/mods/agent-gate/{mod.json,main.js} \
+    "${CODEX_HOME:-$HOME/.codex}"/{AGENTS.md,hooks.json,rules/internal.rules} \
+    "${XDG_DATA_HOME:-$HOME/.local/share}/copilot"/{copilot-instructions.md,hooks/agent-gate.json}; do
+    if [ -L "$f" ] && [ ! -e "$f" ]; then rm "$f"; fi
+  done
+}
+step "Remove links to retired agent configs" remove_stale_links
 step --run-if '[ -L "$BIN_DIR/quota" ]' "Remove old quota link" rm "$BIN_DIR/quota"
 link_file -m "Install agents-index" "$MODULE_DIR/bin/agents-index" "$BIN_DIR/agents-index"
 step --run-if '[ -L "$BIN_DIR/dev-orch" ]' "Remove old dev-orch link" rm "$BIN_DIR/dev-orch"
@@ -182,5 +199,12 @@ step --run-if '[[ -t 0 ]] && ! omp_logged_in' -I \
 step --run-if '[[ -t 0 ]] && command -v agy >/dev/null 2>&1 && ! agy_logged_in' -I \
   "Sign in to Antigravity CLI (agy), then run /exit" \
   agy
+
+omp_has_account() { omp usage --json 2>/dev/null | jq -e --arg p "$1" 'any(.reports[]; .provider == $p)' >/dev/null; }
+for provider in openai-codex github-copilot; do
+  step --run-if "[[ -t 0 ]] && ! omp_has_account $provider" -I \
+    "Log in to $provider (omp)" \
+    omp login "$provider"
+done
 
 # Pi is superseded by omp. Existing Pi config and credentials are left intact.

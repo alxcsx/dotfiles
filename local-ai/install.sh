@@ -40,11 +40,32 @@ if [ -f "$MODULE_DIR/hosts/${host_name}.ini" ]; then
   profile_file="$MODULE_DIR/hosts/${host_name}.ini"
 fi
 
-step --skip-if '[ -f "$LOCAL_AI_CONFIG_DIR/models-preset.ini" ]' \
-  "Seed llama.cpp preset ($preset_label)" \
-  seed_preset_from_profile "$profile_file" "$LOCAL_AI_CONFIG_DIR/models-preset.ini"
+preset_dst="$LOCAL_AI_CONFIG_DIR/models-preset.ini"
+update_preset() {
+  cp "$preset_dst" "$preset_dst.bak-$(date +%Y%m%d%H%M%S)"
+  seed_preset_from_profile "$profile_file" "$preset_dst"
+}
+
+if [ ! -f "$preset_dst" ]; then
+  step "Seed llama.cpp preset ($preset_label)" \
+    seed_preset_from_profile "$profile_file" "$preset_dst"
+else
+  expected_preset="$(mktemp)"
+  seed_preset_from_profile "$profile_file" "$expected_preset"
+  if ! diff -q "$expected_preset" "$preset_dst" >/dev/null 2>&1; then
+    printf 'Installed llama.cpp preset differs from %s:\n' "$preset_label"
+    diff -u "$preset_dst" "$expected_preset" | head -40 || true
+    if ask_yn "Replace installed preset with $preset_label (backup kept)?" n; then
+      step "Update llama.cpp preset ($preset_label)" update_preset
+      [ "${OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}" = "linux" ] &&
+        printf 'Restart to apply: systemctl --user restart llamacpp-daemon\n'
+    fi
+  fi
+  rm -f "$expected_preset"
+fi
 
 link_file "$MODULE_DIR/llamacpp/llama-router.sh" "$LOCAL_AI_CONFIG_DIR/llama-router.sh"
+link_file "$MODULE_DIR/llamacpp/llama-proxy.py" "$LOCAL_AI_CONFIG_DIR/llama-proxy.py"
 link_file "$MODULE_DIR/bin/local-ai-pull" "$LOCAL_AI_BIN_DIR/local-ai-pull"
 
 if [ "${OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}" = "linux" ]; then
@@ -65,3 +86,9 @@ if [ "${OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}" = "linux" ] &&
   ask_yn "Enable and start llamacpp-daemon.service now?" n; then
   step "Enable llamacpp-daemon.service" systemctl --user enable --now llamacpp-daemon.service
 fi
+
+append_rc_step "LOCALAI" "$(
+  cat <<'SHELL'
+export LLAMA_CPP_BASE_URL="http://localhost:58000"
+SHELL
+)"

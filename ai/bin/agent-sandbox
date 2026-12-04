@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Run a delegated agent under bubblewrap (Linux), brokering its messages.
+
+  agent-sandbox --workspace <dir> [--readonly] -- <command...>
+
+Inside: the filesystem is read-only except the project, the harness state and
+caches; /tmp is private; credentials and the whole runtime directory (D-Bus,
+systemd, ssh/gpg agents, Herdr) are hidden. The network stays open.
+With no Herdr socket, the child drops reports and permission requests into an
+outbox, and this process, outside the sandbox, forwards them.
+"""
+
+import json
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+HOME = Path.home()
+STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state")
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
+GATE = Path(os.environ.get("AGENT_GATE_DIR") or STATE / "agent-gate")
+HC = os.environ.get("AGENT_GATE_HC") or "hc"
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or CONFIG / "claude")
+OMP_DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "omp"
+
+SECRETS = [
+    ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".netrc", ".git-credentials", ".password-store",
+    ".mozilla", ".codex", ".config/gh", ".config/gcloud", ".config/chromium", ".config/google-chrome",
+    ".local/share/keyrings",
+]  # fmt: skip
+WRITABLE = [HOME / ".omp", OMP_DATA, CLAUDE, HOME / ".claude", HOME / ".gemini", HOME / ".cache"]
+# Policy and anything that later runs outside the sandbox stays read-only.
+PROTECTED = [
+    HOME / ".omp/agent/extensions",
+    OMP_DATA / "bin",
+    CLAUDE / "settings.json",
+    CLAUDE / "hooks",
+    HOME / ".gemini/config/hooks.json",
+    HOME / ".gemini/config/hooks",
+    BIN,
+    BIN.parent / "omp",
+    BIN.parent.parent / ".githooks",
+]
+
+
+def git(directory, *args):
+    done = subprocess.run(["git", "-C", str(directory), *args], capture_output=True, text=True, check=False)
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def bwrap_argv(workspace, readonly, outbox, command):
+    argv = ["bwrap", "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev",
+            "--proc", "/proc", "--tmpfs", "/tmp"]  # fmt: skip
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime:
+        argv += ["--tmpfs", runtime]
+    for path in [*(HOME / s for s in SECRETS), Path("/run/docker.sock")]:
+        if path.is_dir():
+            argv += ["--tmpfs", str(path)]
+        elif path.exists():
+            argv += ["--ro-bind", "/dev/null", str(path)]
+    for path in WRITABLE:
+        if path.exists():
+            argv += ["--bind", str(path), str(path)]
+    mode = "--ro-bind" if readonly else "--bind"
+    argv += [mode, str(workspace), str(workspace)]
+    common = git(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    protected = list(PROTECTED)
+    if common:
+        argv += [mode, common, common]
+        protected += [Path(common) / "config", Path(common) / "hooks"]
+    for path in protected:
+        if path.exists():
+            argv += ["--ro-bind", str(path), str(path)]
+    argv += ["--bind", str(outbox), str(outbox), "--setenv", "ASK_OUTBOX", str(outbox)]
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS"):
+        argv += ["--unsetenv", name]
+    return [*argv, "--chdir", os.getcwd(), "--", *command]
+
+
+def read_message(path):
+    """The sandbox controls these files: no symlinks, no devices, bounded size."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            return handle.read(100_000).decode(errors="replace")
+    except OSError:
+        return None
+    finally:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def forward_report(text):
+    env = {k: v for k, v in os.environ.items() if k not in ("ASK_OUTBOX", "ASK_ACCEPT")}
+    subprocess.run([str(BIN / "ask"), "--report"], input=text, text=True, env=env, check=False)
+
+
+def forward_request(text, workspace):
+    try:
+        request = json.loads(text)
+        ident = request["id"]
+        if not re.fullmatch(r"req-[0-9-]+", ident):
+            return None
+    except (ValueError, KeyError, TypeError):
+        return None
+    parent = os.environ.get("ASK_PARENT", "")
+    # Who asked and for which project is ours to say, not the sandbox's.
+    request.update(parent=parent, worker=os.environ.get("HC_TERMINAL_ID", ""), project=str(workspace))
+    target = GATE / "requests" / f"{ident}.req.json"
+    if not parent or target.exists():
+        return None
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(request))
+    summary = " ".join(str(request.get("command") or request.get("path") or "").split())[:200]
+    message = (f"PERM_REQUEST({ident}) [{request.get('tag')}] from {request['worker']}: {summary} "
+               f"— decide: ask --allow {ident} | ask --deny {ident} '<reason>'")  # fmt: skip
+    subprocess.run([HC, "send", parent, message], capture_output=True, check=False)
+    return ident
+
+
+def drop_request(ident):
+    for suffix in ("req", "decision"):
+        (GATE / "requests" / f"{ident}.{suffix}.json").unlink(missing_ok=True)
+
+
+def relay(outbox, workspace, requests):
+    for path in sorted(outbox.glob("*.json")):
+        text = read_message(path)
+        if text is None:
+            continue
+        if path.name.startswith("report-"):
+            try:
+                forward_report(str(json.loads(text)["text"]))
+            except (ValueError, KeyError, TypeError):
+                pass
+        elif ident := forward_request(text, workspace):
+            requests[ident] = time.time()
+    for ident, since in list(requests.items()):
+        if time.time() - since > 150:  # past the gate's own timeout
+            drop_request(ident)
+            del requests[ident]
+
+
+def main(argv):
+    if "--" not in argv or argv[:1] != ["--workspace"]:
+        sys.exit(__doc__.strip())
+    split = argv.index("--")
+    options, command = argv[:split], argv[split + 1 :]
+    workspace = Path(options[1]).resolve()
+    if workspace == HOME or workspace in HOME.parents:
+        sys.exit("agent-sandbox: refusing to make the home directory writable; start in a project")
+    if not shutil.which("bwrap"):
+        sys.exit("agent-sandbox: bwrap is not installed")
+    (STATE / "agents/outbox").mkdir(parents=True, exist_ok=True)
+    outbox = Path(tempfile.mkdtemp(dir=STATE / "agents/outbox"))
+    requests = {}
+    # `hc kill` hangs up the terminal: unwind so the cleanup below still runs.
+    for number in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(number, lambda n, _frame: sys.exit(128 + n))
+    child = subprocess.Popen(bwrap_argv(workspace, "--readonly" in options, outbox, command))
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # ctrl-c belongs to the agent
+    try:
+        while child.poll() is None:
+            relay(outbox, workspace, requests)
+            time.sleep(0.3)
+        relay(outbox, workspace, requests)
+    finally:
+        shutil.rmtree(outbox, ignore_errors=True)
+        for ident in requests:  # nobody is left waiting for these
+            drop_request(ident)
+    sys.exit(child.returncode)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

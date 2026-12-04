@@ -14,13 +14,10 @@ assert [ -n "$(command -v npm)" ] -- \
   "npm not found" \
   "Install the dev module first (it provides mise + node + npm env)"
 
-# --- Claude Code, Codex + Copilot CLI ---
+# --- Claude Code ---
 require_pkgs \
   arch:aur:claude-code \
-  arch:openai-codex \
-  macos:cask:claude-code \
-  macos:cask:codex \
-  macos:cask:copilot-cli
+  macos:cask:claude-code
 
 # --- Tools agents lean on: structural search, data/SQL, diffs, benchmarks ---
 # Prebuilt binaries via mise/uv: Homebrew has no bottles for most of these on
@@ -45,7 +42,3 @@ require_pkgs jq arch:bubblewrap arch:chromium
 # GDScript formatter/linter (gdformat, gdlint) for Godot 4 projects.
 step "Install or update gdformat (uv)" \
   uv tool install --upgrade "gdtoolkit==4.*"
-
-# Claude Code usage per 5-hour window.
-step "Install or update ccusage (npm)" \
-  npm install -g ccusage@latest
