@@ -7,62 +7,61 @@ if false; then
   source "../dot.sh"
 fi
 
-assert [ "$OS" = "darwin" ] -- \
+assert is_os macos -- \
   "Not on MACOS" \
   "This Module Only Works on Darwin Machines"
 
-GOKU_EDN_CONFIG_FILE="$XDG_CONFIG_HOME/karabiner/karabiner.edn"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 # - Core Defaults
 
 macos_defaults "com.apple.loginwindow" \
   "LoginwindowLaunchesRelaunchApps" "bool" "false" \
-  "TALLogoutSavesState"             "bool" "false"
+  "TALLogoutSavesState" "bool" "false"
 
 macos_defaults "com.apple.dock" \
-  "autohide"                        "bool"  "true" \
-  "autohide-delay"                  "float" "0" \
-  "autohide-time-modifier"          "float" "0.15" \
-  "no-bouncing"                     "bool"  "true" \
-  "tilesize"                        "int"   "32" \
-  "static-only"                     "bool"  "true" \
-  "show-recents"                    "bool"  "false" \
-  "showhidden"                      "bool"  "true" \
-  "expose-animation-duration"       "float" "0" \
-  "workspaces-swoosh-animation-off" "bool"  "true" \
-  "mru-spaces"                      "bool"  "false" \
-  "workspaces-auto-swoosh"          "bool"  "false"
+  "autohide" "bool" "true" \
+  "autohide-delay" "float" "0" \
+  "autohide-time-modifier" "float" "0.15" \
+  "no-bouncing" "bool" "true" \
+  "tilesize" "int" "32" \
+  "static-only" "bool" "true" \
+  "show-recents" "bool" "false" \
+  "showhidden" "bool" "true" \
+  "expose-animation-duration" "float" "0" \
+  "workspaces-swoosh-animation-off" "bool" "true" \
+  "mru-spaces" "bool" "false" \
+  "workspaces-auto-swoosh" "bool" "false"
 
 macos_defaults "com.apple.finder" \
-  "DisableAllAnimations"            "bool"  "true" \
-  "AppleShowAllFiles"               "bool"  "true" \
-  "CreateDesktop"                   "bool"  "false"
+  "DisableAllAnimations" "bool" "true" \
+  "AppleShowAllFiles" "bool" "true" \
+  "CreateDesktop" "bool" "false"
 
 macos_defaults "NSGlobalDomain" \
-               "_HIHideMenuBar"                     "bool"  "false" \
-               "AppleShowAllExtensions"             "bool"  "true" \
-               "NSAutomaticWindowAnimationsEnabled" "bool"  "false"
+  "_HIHideMenuBar" "bool" "false" \
+  "AppleShowAllExtensions" "bool" "true" \
+  "NSAutomaticWindowAnimationsEnabled" "bool" "false"
 
 macos_defaults "com.apple.desktopservices" \
-  "DSDontWriteNetworkStores"        "bool"  "true"
+  "DSDontWriteNetworkStores" "bool" "true"
 
 macos_defaults "com.apple.Terminal" \
-  "StringEncodings"                 "array" "4"
+  "StringEncodings" "array" "4"
 
 macos_defaults "com.apple.WindowManager" \
   "EnableStandardClickToShowDesktop" "bool" "false" \
-  "StandardHideWidgets"              "bool" "true" \
-  "StageManagerHideWidgets"          "bool" "true"
+  "StandardHideWidgets" "bool" "true" \
+  "StageManagerHideWidgets" "bool" "true"
 
 macos_defaults "com.mowglii.ItsycalApp" \
-  "ShowEventPopoverOnHover"          "bool" "true" \
+  "ShowEventPopoverOnHover" "bool" "true" \
   "DoNotDrawOutlineAroundCurrentMonth" "bool" "true"
 
 macos_defaults "com.colliderli.iina" \
-  "AppleMenuBarVisibleInFullscreen" "bool"  "false" \
-  "iinaEnablePluginSystem"          "bool"  "true"
+  "AppleMenuBarVisibleInFullscreen" "bool" "false" \
+  "iinaEnablePluginSystem" "bool" "true"
 
-step "Disable Window Recover"  defaults write -g NSQuitAlwaysKeepsWindows -bool false
+step "Disable Window Recover" defaults write -g NSQuitAlwaysKeepsWindows -bool false
 
 step "Restart affected macOS system services" bash -c 'killall cfprefsd Finder Dock WindowManager SystemUIServer Itsycal 2>/dev/null || true'
 
@@ -77,9 +76,8 @@ step --skip-if '[ -f "$HOME/.hushlogin" ]' \
 step "Setup Config Directories" \
   mkdir -p "$CONFIG_DIR/borders" "$CONFIG_DIR/aerospace" "$CONFIG_DIR/karabiner"
 
-link_file "$MODULE_DIR/borders/bordersrc" "$CONFIG_DIR/borders/bordersrc"
-link_file "$MODULE_DIR/borders/toggle.sh" "$CONFIG_DIR/borders/toggle.sh"
-link_file "$MODULE_DIR/aerospace/aerospace.toml" "$CONFIG_DIR/aerospace/aerospace.toml"
+link_files "$MODULE_DIR" "$CONFIG_DIR" \
+  borders/bordersrc borders/toggle.sh aerospace/aerospace.toml
 
 step \
   --skip-if '[ ! -f "$HOME/.aerospace.toml" ]' \
@@ -87,7 +85,7 @@ step \
   rm -f "$HOME/.aerospace.toml"
 
 step "Make Scripts Executable" \
-     chmod +x "$CONFIG_DIR/borders/bordersrc" "$CONFIG_DIR/borders/toggle.sh"
+  chmod +x "$CONFIG_DIR/borders/bordersrc" "$CONFIG_DIR/borders/toggle.sh"
 
 step "Start Visual Presentation Services" bash -c '
   brew services restart borders
@@ -103,16 +101,7 @@ step \
   "Initialize minimal karabiner.json profile" \
   bash -c "echo '{\"profiles\": [{\"name\": \"Default profile\"}]}' > \"$CONFIG_DIR/karabiner/karabiner.json\""
 
-link_file "$MODULE_DIR/karabiner/karabiner.edn" "$CONFIG_DIR/karabiner/karabiner.edn"
+link_files "$MODULE_DIR" "$CONFIG_DIR" karabiner/karabiner.edn
 step "Compile Karabiner Config via Goku" goku
 
-append_rc_step "MACOS" "$(
-  cat <<'SHELL'
-export GOKU_EDN_CONFIG_FILE="$XDG_CONFIG_HOME/karabiner/karabiner.edn"
-launchctl setenv GOKU_EDN_CONFIG_FILE "$XDG_CONFIG_HOME/karabiner/karabiner.edn"
-
-# Borders
-alias tb="${XDG_CONFIG_HOME:-$HOME/.config}/borders/toggle.sh"
-alias borders-toggle="${XDG_CONFIG_HOME:-$HOME/.config}/borders/toggle.sh"
-SHELL
-)"
+link_shell_module macos "$MODULE_DIR"

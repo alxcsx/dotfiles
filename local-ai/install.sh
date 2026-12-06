@@ -57,20 +57,19 @@ else
     diff -u "$preset_dst" "$expected_preset" | head -40 || true
     if ask_yn "Replace installed preset with $preset_label (backup kept)?" n; then
       step "Update llama.cpp preset ($preset_label)" update_preset
-      [ "${OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}" = "linux" ] &&
+      is_os linux &&
         printf 'Restart to apply: systemctl --user restart llamacpp-daemon\n'
     fi
   fi
   rm -f "$expected_preset"
 fi
 
-link_file "$MODULE_DIR/llamacpp/llama-router.sh" "$LOCAL_AI_CONFIG_DIR/llama-router.sh"
-link_file "$MODULE_DIR/llamacpp/llama-proxy.py" "$LOCAL_AI_CONFIG_DIR/llama-proxy.py"
-link_file "$MODULE_DIR/bin/local-ai-pull" "$LOCAL_AI_BIN_DIR/local-ai-pull"
+link_files "$MODULE_DIR/llamacpp" "$LOCAL_AI_CONFIG_DIR" llama-router.sh llama-proxy.py
+link_files "$MODULE_DIR/bin" "$LOCAL_AI_BIN_DIR" local-ai-pull
 
-if [ "${OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}" = "linux" ]; then
-  link_file "$MODULE_DIR/llamacpp/llamacpp-daemon.service" "$LOCAL_AI_UNITS/llamacpp-daemon.service"
-  step "Reload systemd user units" systemctl --user daemon-reload
+if is_os linux; then
+  link_files "$MODULE_DIR/llamacpp" "$LOCAL_AI_UNITS" llamacpp-daemon.service
+  systemd_reload --user
 fi
 
 pull_args=(--profile "$profile")
@@ -82,13 +81,9 @@ else
   printf 'To download models later: local-ai-pull %s\n' "${pull_args[*]}"
 fi
 
-if [ "${OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}" = "linux" ] &&
+if is_os linux &&
   ask_yn "Enable and start llamacpp-daemon.service now?" n; then
-  step "Enable llamacpp-daemon.service" systemctl --user enable --now llamacpp-daemon.service
+  systemd_enable --user llamacpp-daemon.service
 fi
 
-append_rc_step "LOCALAI" "$(
-  cat <<'SHELL'
-export LLAMA_CPP_BASE_URL="http://localhost:58000"
-SHELL
-)"
+link_shell_module local-ai "$MODULE_DIR"

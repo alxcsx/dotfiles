@@ -76,6 +76,10 @@ printfln "\n${BLUE}[i]${NC} Starting dotfiles manager in ${YELLOW}${DOT_ACTION}$
 
 case "$DOT_ACTION" in
 install)
+  export DOT_CURRENT_MODULE="migrations" DOT_STEP_COUNT=0
+  printfln "${BLUE}=== [ Migrations ] ===${NC}"
+  run_migrations
+
   for module in "${MODULES[@]}"; do
     export MODULE_DIR="$DOTFILES_DIR/$module"
 

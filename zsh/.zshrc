@@ -44,6 +44,10 @@ source "$ZDOTDIR/modules/bindings.zsh"
 source "$ZDOTDIR/modules/plugins.zsh"
 source "$ZDOTDIR/modules/prompt.zsh"
 
+# --- INSTALLED MODULES (per-machine; symlinks created by link_shell_module)
+for _f in "$ZDOTDIR"/conf.d/rc/*.zsh(N); do source "$_f"; done
+unset _f
+
 # --- SPECIAL MODULES
 # changes that aren't tracked in git
 [ -f "$ZDOTDIR/.zshrc.local" ] && source "$ZDOTDIR/.zshrc.local"
