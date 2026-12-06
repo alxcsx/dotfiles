@@ -7,7 +7,7 @@ if false; then
   source "../dot.sh"
 fi
 
-assert [ "$OS" = "linux" ] -- \
+assert is_os linux -- \
   "Not on Linux" \
   "This Module Only Works on Linux Machines"
 
@@ -15,7 +15,7 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 
 if ask_yn "Configure the OpenSSH server (install openssh, enable and start sshd)?" n; then
   step "Install OpenSSH" sudo pacman -S --needed --noconfirm openssh
-  step "Enable sshd service" sudo systemctl enable --now sshd
+  systemd_enable sshd
 fi
 
 link_dir_content "$MODULE_DIR/hypr" "$CONFIG_DIR/hypr"
@@ -42,6 +42,5 @@ link_file -m "Link noctalia-sync" \
   "$MODULE_DIR/noctalia-state/noctalia-sync" "$HOME/.local/bin/noctalia-sync"
 link_dir_content "$MODULE_DIR/noctalia-state/systemd" "$CONFIG_DIR/systemd/user"
 
-USER_BUS='systemctl --user show-environment >/dev/null 2>&1' # no session -> skip
-step --run-if "$USER_BUS" "Reload systemd user units" systemctl --user daemon-reload
-step --run-if "$USER_BUS" "Enable noctalia-sync path unit" systemctl --user enable --now noctalia-sync.path
+systemd_reload --user
+systemd_enable --user noctalia-sync.path

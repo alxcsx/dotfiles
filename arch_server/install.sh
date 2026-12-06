@@ -4,11 +4,11 @@ if false; then
   source "../dot.sh"
 fi
 
-assert [ "$OS" = "linux" ] -- \
+assert is_os linux -- \
   "Not on Linux" \
   "This module only works on Linux"
 
-step "Enable tailscaled service" sudo systemctl enable --now tailscaled
+systemd_enable tailscaled
 
 TS_OPERATOR="${SUDO_USER:-$USER}"
 TS_FLAGS=(--operator="$TS_OPERATOR" --ssh --hostname="$(uname -n)")
@@ -21,12 +21,12 @@ else
   step -I "Authenticate Tailscale via login URL" sudo tailscale up "${TS_FLAGS[@]}"
 fi
 
-step "Enable sshd service" sudo systemctl enable --now sshd
+systemd_enable sshd
 
 step "Install logind server power config" \
   sudo install -Dm644 "$MODULE_DIR/10-server-lid.conf" /etc/systemd/logind.conf.d/10-server-lid.conf
 
-step "Reload systemd-logind" sudo systemctl reload systemd-logind
+systemd_reload systemd-logind
 
 if [[ -f /etc/kernel/cmdline ]] && ! grep -q "consoleblank=" /etc/kernel/cmdline; then
   step "Add consoleblank=60 to /etc/kernel/cmdline" \
@@ -43,11 +43,9 @@ install_server_submodule() {
   shift 2
   ask_yn "Install $sub submodule ($label)?" n || return 0
 
-  mkdir -p "$SERVER_BIN_DIR" "$SERVER_UNITS"
-  local tool unit
-  for tool in "$@"; do
-    link_file "$MODULE_DIR/$sub/$tool" "$SERVER_BIN_DIR/$tool"
-  done
+  link_files "$MODULE_DIR/$sub" "$SERVER_BIN_DIR" "$@"
+
+  local unit
   for unit in "$MODULE_DIR/$sub"/*.service "$MODULE_DIR/$sub"/*.timer; do
     [ -e "$unit" ] || continue
     link_file "$unit" "$SERVER_UNITS/$(basename "$unit")"
@@ -66,7 +64,6 @@ install_server_submodule "backup" "Restic off-site backup, btrfs snapshots, week
 
 if ask_yn "Install static-sites submodule (Caddy + File Browser Quadlets)?" n; then
   QUADLET_DIR="$HOME/.config/containers/systemd"
-  mkdir -p "$QUADLET_DIR"
   for q in "$MODULE_DIR/static-sites"/*.container; do
     [ -e "$q" ] || continue
     link_file "$q" "$QUADLET_DIR/$(basename "$q")"
@@ -75,5 +72,5 @@ if ask_yn "Install static-sites submodule (Caddy + File Browser Quadlets)?" n; t
 fi
 
 if [ "$units_changed" = 1 ]; then
-  step "Reload systemd user units" systemctl --user daemon-reload
+  systemd_reload --user
 fi

@@ -74,28 +74,18 @@ step "Install or update herdr-core (hc)" install_or_update_hc
 step "Install or update Herdr app (GUI)" install_herdr_app
 
 HERDR_APP_DIR="${HERDR_APP_HOME:-$CONFIG_DIR/herdr-app}"
-step "Create Herdr app config directories" mkdir -p \
-  "$HERDR_APP_DIR/themes" "$HERDR_APP_DIR/layouts" \
-  "$HERDR_APP_DIR/mods/agent-board" "$HERDR_APP_DIR/mods/agent-ext" \
-  "$HERDR_APP_DIR/mods/agents-strip" "$HERDR_APP_DIR/mods/agents-tabs"
-for file in mod.json main.js foot-left.svg foot-right.svg preview.svg board.svg status.svg extensions.svg; do
-  link_file "$MODULE_DIR/herdr-app/mods/agents-tabs/$file" "$HERDR_APP_DIR/mods/agents-tabs/$file"
-done
-link_file "$MODULE_DIR/herdr-app/mods/agent-ext/mod.json" "$HERDR_APP_DIR/mods/agent-ext/mod.json"
-link_file "$MODULE_DIR/herdr-app/mods/agent-ext/main.js" "$HERDR_APP_DIR/mods/agent-ext/main.js"
-link_file -m "Link Herdr app theme (Gruber Darker)" \
-  "$MODULE_DIR/herdr-app/themes/gruber-darker.json" "$HERDR_APP_DIR/themes/gruber-darker.json"
+link_files "$MODULE_DIR/herdr-app" "$HERDR_APP_DIR" \
+  mods/agents-tabs/{mod.json,main.js,foot-left.svg,foot-right.svg,preview.svg,board.svg,status.svg,extensions.svg} \
+  mods/agent-ext/{mod.json,main.js} \
+  mods/agent-board/{mod.json,main.js} \
+  mods/agents-strip/{mod.json,main.js} \
+  themes/gruber-darker.json layouts/agents.json
 step --skip-if 'merge_json --check "$MODULE_DIR/herdr-app/settings.json" "$HERDR_APP_DIR/settings.json"' \
   "Merge Herdr app settings" \
   merge_json "$MODULE_DIR/herdr-app/settings.json" "$HERDR_APP_DIR/settings.json"
 step --skip-if 'merge_json --check "$MODULE_DIR/herdr-app/keys.json" "$HERDR_APP_DIR/keys.json"' \
   "Merge Herdr app keybindings" \
   merge_json "$MODULE_DIR/herdr-app/keys.json" "$HERDR_APP_DIR/keys.json"
-link_file "$MODULE_DIR/herdr-app/mods/agent-board/mod.json" "$HERDR_APP_DIR/mods/agent-board/mod.json"
-link_file "$MODULE_DIR/herdr-app/mods/agent-board/main.js" "$HERDR_APP_DIR/mods/agent-board/main.js"
-link_file "$MODULE_DIR/herdr-app/layouts/agents.json" "$HERDR_APP_DIR/layouts/agents.json"
-link_file "$MODULE_DIR/herdr-app/mods/agents-strip/mod.json" "$HERDR_APP_DIR/mods/agents-strip/mod.json"
-link_file "$MODULE_DIR/herdr-app/mods/agents-strip/main.js" "$HERDR_APP_DIR/mods/agents-strip/main.js"
 
 step --skip-if '[ "$(git -C "$MODULE_DIR" config core.hooksPath)" = .githooks ]' \
   "Enable repository git hooks (format, lint, tests)" \
@@ -107,14 +97,10 @@ step --run-if '[ -z "$(git config --global core.hooksPath)" ]' \
   "Install global git hooks (no AI co-authors)" \
   git config --global core.hooksPath "$MODULE_DIR/git-hooks"
 
-step "Create omp agent directory" mkdir -p "$OMP_HOME/extensions"
-link_file "$MODULE_DIR/omp/config.yml" "$OMP_HOME/config.yml"
-link_file "$MODULE_DIR/omp/models.yml" "$OMP_HOME/models.yml"
-link_file "$MODULE_DIR/mcp.json" "$OMP_HOME/mcp.json"
-link_file -m "Link omp permission gate extension" \
-  "$MODULE_DIR/omp/extensions/agent-gate.ts" "$OMP_HOME/extensions/agent-gate.ts"
-link_file "$MODULE_DIR/omp/extensions/agent-context.ts" "$OMP_HOME/extensions/agent-context.ts"
-link_file -m "Install omp launcher" "$MODULE_DIR/bin/omp" "$BIN_DIR/omp"
+link_files "$MODULE_DIR" "$OMP_HOME" mcp.json \
+  omp/config.yml=config.yml omp/models.yml=models.yml \
+  omp/extensions/agent-gate.ts=extensions/agent-gate.ts \
+  omp/extensions/agent-context.ts=extensions/agent-context.ts
 
 # One instruction file for every agent (omp skips the other agents' copies
 # via disabledExtensions in omp/config.yml).
@@ -131,7 +117,7 @@ step --skip-if 'merge_json --check "$MODULE_DIR/claude/settings.json" "$CLAUDE_H
   "Merge Claude Code settings" \
   merge_json "$MODULE_DIR/claude/settings.json" "$CLAUDE_HOME/settings.json"
 link_file -m "Link agent rules for Claude Code" "$AGENTS_MD" "$CLAUDE_HOME/CLAUDE.md"
-link_file "$MODULE_DIR/claude/agents/reviewer.md" "$CLAUDE_HOME/agents/reviewer.md"
+link_files "$MODULE_DIR/claude/agents" "$CLAUDE_HOME/agents" reviewer.md
 
 # enabledPlugins (claude/settings.json) only switches plugins on; fetch them too.
 install_claude_plugins() {
@@ -164,28 +150,15 @@ step --skip-if '[ -f "$CLAUDE_HOME/hooks/herdr-agent-state.sh" ]' \
   "Install Herdr Claude Code integration" \
   env CLAUDE_CONFIG_DIR="$CLAUDE_HOME" herdr integration install claude
 
-link_file -m "Install ask (agent delegation)" "$MODULE_DIR/bin/ask" "$BIN_DIR/ask"
-link_file -m "Install agent-gate (permission hook)" "$MODULE_DIR/bin/agent-gate" "$BIN_DIR/agent-gate"
-link_file -m "Install agent-context (session reminders)" "$MODULE_DIR/bin/agent-context" "$BIN_DIR/agent-context"
-link_file -m "Install agent-ext (skills and plugins)" "$MODULE_DIR/bin/agent-ext" "$BIN_DIR/agent-ext"
-link_file -m "Install agent-board snapshot" "$MODULE_DIR/bin/agent-board" "$BIN_DIR/agent-board"
-link_file -m "Install agent-quota board" "$MODULE_DIR/bin/agent-quota" "$BIN_DIR/agent-quota"
-link_file -m "Install privileged request helper" "$MODULE_DIR/bin/privileged-request" "$BIN_DIR/privileged-request"
-link_file -m "Install Chrome DevTools MCP launcher" "$MODULE_DIR/bin/mcp-chrome-devtools" "$BIN_DIR/mcp-chrome-devtools"
+link_files "$MODULE_DIR/bin" "$BIN_DIR" omp ask agent-gate agent-context agent-ext \
+  agent-board agent-quota privileged-request mcp-chrome-devtools agents-index
 # Links into this module whose source was removed (Codex/Copilot configs, old helpers).
-remove_stale_links() {
-  local f
-  for f in "$BIN_DIR"/{quota,codex-quota.py,orch} \
-    "${HERDR_APP_HOME:-$CONFIG_DIR/herdr-app}"/mods/agent-gate/{mod.json,main.js} \
-    "${CODEX_HOME:-$HOME/.codex}"/{AGENTS.md,hooks.json,rules/internal.rules} \
-    "${XDG_DATA_HOME:-$HOME/.local/share}/copilot"/{copilot-instructions.md,hooks/agent-gate.json}; do
-    if [ -L "$f" ] && [ ! -e "$f" ]; then rm "$f"; fi
-  done
-}
-step "Remove links to retired agent configs" remove_stale_links
-step --run-if '[ -L "$BIN_DIR/quota" ]' "Remove old quota link" rm "$BIN_DIR/quota"
-link_file -m "Install agents-index" "$MODULE_DIR/bin/agents-index" "$BIN_DIR/agents-index"
-step --run-if '[ -L "$BIN_DIR/dev-orch" ]' "Remove old dev-orch link" rm "$BIN_DIR/dev-orch"
+remove_stale_links "$BIN_DIR"/{quota,codex-quota.py,orch} \
+  "${HERDR_APP_HOME:-$CONFIG_DIR/herdr-app}"/mods/agent-gate/{mod.json,main.js} \
+  "${CODEX_HOME:-$HOME/.codex}"/{AGENTS.md,hooks.json,rules/internal.rules} \
+  "${XDG_DATA_HOME:-$HOME/.local/share}/copilot"/{copilot-instructions.md,hooks/agent-gate.json}
+remove_link_if "$BIN_DIR/quota"
+remove_link_if "$BIN_DIR/dev-orch"
 
 ## - Interactive account setup ------------------------------------------------
 # Runs after every install step. Skipped when stdin is not a terminal (CI).

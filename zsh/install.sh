@@ -15,7 +15,7 @@ ZSH_SRC="$DOTFILES_DIR/zsh"
 MODULES_LINK="$ZSH_DEST/modules"
 
 ZSHENV_PATH="/etc/zshenv"
-[[ "$OS" != "darwin" && -d "/etc/zsh" ]] && ZSHENV_PATH="/etc/zsh/zshenv"
+! is_os macos && [[ -d "/etc/zsh" ]] && ZSHENV_PATH="/etc/zsh/zshenv"
 
 ZSH_PATH=$(grep -m 1 -E '/zsh$' /etc/shells)
 assert [ -n "$ZSH_PATH" ] -- "ZSH path not found in /etc/shells" "Ensure ZSH is installed"
@@ -47,4 +47,3 @@ step -b \
   sudo chsh -s "$ZSH_PATH" "${SUDO_USER:-$USER}"
 
 export SHELL="$ZSH_PATH"
-
