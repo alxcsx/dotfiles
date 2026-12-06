@@ -39,6 +39,42 @@ step --skip-if '[ -x "$MODULE_DIR/bin/unity-emacs" ]' \
 
 link_file "$MODULE_DIR/bin/unity-emacs" "$BIN_DIR/unity-emacs"
 
+step --skip-if '[ -x "$MODULE_DIR/bin/notes-sync" ]' \
+  "Make notes-sync executable" \
+  chmod +x "$MODULE_DIR/bin/notes-sync"
+
+link_file "$MODULE_DIR/bin/notes-sync" "$BIN_DIR/notes-sync"
+
+_setup_gdrive_remote() {
+  local cid="${RCLONE_GDRIVE_CLIENT_ID:-}"
+  local csec="${RCLONE_GDRIVE_CLIENT_SECRET:-}"
+
+  if [[ -z "$cid" || -z "$csec" ]]; then
+    printfln "${BLUE}[i]${NC} Create a Desktop OAuth client_id & client_secret in Google Cloud:"
+    printfln "    Credentials: https://console.cloud.google.com/apis/credentials"
+    printfln "    Guide:       https://rclone.org/drive/#making-your-own-client-id"
+    [[ -z "$cid" ]] && read -r -p "Google OAuth client_id: " cid
+    if [[ -z "$csec" ]]; then
+      read -r -s -p "Google OAuth client_secret: " csec
+      printf '\n'
+    fi
+  fi
+
+  local args=(config create gdrive drive scope=drive)
+  [[ -n "$cid" ]] && args+=(client_id="$cid")
+  [[ -n "$csec" ]] && args+=(client_secret="$csec")
+  rclone "${args[@]}"
+}
+
+if command -v rclone >/dev/null 2>&1 && ! rclone listremotes 2>/dev/null | grep -qx 'gdrive:'; then
+  if ask_yn "Configure Google Drive OAuth for ~/Notes sync (rclone gdrive:)?" y; then
+    step -I "Authenticate rclone Google Drive remote (gdrive:)" _setup_gdrive_remote
+    step -I --run-if 'rclone listremotes 2>/dev/null | grep -qx "gdrive:"' \
+      "Initialize ~/Notes sync with Google Drive" \
+      "$BIN_DIR/notes-sync" --resync
+  fi
+fi
+
 # Directory handler (Dired/Dirvish) - Linux FreeDesktop / XDG
 if [[ "$OS" == "linux" ]]; then
   step --skip-if '[ -x "$MODULE_DIR/bin/emacs-dired" ]' \

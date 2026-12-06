@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# notes-sync — bidirectional sync of ~/Notes with Google Drive via rclone bisync.
+#
+# First run on a new machine:
+#   notes-sync --resync
+#
+# Subsequent runs (manual, Emacs `C-c n S`, or systemd timer):
+#   notes-sync
+set -euo pipefail
+
+NOTES_DIR="${NOTES_DIR:-$HOME/Notes}"
+NOTES_REMOTE="${NOTES_REMOTE:-gdrive:Notes}"
+LOCK_DIR="${XDG_RUNTIME_DIR:-/tmp}/notes-sync.lock"
+
+command -v rclone >/dev/null 2>&1 || {
+  echo "notes-sync: rclone not installed" >&2
+  exit 2
+}
+
+mkdir -p "$NOTES_DIR"
+rclone mkdir "$NOTES_REMOTE"
+
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  echo "notes-sync: another sync is already running" >&2
+  exit 0
+fi
+trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
+
+rclone bisync "$NOTES_DIR" "$NOTES_REMOTE" \
+  --create-empty-src-dirs \
+  --conflict-resolve newer \
+  --conflict-loser num \
+  --resilient \
+  --recover \
+  --exclude '.DS_Store' \
+  --exclude '.obsidian/workspace*.json' \
+  --exclude '#*#' \
+  --exclude '.#*' \
+  --exclude '*~' \
+  --exclude '.Trash/**' \
+  "$@"
