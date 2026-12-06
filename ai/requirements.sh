@@ -8,7 +8,7 @@ if false; then
 fi
 
 # Node comes from the dev module (mise), and CLAUDE_CONFIG_DIR/COPILOT_HOME
-# from dev/xdg_env.sh — install the dev module first. node merges the agent
+# from dev/shell/env.zsh — install the dev module first. node merges the agent
 # settings files; npx runs the MCP servers.
 assert [ -n "$(command -v npm)" ] -- \
   "npm not found" \

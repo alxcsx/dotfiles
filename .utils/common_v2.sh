@@ -22,6 +22,20 @@ elif [[ "$OS" == "darwin" ]]; then
   DISTRO="macos"
 fi
 
+# is_os <linux|macos|darwin|distro-id>...  True when ANY argument matches.
+# Works in assert and in --run-if/--skip-if conditions (e.g. `is_os arch`).
+is_os() {
+  local want
+  for want in "$@"; do
+    case "$want" in
+    macos | darwin) [[ "$OS" == "darwin" ]] && return 0 ;;
+    linux) [[ "$OS" == "linux" ]] && return 0 ;;
+    *) [[ "$DISTRO" == "$want" ]] && return 0 ;;
+    esac
+  done
+  return 1
+}
+
 if [ -t 1 ]; then
   RED='\033[0;31m'
   GREEN='\033[0;32m'
@@ -163,9 +177,6 @@ run_step() {
     local base_cmd="${cmd[0]}"
 
     case "$base_cmd" in
-    append_rc) # append_rc <payload> <target> <marker>
-      target_file="${cmd[2]}"
-      ;;
     git) # git clone <url> <target_dir>`
       target_file="${cmd[2]}"
       ;;
@@ -280,9 +291,25 @@ link_file() {
 
   [[ -z "$description" ]] && description="Symlink $(basename "$target")"
 
+  local parent
+  parent="$(dirname "$dest")"
+  [[ -d "$parent" ]] || step "Create dir $parent" mkdir -p "$parent"
+
   step --skip-if '[[ "$target" -ef "$dest" ]]' \
     -b "$description" \
     ln -sfn "$target" "$dest"
+}
+
+# link_files <src_dir> <dest_dir> <entry>...
+# Links each entry from src_dir into dest_dir. An entry is `name` (same name on
+# both sides, may include subdirs) or `src=dest` to rename. Parent directories
+# are created by link_file.
+link_files() {
+  local src_dir="$1" dest_dir="${2%/}" entry
+  shift 2
+  for entry in "$@"; do
+    link_file "$src_dir/${entry%%=*}" "$dest_dir/${entry#*=}"
+  done
 }
 
 link_dir_content() {
@@ -400,127 +427,89 @@ update_state() {
   mv "$STATE_FILE.tmp" "$STATE_FILE"
 }
 
-## RC (from common_v1)
+# --- Shell modules (zsh) ---
+# Each module ships tracked snippets in <module>/shell/{env,rc}.zsh. Installing
+# symlinks them into $ZDOTDIR/conf.d/{env,rc}/<name>.zsh, which .zshenv/.zshrc
+# glob-source. conf.d lives OUTSIDE the repo, so which modules are active stays
+# per-machine and untracked. Usage: link_shell_module <name> <module_dir>
+link_shell_module() {
+  local name="$1" src_dir="$2/shell"
+  local zdot="${ZDOTDIR:-${XDG_CONFIG_HOME:-$HOME/.config}/zsh}"
+  local confd="$zdot/conf.d" kind real
+  [ -d "$src_dir" ] || return 0
 
-is_mod_installed() {
-  local target_mod="$1"
+  # Never write through a symlink into the repo (e.g. $zdot/modules -> repo).
+  mkdir -p "$confd"
+  real="$(cd "$confd" && pwd -P)"
+  if [ -L "$confd" ] || [[ "$real/" == "$(cd "$DOTFILES_DIR" && pwd -P)/"* ]]; then
+    printfln "${RED}[!]${NC} $confd resolves inside the repo ($real); refusing to link shell modules"
+    exit 1
+  fi
 
-  if grep -q "^${target_mod}|installed|" "$STATE_FILE" 2>/dev/null; then
-    return 0
+  for kind in env rc; do
+    [ -f "$src_dir/$kind.zsh" ] || continue
+    link_file -m "Shell module '$name' ($kind)" "$src_dir/$kind.zsh" "$confd/$kind/$name.zsh"
+  done
+}
+
+# --- Migrations ---
+# Run by dot.sh before every install. Each one is guarded by --run-if, so it is
+# a no-op once the machine is migrated and re-applies if legacy state reappears.
+run_migrations() {
+  migrate_legacy_rc
+}
+
+# append_rc -> conf.d: drop legacy .dotsh/*.sh and the marker blocks in
+# .zshrc.local. Only touches files the old mechanism generated.
+migrate_legacy_rc() {
+  local zdot="${ZDOTDIR:-${XDG_CONFIG_HOME:-$HOME/.config}/zsh}"
+  local rc="$zdot/.zshrc.local"
+  step --run-if '[ -d "$zdot/.dotsh" ]' "Remove legacy .dotsh snippets" rm -rf "$zdot/.dotsh"
+  step --run-if '[ -f "$rc" ] && grep -q ">>> dotfiles .* module >>>" "$rc"' -b \
+    "Strip legacy dotfiles blocks from .zshrc.local" \
+    sed -i '/^# >>> dotfiles .* module >>>$/,/^# <<< dotfiles .* module <<<$/d' "$rc"
+}
+
+# --- systemd ---
+# systemd_enable [--user] <unit>   enable and start the unit
+# systemd_reload [--user] [unit]   daemon-reload, or reload one system unit
+# --user variants are skipped when there is no user session bus (SSH, CI).
+_systemd_user_bus() { systemctl --user show-environment >/dev/null 2>&1; }
+
+systemd_enable() {
+  if [[ "$1" == "--user" ]]; then
+    step --run-if '_systemd_user_bus' "Enable $2 (user)" systemctl --user enable --now "$2"
   else
-    return 1
+    step "Enable $1" sudo systemctl enable --now "$1"
   fi
 }
 
-# Detect the target RC file based on current shell
-get_rc_file() {
-  local shell_name=""
-  local rc_file=""
-
-  shell_name="$(basename "$SHELL")"
-
-  case "$shell_name" in
-  bash)
-    if [[ "$OS" == "macos" ]]; then
-      rc_file="$HOME/.bash_profile"
-    else
-      rc_file="$HOME/.bashrc"
-    fi
-    ;;
-  zsh)
-      rc_file="${ZDOTDIR:-$HOME/.config/zsh}/.zshrc.local"
-    ;;
-  fish)
-    rc_file="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
-    ;;
-  *)
-    rc_file="$HOME/.bashrc"
-    ;;
-  esac
-  echo "$rc_file"
-}
-
-_append_rc_module() {
-  local module_name="$1"
-  local content="$2"
-  local rc_file="$3"
-  local ext="$4"
-  local shebang="$5"
-
-  if [ -z "$module_name" ] || [ -z "$content" ]; then
-    printfln "${RED}[!] Error: append function requires module name and content${NC}"
-    return 1
-  fi
-
-  local dotsh_dir="$(dirname "$rc_file")/.dotsh"
-  local module_file="$dotsh_dir/${module_name}.${ext}"
-
-  local source_line="source \"$module_file\""
-  local marker="# >>> dotfiles ${module_name} module >>>"
-  local marker_end="# <<< dotfiles ${module_name} module <<<"
-
-  # Create parent directories and RC file if they don't exist
-  if [ ! -f "$rc_file" ]; then
-    mkdir -p "$(dirname "$rc_file")"
-    touch "$rc_file"
-    printfln "${BLUE}[i]${NC} Created RC file: $rc_file"
-  fi
-
-  # If the source line is not already present, append it.
-  if ! grep -q "$marker" "$rc_file"; then
-    \cat >>"$rc_file" <<SHELL
-$marker
-# Injected by dotfiles '${module_name}' module
-$source_line
-$marker_end
-SHELL
+systemd_reload() {
+  if [[ "$1" == "--user" ]]; then
+    step --run-if '_systemd_user_bus' "Reload systemd user units" systemctl --user daemon-reload
+  elif [[ -n "$1" ]]; then
+    step "Reload $1" sudo systemctl reload "$1"
   else
-    printfln "${YELLOW}[!]${NC} RC Append '$module_name' already configured in $rc_file. Skipping."
+    step "Reload systemd units" sudo systemctl daemon-reload
   fi
-
-  mkdir -p "$dotsh_dir"
-
-  # Overwrite the module file
-  \cat >"$module_file" <<-SHELL
-		#!/usr/bin/env $shebang
-		$marker
-		# Injected by dotfiles '${module_name}' module
-		$content
-		$marker_end
-	SHELL
-
-  chmod +x "$module_file"
-  printfln "${GREEN}[OK]${NC} Appended ${module_name} configuration to $rc_file"
-  return 0
 }
 
-append_rc_step() {
-  local message=""
-  if [ "$1" == "-m" ]; then
-    message="$2"
-    shift 2
-  fi
-
-  [ -z "$message" ] && message="Appending Module $1 to RC file"
-  step "$message" append_rc "$@"
+# --- Stale links ---
+# remove_stale_links <path>...  remove the paths that are dangling symlinks
+# remove_link_if <path>         remove the path if it is a symlink (valid or not)
+remove_stale_links() {
+  step "Remove stale links" _remove_stale_links "$@"
 }
 
-# --- Bash/Zsh Wrapper ---
-append_rc() {
-  local shell_name="$(basename "$SHELL")"
-  [ "$shell_name" = "fish" ] && return 0
-
-  local rc_file="$(get_rc_file)"
-  _append_rc_module "$1" "$2" "$rc_file" "sh" "bash"
+_remove_stale_links() {
+  local f
+  for f in "$@"; do
+    if [ -L "$f" ] && [ ! -e "$f" ]; then rm "$f"; fi
+  done
 }
 
-# --- Fish Wrapper ---
-append_fishrc() {
-  local shell_name="$(basename "$SHELL")"
-  [ "$shell_name" != "fish" ] && return 0
-
-  local rc_file="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
-  _append_rc_module "$1" "$2" "$rc_file" "fish" "fish"
+remove_link_if() {
+  step --run-if '[ -L "$1" ]' "Remove link $1" rm "$1"
 }
 
 # Prompt yes/no during interactive install; returns 0 for yes, 1 for no.
