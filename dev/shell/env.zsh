@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# Loaded by .zshenv via conf.d/env (symlinked by link_shell_module).
 # --- Rust (.cargo, .rustup) ---
 export CARGO_HOME="$XDG_DATA_HOME/cargo"
 export RUSTUP_HOME="$XDG_DATA_HOME/rustup"

@@ -67,5 +67,6 @@ fi
 EMACS_APP="$(brew --prefix 2>/dev/null)/opt/emacs-plus/Emacs.app"
 step --run-if '[[ "$OS" == "darwin" ]] && [ -d "'"$EMACS_APP"'" ] && xattr -p com.apple.quarantine "'"$EMACS_APP"'" >/dev/null 2>&1' \
   "Allow emacs through MacOs quarantine" \
-sudo xattr -r -d com.apple.quarantine "$EMACS_APP"
+  sudo xattr -r -d com.apple.quarantine "$EMACS_APP"
 
+link_shell_module emacs "$MODULE_DIR"
