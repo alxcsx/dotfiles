@@ -4,7 +4,7 @@ if false; then
   source "../dot.sh"
 fi
 
-assert [ "$OS" = "linux" ] -- \
+assert is_os linux -- \
   "Not on Linux" \
   "This module only works on Linux"
 
