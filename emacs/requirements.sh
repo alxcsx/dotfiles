@@ -18,6 +18,7 @@ require_pkgs \
   "ubuntu:emacs" \
   "debian:emacs" \
   "pinentry" \
+  "rclone" \
   "jetbrains-mono" \
   "victor-mono" \
   "symbols-nerd-font"

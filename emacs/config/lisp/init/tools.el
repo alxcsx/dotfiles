@@ -187,6 +187,8 @@
   :ensure nil
   :custom
   (global-auto-revert-non-file-buffers t)
+  (auto-revert-avoid-polling t)
+  (auto-revert-verbose nil)
   :config
   (global-auto-revert-mode 1))
 

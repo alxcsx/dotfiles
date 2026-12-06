@@ -48,6 +48,7 @@
 (require 'extra/terminal)
 (require 'extra/git)
 (require 'extra/ai)
+(require 'extra/notes)
 (require 'extra/debug)
 (require 'extra/misc)
 
