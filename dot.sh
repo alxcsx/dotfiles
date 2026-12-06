@@ -8,10 +8,12 @@ export DOTFILES_DIR="$SCRIPT_DIR"
 
 # LSP hint only — never executed, keeps bash-language-server aware of the helpers
 if false; then
+  source "./.utils/compat.sh"
   source "./.utils/common_v2.sh"
   source "./.utils/packages_v2.sh"
 fi
 
+source "$DOTFILES_DIR/.utils/compat.sh"
 source "$DOTFILES_DIR/.utils/packages_v2.sh"
 source "$DOTFILES_DIR/.utils/common_v2.sh"
 
@@ -76,6 +78,12 @@ printfln "\n${BLUE}[i]${NC} Starting dotfiles manager in ${YELLOW}${DOT_ACTION}$
 
 case "$DOT_ACTION" in
 install)
+  if is_os macos; then
+    export DOT_CURRENT_MODULE="core" DOT_STEP_COUNT=0
+    printfln "${BLUE}=== [ macOS Requirements ] ===${NC}"
+    compat_ensure_deps
+  fi
+
   export DOT_CURRENT_MODULE="migrations" DOT_STEP_COUNT=0
   printfln "${BLUE}=== [ Migrations ] ===${NC}"
   run_migrations
