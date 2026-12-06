@@ -31,5 +31,3 @@ require_pkgs \
   cask:font-hack-nerd-font \
   cask:font-jetbrains-mono-nerd-font \
   cask:font-roboto-mono-nerd-font
-
-step "Install or update aerospace-swipe" run_remote_script https://raw.githubusercontent.com/acsandmann/aerospace-swipe/main/install.sh
