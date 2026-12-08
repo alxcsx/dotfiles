@@ -2,10 +2,12 @@
   "implement": {
     "when": "Write or change code: add a feature, fix a straightforward bug, write tests, refactor.",
     "agents": [
+      "omp:github-copilot/mai-code-2-flash",
       "omp:openai-codex/gpt-6.2-sol",
+      "agy:hydrogen",
+      "omp:opencode-go/deepseek-v4.1-flash",
       "omp:github-copilot/mai-code-2",
-      "agy:neon",
-      "omp:opencode-go/deepseek-v4.1-flash"
+      "agy:neon"
     ]
   },
   "hard": {
@@ -19,24 +21,48 @@
     "effort": "high"
   },
   "review": {
-    "when": "Review, audit or give a second opinion on existing changes without editing them.",
+    "when": "Review, audit or give a second opinion on existing changes without editing them (routine reviews; use review-deep for architecture or security).",
     "agents": [
-      "agy:neon",
+      "agy:hydrogen",
       "omp:openai-codex/gpt-6.2-sol",
-      "claude:sonnet"
+      "claude:sonnet",
+      "agy:neon"
+    ],
+    "disable": [
+      "mcp:chrome-devtools"
+    ]
+  },
+  "local": {
+    "when": "Small, well-scoped code edit, docstring, or single-function test where local reasoning is enough.",
+    "agents": [
+      "omp:llamacpp/local-code",
+      "omp:github-copilot/mai-code-2-flash",
+      "omp:opencode-go/hy4-flash-free"
     ],
     "disable": [
       "mcp:chrome-devtools"
     ]
   },
   "quick": {
-    "when": "Trivial: list files, look something up, rename, fix a typo, summarize a short text.",
+    "when": "Trivial single-file work: list files, look something up, rename, fix a typo, summarize a short text. Never features or multi-file changes.",
     "agents": [
-      "omp:llamacpp/local-code",
+      "omp:llamacpp/local-fast",
       "omp:github-copilot/mai-code-2-flash",
       "omp:opencode-go/hy4-flash-free",
-      "agy:carbon"
+      "agy:hydrogen"
     ],
+    "disable": [
+      "mcp:chrome-devtools"
+    ]
+  },
+  "review-deep": {
+    "when": "Deep review of architecture, security, concurrency or a large multi-file change, without editing.",
+    "agents": [
+      "agy:neon",
+      "omp:openai-codex/gpt-6.2-sol",
+      "claude:sonnet"
+    ],
+    "effort": "high",
     "disable": [
       "mcp:chrome-devtools"
     ]

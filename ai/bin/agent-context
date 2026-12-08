@@ -22,7 +22,7 @@ DELEGATE = (
     "Plan approved. Decide yourself how to carry it out; do not ask the user how. Make small changes "
     "(about two files or fewer) directly. Otherwise write each independent task as a spec in "
     ".agents/specs/<topic>.json (goal, context, files, accept) and run `ask auto --spec <file>`. "
-    "When a child wrote the change, or it is larger than small, run `ask review <what to check>`. "
+    "When a child wrote the change, or it is larger than small, run `ask --for <child> review <what to check>`. "
     "Check results with `ask --verify <spec>` before saying the work is done."
 )
 SAVE = (

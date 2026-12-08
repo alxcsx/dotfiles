@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""Analyze agent delegation history, gate friction, quota burn, and choke points.
+
+Usage:
+  agent-analytics [--json] [--days N]
+"""
+
+import json
+import os
+import sys
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+
+
+def history_path():
+    override = os.environ.get("AGENT_ANALYTICS_HISTORY")
+    if override:
+        return Path(override)
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "agents" / "history.jsonl"
+
+
+def load_events(days=None):
+    path = history_path()
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return []
+    cutoff = time.time() - days * 86400 if days else 0
+    events = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if cutoff and e.get("at", 0) < cutoff:
+            continue
+        events.append(e)
+    return events
+
+
+def quota_history(days=None):
+    """Quota burn per pool and window from agent-quota's time series (rises are resets and ignored)."""
+    path = history_path().parent / "quota-history.jsonl"
+    cutoff = time.time() - days * 86400 if days else 0
+    try:
+        samples = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return {}
+    burn, last = defaultdict(float), {}
+    for sample in samples:
+        if sample.get("at", 0) < cutoff:
+            continue
+        for pool, windows in (sample.get("windows") or {}).items():
+            for w in windows:
+                key = (pool, w[0])
+                if key in last and w[1] < last[key]:
+                    burn[key] += (last[key] - w[1]) * 100.0
+                last[key] = w[1]
+    out = {}
+    for (pool, win), v in sorted(burn.items()):
+        out.setdefault(pool, {})[win] = round(v, 1)
+    return out
+
+
+def percentile(values, pct):
+    if not values:
+        return None
+    s = sorted(values)
+    idx = min(len(s) - 1, max(0, int(round((len(s) - 1) * pct))))
+    return s[idx]
+
+
+def fmt_dur(seconds):
+    if seconds is None:
+        return "-"
+    if seconds < 60:
+        return f"{int(round(seconds))}s"
+    return f"{int(round(seconds // 60))}m"
+
+
+def analyze(events, days=None):
+    started, owner = {}, {}
+    runs = defaultdict(
+        lambda: {
+            "started": 0,
+            "reported": 0,
+            "done": 0,
+            "seconds": [],
+            "checked": 0,
+            "passed": 0,
+            "turns": [],
+            "accept_s": [],
+            "quota_drops": defaultdict(list),
+            "exited": 0,
+            "scope_out": 0,
+            "scoped": 0,
+            "routed": Counter(),
+            "stale": 0,
+        }
+    )
+    gates = []
+    verifies = []
+    grades = {}  # child name -> latest grade
+
+    for e in events:
+        ev = e.get("event")
+        name = e.get("name", "")
+        if ev == "start" and "model" in e:
+            started[name] = e
+            owner[name] = (e.get("role", ""), e["model"])
+            row = runs[(e.get("role", ""), e["model"])]
+            row["started"] += 1
+            if e.get("routed"):
+                row["routed"][e["routed"]] += 1
+        elif ev == "report" and name in started:
+            first = started.pop(name)
+            row = runs[(first.get("role", ""), first["model"])]
+            row["reported"] += 1
+            if e.get("at") and first.get("at"):
+                row["seconds"].append(max(0, e["at"] - first["at"]))
+            if "checks" in e:
+                done, total = e["checks"]
+                row["checked"] += 1
+                row["passed"] += int(done == total)
+            if isinstance(e.get("turns"), (int, float)):
+                row["turns"].append(e["turns"])
+            if isinstance(e.get("scope_out"), int):
+                row["scoped"] += 1
+                row["scope_out"] += int(e["scope_out"] > 0)
+            if isinstance(e.get("quota_age_s"), (int, float)) and e["quota_age_s"] > 150:
+                row["stale"] += 1
+            if isinstance(e.get("accept_s"), (int, float)):
+                row["accept_s"].append(e["accept_s"])
+            q0, q1 = first.get("quota") or {}, e.get("quota") or {}
+            for win, v0 in q0.items():
+                if win in q1 and isinstance(v0, (int, float)) and isinstance(q1[win], (int, float)):
+                    drop = max(0.0, (v0 - q1[win]) * 100.0)
+                    row["quota_drops"][win].append(drop)
+        elif ev == "exit" and name in started:
+            first = started.pop(name)
+            runs[(first.get("role", ""), first["model"])]["exited"] += 1
+        elif ev == "done" and name in started:
+            first = started.pop(name)
+            runs[(first.get("role", ""), first["model"])]["done"] += 1
+        elif ev == "grade" and e.get("grade") in ("pass", "partial", "fail"):
+            grades[name] = e["grade"]
+        elif ev == "gate":
+            gates.append(e)
+        elif ev == "verify":
+            verifies.append(e)
+
+    graded = defaultdict(Counter)
+    for name, g in grades.items():
+        if name in owner:
+            graded[owner[name]][g] += 1
+    models = []
+    for (role, model), r in sorted(runs.items()):
+        comp = round(100.0 * r["reported"] / r["started"], 1) if r["started"] else 0.0
+        avg_turns = round(sum(r["turns"]) / len(r["turns"]), 1) if r["turns"] else None
+        avg_accept = round(sum(r["accept_s"]) / len(r["accept_s"]), 1) if r["accept_s"] else None
+        q_summary = {w: round(sum(vals) / len(vals), 2) for w, vals in r["quota_drops"].items() if vals}
+        models.append(
+            {
+                "role": role,
+                "model": model,
+                "started": r["started"],
+                "reported": r["reported"],
+                "done": r["done"],
+                "exited": r["exited"],
+                "grades": dict(graded[(role, model)]),
+                "quality_pct": round(100.0 * graded[(role, model)]["pass"] / sum(graded[(role, model)].values()), 1)
+                if graded[(role, model)]
+                else None,
+                "abandoned": r["started"] - r["reported"] - r["done"] - r["exited"],
+                "scope_violations": r["scope_out"],
+                "scope_checked": r["scoped"],
+                "stale_quota_reports": r["stale"],
+                "routed": dict(r["routed"]),
+                "completion_pct": comp,
+                "p50_s": percentile(r["seconds"], 0.50),
+                "p95_s": percentile(r["seconds"], 0.95),
+                "passed": r["passed"],
+                "checked": r["checked"],
+                "avg_turns": avg_turns,
+                "avg_accept_s": avg_accept,
+                "avg_quota_drop_pct": q_summary,
+            }
+        )
+
+    gate_hotspots = Counter(
+        (g.get("client", ""), g.get("tool", ""), g.get("decision", ""), g.get("reason", "")) for g in gates
+    )
+    gate_summary = {
+        "total": len(gates),
+        "denied": sum(1 for g in gates if g.get("decision") == "deny"),
+        "allowed": sum(1 for g in gates if g.get("decision") == "allow"),
+        "total_wait_s": sum(g.get("wait_s", 0) or 0 for g in gates),
+        "top": [
+            {"client": c, "tool": t, "decision": d, "reason": r, "count": n}
+            for (c, t, d, r), n in gate_hotspots.most_common(10)
+        ],
+    }
+
+    verify_summary = {
+        "total": len(verifies),
+        "passed": sum(1 for v in verifies if v.get("passed") == v.get("total")),
+        "avg_s": round(sum(v.get("duration_s", 0) for v in verifies) / len(verifies), 1) if verifies else None,
+    }
+
+    suggestions = []
+    for m in models:
+        if m["started"] >= 3 and m["completion_pct"] < 60.0:
+            suggestions.append(
+                f"Low completion for {m['role']} / {m['model']}: {m['reported']}/{m['started']} ({m['completion_pct']}%)"
+            )
+        if m["checked"] >= 3 and (m["passed"] / m["checked"]) < 0.6:
+            suggestions.append(f"Low accept[] pass rate for {m['role']} / {m['model']}: {m['passed']}/{m['checked']}")
+        if m["avg_accept_s"] is not None and m["avg_accept_s"] >= 30.0:
+            suggestions.append(f"Slow accept[] checks for {m['role']} / {m['model']}: avg {m['avg_accept_s']}s")
+    for item in gate_summary["top"]:
+        if item["decision"] == "deny" and item["count"] >= 3:
+            suggestions.append(
+                f"Recurring gate denial ({item['count']}x) on {item['client']} {item['tool']}: {item['reason'][:80]}"
+            )
+
+    # Quota spent per pool: attributed to runs (avg drop x runs) vs. everything the pool burned.
+    pools = defaultdict(lambda: defaultdict(float))
+    for (_role, model), r in runs.items():
+        for win, vals in r["quota_drops"].items():
+            pools[model][win] += sum(vals)
+    by_model = {m: {w: round(v, 1) for w, v in wins.items()} for m, wins in pools.items()}
+    if any(m["scope_violations"] for m in models):
+        suggestions.append(
+            "Children edited files outside files[]: "
+            + ", ".join(
+                f"{m['role']}/{m['model']} ({m['scope_violations']}/{m['scope_checked']})"
+                for m in models
+                if m["scope_violations"]
+            )
+        )
+    for m in models:
+        if m["abandoned"] >= 3:
+            suggestions.append(
+                f"{m['abandoned']} runs of {m['role']}/{m['model']} never reported nor closed (kill them with ask --done)"
+            )
+        if m["stale_quota_reports"]:
+            suggestions.append(
+                f"{m['stale_quota_reports']} reports of {m['model']} used a quota snapshot older than 150s"
+            )
+    return {
+        "attributed_burn_pct": by_model,
+        "pool_burn_pct": quota_history(days),
+        "models": models,
+        "gate": gate_summary,
+        "verify": verify_summary,
+        "suggestions": suggestions,
+    }
+
+
+def render_text(report):
+    models = report["models"]
+    if not models and not report["gate"]["total"] and not report["verify"]["total"]:
+        print("no telemetry recorded yet")
+        return
+
+    if models:
+        print(
+            f"{'role':<10} {'model':<36} {'run':>4} {'rep':>4} {'end':>4} {'comp':>5} {'p50':>5} {'p95':>5} {'checks':>7} {'turns':>5} {'acc':>5} {'p/g/f':>7} {'burn'}"
+        )
+        for m in models:
+            checks = f"{m['passed']}/{m['checked']}" if m["checked"] else "-"
+            turns = f"{m['avg_turns']}" if m["avg_turns"] is not None else "-"
+            acc = f"{m['avg_accept_s']}s" if m["avg_accept_s"] is not None else "-"
+            burn = ", ".join(f"{w}:{v}%" for w, v in sorted(m["avg_quota_drop_pct"].items())) or "-"
+            gr = m["grades"]
+            pgf = f"{gr.get('pass', 0)}/{gr.get('partial', 0)}/{gr.get('fail', 0)}" if gr else "-"
+            print(
+                f"{m['role']:<10} {m['model']:<36} {m['started']:>4} {m['reported']:>4} {m['done']:>4} "
+                f"{m['completion_pct']:>4.0f}% {fmt_dur(m['p50_s']):>5} {fmt_dur(m['p95_s']):>5} "
+                f"{checks:>7} {turns:>5} {acc:>5} {pgf:>7} {burn}"
+            )
+
+    rated = [m for m in models if m["quality_pct"] is not None]
+    if rated:
+        print("\nQuality ranking by role (reviewer/orchestrator grade; pass%, n graded):")
+        for role in sorted({m["role"] for m in rated}):
+            for m in sorted((m for m in rated if m["role"] == role), key=lambda m: -m["quality_pct"]):
+                print(f"  {role:<10} {m['model']:<36} {m['quality_pct']:>5.0f}%  n={sum(m['grades'].values())}")
+    if report["pool_burn_pct"]:
+        print("\nQuota burned per pool (sum of drops across probes):")
+        for pool, wins in report["pool_burn_pct"].items():
+            print(f"  {pool:<8} " + ", ".join(f"{w}:{v}%" for w, v in wins.items()))
+    if report["attributed_burn_pct"]:
+        print("Attributed to delegated runs (start->report):")
+        for model, wins in report["attributed_burn_pct"].items():
+            print(f"  {model:<36} " + ", ".join(f"{w}:{v}%" for w, v in wins.items()))
+    bad = [m for m in models if m["exited"] or m["abandoned"]]
+    if bad:
+        print(
+            "Exited without report / abandoned: "
+            + ", ".join(f"{m['model']} {m['exited']}/{m['abandoned']}" for m in bad)
+        )
+
+    g = report["gate"]
+    if g["total"]:
+        print(
+            f"\nGate friction: {g['total']} events ({g['denied']} denied, {g['allowed']} allowed, {g['total_wait_s']}s waited)"
+        )
+        for item in g["top"][:5]:
+            print(f"  {item['count']}x [{item['decision']}] {item['client']} {item['tool']}: {item['reason'][:90]}")
+
+    v = report["verify"]
+    if v["total"]:
+        print(f"\nVerify runs: {v['passed']}/{v['total']} passed (avg {v['avg_s']}s)")
+
+    if report["suggestions"]:
+        print("\nChoke points & suggestions:")
+        for s in report["suggestions"]:
+            print(f"  - {s}")
+
+
+def main(argv):
+    as_json = "--json" in argv
+    days = None
+    if "--days" in argv:
+        idx = argv.index("--days")
+        if idx + 1 >= len(argv):
+            print("agent-analytics: --days requires a number", file=sys.stderr)
+            return 2
+        days = float(argv[idx + 1])
+    report = analyze(load_events(days=days), days)
+    if as_json:
+        print(json.dumps(report, indent=2))
+    else:
+        render_text(report)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

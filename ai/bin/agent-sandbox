@@ -103,8 +103,28 @@ def read_message(path):
             pass
 
 
-def forward_report(text):
+def log_exit(code):
+    """A child that ended without reporting: record it so analytics sees the crash."""
+    entry = {
+        "at": int(time.time()),
+        "event": "exit",
+        "name": os.environ.get("ASK_NAME", ""),
+        "text": f"exit {code} without report",
+        "code": code,
+    }
+    try:
+        path = STATE / "agents" / "history.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as handle:
+            handle.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+
+
+def forward_report(text, accept_s=None):
     env = {k: v for k, v in os.environ.items() if k not in ("ASK_OUTBOX", "ASK_ACCEPT")}
+    if isinstance(accept_s, (int, float)):
+        env["ASK_ACCEPT_S"] = str(accept_s)
     subprocess.run([str(BIN / "ask"), "--report"], input=text, text=True, env=env, check=False)
 
 
@@ -136,14 +156,16 @@ def drop_request(ident):
         (GATE / "requests" / f"{ident}.{suffix}.json").unlink(missing_ok=True)
 
 
-def relay(outbox, workspace, requests):
+def relay(outbox, workspace, requests, reported):
     for path in sorted(outbox.glob("*.json")):
         text = read_message(path)
         if text is None:
             continue
         if path.name.startswith("report-"):
             try:
-                forward_report(str(json.loads(text)["text"]))
+                message = json.loads(text)
+                forward_report(str(message["text"]), message.get("accept_s"))
+                reported.append(True)
             except (ValueError, KeyError, TypeError):
                 pass
         elif ident := forward_request(text, workspace):
@@ -166,7 +188,7 @@ def main(argv):
         sys.exit("agent-sandbox: bwrap is not installed")
     (STATE / "agents/outbox").mkdir(parents=True, exist_ok=True)
     outbox = Path(tempfile.mkdtemp(dir=STATE / "agents/outbox"))
-    requests = {}
+    requests, reported = {}, []
     # `hc kill` hangs up the terminal: unwind so the cleanup below still runs.
     for number in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(number, lambda n, _frame: sys.exit(128 + n))
@@ -174,10 +196,12 @@ def main(argv):
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # ctrl-c belongs to the agent
     try:
         while child.poll() is None:
-            relay(outbox, workspace, requests)
+            relay(outbox, workspace, requests, reported)
             time.sleep(0.3)
-        relay(outbox, workspace, requests)
+        relay(outbox, workspace, requests, reported)
     finally:
+        if not reported and os.environ.get("ASK_NAME"):
+            log_exit(child.poll() if child.poll() is not None else "killed")
         shutil.rmtree(outbox, ignore_errors=True)
         for ident in requests:  # nobody is left waiting for these
             drop_request(ident)
