@@ -1,11 +1,12 @@
 modelRoles:
   plan: openai-codex/gpt-6.2-sol:high
   advisor: openai-codex/gpt-6.2-sol:high
-  task: github-copilot/mai-code-2:auto
+  task: github-copilot/mai-code-2-flash:auto
   smol: llamacpp/local-code:high
   commit: github-copilot/mai-code-2-flash:low
-  default: openai-codex/gpt-6.2-sol:auto
+  default: llamacpp/local-code
   judge: opencode-go/jev-1.13-free
+  slow: llamacpp/local-code
 defaultThinkingLevel: auto
 enabledProviders:
   - opencode-go
@@ -26,7 +27,7 @@ task:
 extensionHandlers:
   toolCallTimeoutMs: 120000
 retry:
-  usageAwareFallback: true
+  usageAwareFallback: false
   fallbackChains:
     judge:
       - openrouter/perplexity/pplx-decider-flash-v1.3:free
@@ -40,7 +41,7 @@ retry:
       - openai-codex/gpt-6.2-sol:medium
       - opencode-go/deepseek-v4.1-flash:max
     default:
-      - github-copilot/mai-code-2:high
+      - github-copilot/mai-code-2-flash:high
       - opencode-go/deepseek-v4.1-flash:max
     commit:
       - opencode-go/deepseek-v4.1-flash:low

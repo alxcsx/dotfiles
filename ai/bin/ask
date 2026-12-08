@@ -13,7 +13,9 @@
   ask --pending                    permission requests addressed to you
   ask --allow|--deny <req-id> [reason...]
   ask --verify <spec.json> [dir]   run the spec's accept[] commands
-  ask --stats                      reports, duration and accept[] results per model
+  ask --for <child> review ...      a review child grades <child> (its report starts "VERDICT pass|partial|fail")
+  ask --grade <child> pass|partial|fail [why...]   record your own verdict on a child's work
+  ask --stats [--detail]            reports, duration and accept[] results per model
 
 Roles are listed in agents/roles.json; the first candidate with quota wins.
 A child belongs to the terminal and git project that started it, ends with its
@@ -40,6 +42,7 @@ GATE = Path(
 )
 HC = os.environ.get("AGENT_GATE_HC") or "hc"
 MAX_CHILDREN = 3
+REVIEW_OF = ""
 REPORT_CHARS = 1200
 CHECK_SECONDS = 90  # for all accept[] commands; stop hooks do not wait forever
 AGENTS = ("omp", "claude", "agy")
@@ -127,6 +130,33 @@ def history_path():
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "agents" / "history.jsonl"
 
 
+def quota_snapshot(provider):
+    """Best-effort {window: remaining_fraction} from agent-quota's cached quota.json."""
+    try:
+        path = history_path().parent / "quota.json"
+        data = json.loads(path.read_text())
+        return {w[0]: round(float(w[1]), 4) for w in data.get(provider, []) if len(w) >= 2}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def quota_age():
+    try:
+        return int(time.time() - (history_path().parent / "quota.json").stat().st_mtime)
+    except OSError:
+        return None
+
+
+def refresh_quota():
+    """Make the end-of-run snapshot fresh (cache lives 120s); never block a report for long."""
+    if quota_age() is not None and quota_age() < 20:
+        return
+    try:
+        run(str(BIN / "agent-quota"), "--refresh", timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def log(event, name, text, **extra):
     """Append to the history the board shows; never let logging break a delegation."""
     path = history_path()
@@ -139,11 +169,37 @@ def log(event, name, text, **extra):
         pass
 
 
+def dirty_paths(directory):
+    out = run("git", "-C", str(directory), "status", "--porcelain", "-uall").stdout
+    return {line[3:].split(" -> ")[-1].strip('"') for line in out.splitlines() if len(line) > 3}
+
+
+def scope_note():
+    """Which files changed since the child started that its spec did not allow."""
+    root, base = os.environ.get("ASK_WORKSPACE"), os.environ.get("ASK_BASE") or "."
+    if not root or os.environ.get("ASK_BASELINE") is None:
+        return ""
+    allowed = [
+        os.path.relpath(Path(base) / f, root).rstrip("/")
+        for f in os.environ.get("ASK_SPEC_FILES", "").splitlines()
+        if f
+    ]
+    changed = dirty_paths(root) - set(json.loads(os.environ["ASK_BASELINE"]))
+    outside = sorted(
+        c for c in changed if not c.startswith(".agents/") and not any(c == a or c.startswith(a + "/") for a in allowed)
+    )
+    return f"SCOPE: outside files[]: {', '.join(outside)[:200]}\n" if outside else "SCOPE ok\n"
+
+
 def check_accept():
     """Run the spec's accept[] where the child runs (so inside its sandbox)."""
     commands = json.loads(os.environ.get("ASK_ACCEPT") or "[]")
     if not commands:
         return ""
+    return run_checks(commands) + scope_note()
+
+
+def run_checks(commands):
     deadline, passed, failed = time.monotonic() + CHECK_SECONDS, 0, []
     for command in commands:
         try:
@@ -194,16 +250,23 @@ def report(text):
     """Send a child's result to the parent hc recorded; there is no other target."""
     outbox = os.environ.get("ASK_OUTBOX")
     if outbox:  # sandboxed: no Herdr socket; agent-sandbox forwards this
+        t0 = time.monotonic()
         text = check_accept() + text
+        accept_s = round(time.monotonic() - t0, 1) if os.environ.get("ASK_ACCEPT") else None
         draft = Path(outbox) / f".report-{secrets.token_hex(4)}"
-        draft.write_text(json.dumps({"text": text}))
+        draft.write_text(json.dumps({"text": text, "accept_s": accept_s}))
         draft.rename(Path(outbox) / f"{draft.name[1:]}.json")
         return
     own = terminal(me())
     if not own or own.get("labels", {}).get("ask") != "1" or not own.get("parent"):
         die("this terminal is not a delegated child")
     name = own.get("name") or own["address"]
-    text = check_accept() + (text.strip() or "finished")
+    t0 = time.monotonic()
+    accept_out = check_accept()
+    accept_s = round(time.monotonic() - t0, 1) if os.environ.get("ASK_ACCEPT") else None
+    if accept_s is None and os.environ.get("ASK_ACCEPT_S"):  # measured inside the sandbox
+        accept_s = float(os.environ["ASK_ACCEPT_S"])
+    text = accept_out + (text.strip() or "finished")
     found = re.match(r"CHECKS (\d+)/(\d+)", text)
     checks = {"checks": [int(found[1]), int(found[2])]} if found else {}
     if len(text) > REPORT_CHARS:
@@ -217,7 +280,26 @@ def report(text):
     else:
         message = text
     hc("send", own["parent"], f"REPORT({name}): {message}")
-    log("report", name, text, **checks)
+    labels = own.get("labels", {})
+    provider = quota_row(labels.get("agent", ""), labels.get("model", ""))
+    refresh_quota()
+    scope = re.search(r"^SCOPE: outside files\[\]: (.*)$", text, re.MULTILINE)
+    extra = {
+        k: v
+        for k, v in {
+            "turns": own.get("turn"),
+            "accept_s": accept_s,
+            "quota": quota_snapshot(provider) or None,
+            "quota_age_s": quota_age(),
+            "pool": provider,
+            "scope_out": len(scope[1].split(", ")) if scope else (0 if "SCOPE ok" in text else None),
+        }.items()
+        if v is not None
+    }
+    log("report", name, text, **checks, **extra)
+    verdict = re.search(r"^VERDICT (pass|partial|fail)\b(.*)$", text, re.MULTILINE | re.IGNORECASE)
+    if verdict and os.environ.get("ASK_REVIEWS"):
+        log("grade", os.environ["ASK_REVIEWS"], verdict[2].strip(), grade=verdict[1].lower(), by=name)
     if own["labels"].get("keep") != "1":
         close_later(own["address"])
 
@@ -268,6 +350,8 @@ def pick(target, rows):
                 if shutil.which(agent) and (free or rows.get(quota_row(agent, model), "unknown") in wanted):
                     return target, agent, model
         die(f"no candidate for role '{target}' has quota (see agent-quota)")
+    if target == "agy":  # bare agy logged 0/7 reports; hydrogen is the standard (see AGENTS.md)
+        target = "agy:hydrogen"
     agent, _, model = target.partition(":")
     if agent not in AGENTS:
         die(f"unknown role or agent '{target}' (roles: {', '.join(roles)}; agents: {', '.join(AGENTS)})")
@@ -296,12 +380,40 @@ def agent_argv(agent, model, effort, task):
     return argv + (["-i", task] if agent == "agy" else [task])
 
 
+def command_exists(command):
+    """Does accept[] item start with something bash could run (not an English sentence)?"""
+    words = command.split()
+    while words and re.fullmatch(r"[A-Za-z_]\w*=\S*", words[0]):
+        words.pop(0)
+    if not words or not words[0][0].isalnum() and words[0][0] not in "./~_":
+        return True  # starts with ( { [ ! or only assignments: leave it to bash
+    return "/" in words[0] or run("bash", "-c", 'type -t "$0"', words[0]).returncode == 0
+
+
 def load_spec(path):
     try:
         spec = json.loads(Path(path).read_text())
-        assert spec["goal"] and spec["accept"] and all(isinstance(c, str) and c for c in spec["accept"])
-    except (OSError, ValueError, KeyError, TypeError, AssertionError):
-        die(f"invalid spec '{path}': need goal and a non-empty accept[] (agents/task.schema.json)")
+        assert isinstance(spec, dict)
+    except (OSError, ValueError, AssertionError):
+        die(f"invalid spec '{path}': not a JSON object (agents/task.schema.json)")
+    problems = []
+    if not isinstance(spec.get("goal"), str) or not spec["goal"].strip():
+        problems.append("goal must be a non-empty string")
+    for key in ("context", "files", "accept", "criteria"):
+        value = spec.get(key)
+        if value is not None and not (isinstance(value, list) and all(isinstance(c, str) and c for c in value)):
+            problems.append(f"{key} must be an array of non-empty strings (not a single string)")
+    accept = spec.get("accept")
+    if not accept:
+        problems.append("accept needs at least one shell command")
+    elif isinstance(accept, list) and all(isinstance(c, str) for c in accept):
+        for command in accept:
+            if run("bash", "-n", "-c", command).returncode or not command_exists(command):
+                problems.append(
+                    f"accept[] is run with bash -c; this is not a command: {command[:70]!r} (prose goes in goal/criteria)"
+                )
+    if problems:
+        die(f"invalid spec '{path}':\n  - " + "\n  - ".join(problems))
     wanted = spec.get("workspace")
     if wanted and project_key(wanted) != project_key():
         die(f"spec is for project '{wanted}' but this is '{project_root()}'")
@@ -315,7 +427,9 @@ def spec_task(spec):
     lines.append(
         f"You may edit only: {', '.join(spec['files'])}." if spec.get("files") else "Read-only: do not edit files."
     )
-    return "\n".join(lines + ["Acceptance:"] + [f"- {c}" for c in spec["accept"]])
+    if spec.get("criteria"):
+        lines += ["Also required (a reviewer checks these; they are not run):"] + [f"- {c}" for c in spec["criteria"]]
+    return "\n".join(lines + ["Acceptance (shell commands; each must exit 0):"] + [f"- {c}" for c in spec["accept"]])
 
 
 def confirm_agy_trust(name):
@@ -337,9 +451,13 @@ def spawn(target, args, effort, sudo, keep, sandbox):
         die(f"already {len(live)} children ({', '.join(t['name'] for t in live)}); ask --done one first")
     spec = load_spec(args[1]) if args[0] == "--spec" and len(args) == 2 else None
     rows, forced = quota()
+    routed = "auto" if target == "auto" else "role" if target in json.loads(ROLES.read_text()) else "explicit"
     if target == "auto":
         text = spec["goal"] if spec else " ".join(args)
         target = classify(text, json.loads(ROLES.read_text()))
+    if target in ("quick", "local") and spec and (len(spec.get("files", [])) > 1 or len(spec["goal"]) > 400):
+        print(f"ask: spec too big for '{target}' (>1 file or long goal); using 'implement'", file=sys.stderr)
+        target, routed = "implement", routed + "+upgraded"
     role, agent, model = pick(target, rows)
     if spec:
         effort = effort or spec.get("effort", "")
@@ -355,7 +473,12 @@ def spawn(target, args, effort, sudo, keep, sandbox):
     summary = " ".join((spec["goal"] if spec else text).split())[:120]
     task = text
     if agent == "agy":  # no stop hook: it has to report itself
-        task += "\nWhen finished, run: ask --reply '<short report>'"
+        task += "\nWhen finished, run `ask --reply '<short report>'` with BypassSandbox: true (hc socket is outside the sandbox)."
+    if REVIEW_OF:
+        task += (
+            f"\nYou are grading the work of '{REVIEW_OF}'. Start your report with one line "
+            "`VERDICT pass|partial|fail <reason>` (pass: meets the goal, no defects; partial: usable but needs fixes; fail: wrong or unusable)."
+        )
     if sudo:
         print(f"ask: SUDO NOTICE: this task may request elevation ({sudo})", file=sys.stderr)
         task += f"\nElevation is expected ({sudo}): batch it into one `privileged-request run` call."
@@ -369,7 +492,11 @@ def spawn(target, args, effort, sudo, keep, sandbox):
         "ASK_READONLY": "1" if spec and not spec.get("files") else "0",
         "ASK_SPEC_FILES": "\n".join((spec or {}).get("files", [])),
         "ASK_ACCEPT": json.dumps((spec or {}).get("accept", [])),
+        "ASK_NAME": name,
+        "ASK_REVIEWS": REVIEW_OF,
     }
+    if spec:  # files already dirty now are not the child's doing
+        context["ASK_BASELINE"] = json.dumps(sorted(dirty_paths(root)))
     # hc shows argv to anyone listing terminals, so secrets are never forwarded.
     skip = re.compile(
         r"^(HC_|HERDR_|ASK_|TERM|TMUX|ZELLIJ|KITTY_|ANTIGRAVITY_|SHLVL$|PWD$|OLDPWD$|_$)"
@@ -419,7 +546,25 @@ def spawn(target, args, effort, sudo, keep, sandbox):
         child = terminal(name)  # None if it already exited and --rm removed it
         if child:
             run("herdr-app", "do", "terminal.keep", "--terminal", child["address"], "--place", "tab")
-    log("start", name, f"{agent}:{model}\n\n{text}", role=role, model=f"{agent}:{model}")
+    start_quota = quota_snapshot(quota_row(agent, model))
+    extra = {
+        "pool": quota_row(agent, model),
+        "routed": routed,
+        "effort": effort,
+        "project": Path(root).name,
+        "spec_files": len((spec or {}).get("files", [])),
+        "accept_n": len((spec or {}).get("accept", [])),
+        "quota_age_s": quota_age(),
+    }
+    log(
+        "start",
+        name,
+        f"{agent}:{model}\n\n{text}",
+        role=role,
+        model=f"{agent}:{model}",
+        **extra,
+        **({"quota": start_quota} if start_quota else {}),
+    )
     print(f"started {name} ({agent}{':' + model if model else ''}); its reply arrives as REPORT({name})")
 
 
@@ -451,15 +596,28 @@ def pending():
 
 
 def verify(path, directory):
-    failed = 0
-    for command in load_spec(path)["accept"]:
+    commands = load_spec(path)["accept"]
+    t0, passed, failed_cmds = time.monotonic(), 0, []
+    for command in commands:
         done = subprocess.run(
             ["bash", "-c", command], cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         )
         last = next((line for line in reversed(done.stdout.splitlines()) if line.strip()), "")
         print(f"[{'FAIL' if done.returncode else 'PASS'}] {command}" + (f" — {last}" if last else ""))
-        failed |= bool(done.returncode)
-    return failed
+        if done.returncode:
+            failed_cmds.append(command)
+        else:
+            passed += 1
+    log(
+        "verify",
+        Path(path).stem,
+        f"{passed}/{len(commands)}",
+        passed=passed,
+        total=len(commands),
+        duration_s=round(time.monotonic() - t0, 1),
+        failed=failed_cmds,
+    )
+    return int(bool(failed_cmds))
 
 
 def main(argv):
@@ -475,7 +633,19 @@ def main(argv):
             child = own_child(rest[0])
             hc("send", child["address"], " ".join(rest[1:]))
             return
+        if flag == "--for" and len(rest) > 1:
+            global REVIEW_OF
+            REVIEW_OF, argv = rest[0], rest[1:]
+            continue
+        if flag == "--grade" and len(rest) > 1:
+            if rest[1] not in ("pass", "partial", "fail"):
+                die("grade must be pass, partial or fail")
+            return log("grade", rest[0], " ".join(rest[2:]), grade=rest[1], by="orchestrator")
         if flag == "--stats":
+            if "--detail" in rest:
+                os.execvp(
+                    str(BIN / "agent-analytics"), [str(BIN / "agent-analytics"), *[a for a in rest if a != "--detail"]]
+                )
             return stats()
         if flag == "--ls":
             for t in children():
@@ -484,6 +654,7 @@ def main(argv):
             return
         if flag == "--done" and rest:
             for t in children() if rest[0] == "--all" else [own_child(rest[0])]:
+                log("done", t["name"], "closed", **({"turns": t.get("turn")} if t.get("turn") is not None else {}))
                 hc("kill", t["address"])
                 print(f"closed {t['name']}")
             return

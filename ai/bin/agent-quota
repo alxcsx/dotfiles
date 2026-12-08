@@ -126,6 +126,12 @@ def collect(refresh):
         for result in pool.map(safe, (omp_windows, agy_windows, claude_windows)):
             found.update(result)
     CACHE.write_text(json.dumps(found))
+    # One line per fresh probe, for later usage analysis (burn per window over time).
+    try:
+        with (STATE / "quota-history.jsonl").open("a") as handle:
+            handle.write(json.dumps({"at": int(time.time()), "windows": found}) + "\n")
+    except OSError:
+        pass
     return found
 
 
