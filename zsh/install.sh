@@ -28,6 +28,7 @@ step \
     'export XDG_CONFIG_HOME=\"\${XDG_CONFIG_HOME:-\$HOME/.config}\"' \
     'export ZDOTDIR=\"\$XDG_CONFIG_HOME/zsh\"' | sudo tee -a '$ZSHENV_PATH' > /dev/null"
 
+ensure_btrfs_subvol "$XDG_CACHE_HOME"
 step "Create XDG directories" mkdir -p "$ZSH_DEST" "$XDG_CACHE_HOME/zsh" "$XDG_STATE_HOME/zsh"
 
 for file in .zshrc .zshenv .zprofile .zlogin .zlogout; do

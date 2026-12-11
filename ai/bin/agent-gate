@@ -43,6 +43,11 @@ while [ $# -gt 0 ]; do
 done
 
 STATE_DIR="${AGENT_GATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-gate}"
+HISTORY_FILE="${AGENT_GATE_HISTORY:-}"
+if [ -z "$HISTORY_FILE" ] && [ -z "${AGENT_GATE_DIR:-}" ]; then
+  HISTORY_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/agents/history.jsonl"
+fi
+GATE_WAIT_S=0
 TIMEOUT="${AGENT_GATE_TIMEOUT:-110}"
 HC_BIN="${AGENT_GATE_HC:-hc}"
 
@@ -89,6 +94,21 @@ if [ "$event" = stop ]; then
 fi
 
 emit_decision() {
+  if [ -n "$HISTORY_FILE" ] && [ -z "${ASK_OUTBOX:-}" ]; then
+    (
+      mkdir -p "$(dirname "$HISTORY_FILE")" 2>/dev/null || exit 0
+      jq -nc \
+        --argjson at "$(date +%s)" \
+        --arg name "${worker:-${HC_TERMINAL_ID:-unknown}}" \
+        --arg client "${client:-}" \
+        --arg tool "${tool:-}" \
+        --arg decision "$1" \
+        --arg reason "${2:-}" \
+        --argjson wait_s "${GATE_WAIT_S:-0}" \
+        '{at: $at, event: "gate", name: $name, client: $client, tool: $tool, decision: $decision, reason: $reason, wait_s: $wait_s}' \
+        >>"$HISTORY_FILE"
+    ) 2>/dev/null || true
+  fi
   jq -n --arg d "$1" --arg r "${2:-}" '{hookSpecificOutput: ({hookEventName: "PreToolUse", permissionDecision: $d}
     + (if $r == "" then {} else {permissionDecisionReason: $r} end))}'
 }
@@ -227,7 +247,7 @@ is_safe_internal_cmd() {
   # where the first DELIM line is also the last line.
   if [[ "$stripped" == *$'\n'* ]]; then
     first_line="${stripped%%$'\n'*}"
-    if printf '%s' "$first_line" | grep -Eq '([;&|`>]|[$][(]|[<][(])'; then
+    if grep -Eq '([;&|`>]|[$][(]|[<][(])' <<<"$first_line"; then
       return 1
     fi
     read -r bin sub _ <<<"$first_line"
@@ -241,7 +261,7 @@ is_safe_internal_cmd() {
   fi
 
   # Single-line command must not chain, redirect or substitute outside quotes.
-  if printf '%s' "$stripped" | grep -Eq '([;&|`<>]|[$][(])'; then
+  if grep -Eq '([;&|`<>]|[$][(])' <<<"$stripped"; then
     return 1
   fi
 
@@ -255,7 +275,7 @@ is_safe_internal_cmd() {
 # Physical path of a (possibly not yet existing) file, relative to the call cwd.
 canon() {
   # shellcheck disable=SC2088 # matching a literal tilde on purpose
-  local p="$1" rest="" hops=0 link
+  local p="$1" rest="" hops=0 link base
   # shellcheck disable=SC2088 # matching a literal tilde on purpose
   case "$p" in
   '~' | '~/'*) p="$HOME${p#\~}" ;;
@@ -270,7 +290,8 @@ canon() {
     hops=$((hops + 1))
   done
   while [ ! -d "$p" ]; do
-    rest="/$(basename "$p")$rest"
+    base=$(basename "$p")
+    [ "$base" = "." ] || rest="/$base$rest"
     p=$(dirname "$p")
   done
   p=$(cd "$p" 2>/dev/null && pwd -P) || p=/
@@ -280,6 +301,90 @@ canon() {
 within() {
   case "$1/" in "$2"/*) ;; *) return 1 ;; esac
   case "$1/" in */../*) return 1 ;; esac
+}
+
+# Match a normalized path ($1) against a glob pattern ($2) supporting **, *, ?, [...].
+glob_match() {
+  local str="$1" pat="$2" i=0 len=${#2} re="^" c
+  while [ "$i" -lt "$len" ]; do
+    c="${pat:$i:1}"
+    if [ "$c" = "*" ]; then
+      if [ "${pat:$((i + 1)):1}" = "*" ]; then
+        if [ "${pat:$((i + 2)):1}" = "/" ]; then
+          re="${re}(.*/)?"
+          i=$((i + 3))
+        else
+          re="${re}.*"
+          i=$((i + 2))
+        fi
+      else
+        re="${re}[^/]*"
+        i=$((i + 1))
+      fi
+    elif [ "$c" = "?" ]; then
+      re="${re}[^/]"
+      i=$((i + 1))
+    elif [ "$c" = "[" ]; then
+      re="${re}["
+      i=$((i + 1))
+      if [ "$i" -lt "$len" ] && [ "${pat:$i:1}" = "!" ]; then
+        re="${re}^"
+        i=$((i + 1))
+      fi
+      while [ "$i" -lt "$len" ] && [ "${pat:$i:1}" != "]" ]; do
+        re="${re}${pat:$i:1}"
+        i=$((i + 1))
+      done
+      if [ "$i" -lt "$len" ]; then
+        re="${re}]"
+        i=$((i + 1))
+      fi
+    else
+      case "$c" in
+      . | ^ | '$' | + | '(' | ')' | '{' | '}' | '|' | '\') re="${re}\\${c}" ;;
+      *) re="${re}${c}" ;;
+      esac
+      i=$((i + 1))
+    fi
+  done
+  re="${re}\$"
+  [[ "$str" =~ $re ]]
+}
+
+# Valid omp harness-internal URI (sub-agent artifact store, not a repo path).
+is_agent_uri() {
+  case "$1" in
+  agent://*)
+    [[ "$1" =~ ^agent://[A-Za-z0-9._:/-]+$ ]] && [[ "$1" != *..* ]]
+    ;;
+  *) return 1 ;;
+  esac
+}
+
+log_spec_write() {
+  local target_path="$1" log_name="${ASK_SPEC_NAME:-${ASK_WORKER_NAME:-${HC_TERMINAL_ID:-$client}}}"
+  log_name=$(printf '%s' "$log_name" | tr -cd 'A-Za-z0-9._-')
+  [ -n "$log_name" ] || log_name="writes"
+  local log_dir="$workspace/.agents/handoff"
+  if mkdir -p "$log_dir" 2>/dev/null; then
+    local log_file="$log_dir/${log_name}.writes.log"
+    if within "$(canon "$log_file")" "$workspace"; then
+      printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tool" "$target_path" >>"$log_file" 2>/dev/null || true
+    fi
+  fi
+}
+
+log_write_stat() {
+  local action="$1" target_path="$2"
+  local hist="${XDG_STATE_HOME:-$HOME/.local/state}/agents/history.jsonl"
+  local worker_name="${ASK_WORKER_NAME:-${HC_TERMINAL_ID:-$client}}"
+  mkdir -p "$(dirname "$hist")" 2>/dev/null || return 0
+  jq -cn \
+    --argjson at "$(date +%s)" \
+    --arg name "$worker_name" \
+    --arg action "$action" \
+    --arg path "$target_path" \
+    '{at: $at, event: "write_gate", name: $name, action: $action, path: $path}' >>"$hist" 2>/dev/null || true
 }
 
 # Git root of a path under $HOME (dot directories excluded: caches, tool state).
@@ -307,6 +412,8 @@ is_scratch() {
 parent="${ASK_PARENT:-}"
 readonly_mode="${ASK_READONLY:-0}"
 spec_files="${ASK_SPEC_FILES:-}"
+autoallow="${ASK_AUTOALLOW:-1}"
+out_of_scope_mode="${ASK_OUT_OF_SCOPE:-prompt}"
 workspace="${ASK_WORKSPACE:-}"
 base_dir="${ASK_BASE:-}"
 delegated=0
@@ -315,6 +422,7 @@ if [ "$delegated" = 1 ]; then
   [ -n "$workspace" ] || workspace=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$cwd")
   [ ! -d "$workspace" ] || workspace=$(cd "$workspace" && pwd -P)
   [ -n "$base_dir" ] || base_dir="$workspace"
+  [ ! -d "$base_dir" ] || base_dir=$(cd "$base_dir" && pwd -P)
 fi
 
 # --- Rule 0: Trusted internal coordination tools (single, unchained command) --
@@ -326,13 +434,13 @@ fi
 # --- Rule 1: Hard boundaries (always enforced, orchestrated or not) ----------
 if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
   # Direct sudo is never allowed; must go through OS-native privileged-request.
-  if printf '%s' "$cmd" | grep -Eq '(^|[;&|(`[:space:]])([^[:space:];&|]*/)?sudo([[:space:]]|$)'; then
+  if grep -Eq '(^|[;&|(`[:space:]])([^[:space:];&|]*/)?sudo([[:space:]]|$)' <<<"$cmd"; then
     emit_decision "deny" 'Never run sudo directly. Declare sudo need at task start and use: privileged-request run "reason and rollback"'
     exit 0
   fi
 
   # Catastrophic filesystem wipes are never allowed.
-  if printf '%s' "$cmd" | grep -Eq 'rm[[:space:]]+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*[[:space:]]+(/|/\*|~|\$HOME)([[:space:]]|$)'; then
+  if grep -Eq 'rm[[:space:]]+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*[[:space:]]+(/|/\*|~|\$HOME)([[:space:]]|$)' <<<"$cmd"; then
     emit_decision "deny" "Catastrophic recursive delete of root or home is blocked."
     exit 0
   fi
@@ -341,16 +449,14 @@ fi
 # Inside Herdr no agent types into or ends a terminal directly: `ask` only
 # reaches its own children and parent, so nothing lands in another project.
 if [ -n "${HC_TERMINAL_ID:-}" ] && [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ] &&
-  printf '%s' "$(strip_safe_quotes "$cmd")" |
-  grep -Eq '(^|[;&|(`{[:space:]])([^[:space:];&|]*/)?hc[[:space:]]+((send|keys|interrupt|kill|rm|label)([[:space:]]|$)|run[[:space:]].*--(outlive-parent|no-parent))'; then
+  grep -Eq '(^|[;&|(`{[:space:]])([^[:space:];&|]*/)?hc[[:space:]]+((send|keys|interrupt|kill|rm|label)([[:space:]]|$)|run[[:space:]].*--(outlive-parent|no-parent))' <<<"$(strip_safe_quotes "$cmd")"; then
   emit_decision "deny" "Use ask: --to <child>, --reply, --done <child>. Direct terminal control is blocked."
   exit 0
 fi
 
 # Skipping git hooks would skip the attribution filter, lint and tests.
 if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ] &&
-  printf '%s' "$(strip_safe_quotes "$cmd")" |
-  grep -Eq '(^|[;&|(`{[:space:]])git[[:space:]][^;&|]*((commit|push)[^;&|]*--no-verify|core\.hooksPath)'; then
+  grep -Eq '(^|[;&|(`{[:space:]])git[[:space:]][^;&|]*((commit|push)[^;&|]*--no-verify|core\.hooksPath)' <<<"$(strip_safe_quotes "$cmd")"; then
   emit_decision "deny" "Agents do not skip or redirect git hooks."
   exit 0
 fi
@@ -358,8 +464,7 @@ fi
 # What every session loads is the person's choice: agents never switch skills,
 # plugins or MCP servers themselves (the board runs agent-ext for the person).
 if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ] &&
-  printf '%s' "$(strip_safe_quotes "$cmd")" |
-  grep -Eq '(^|[;&|(`{[:space:]])([^[:space:];&|]*/)?(agent-ext[[:space:]]+(enable|disable)|(claude|agy|omp)[[:space:]]+(plugin|mcp)[[:space:]]+(enable|disable|install|uninstall|add|remove))([[:space:]]|$)'; then
+  grep -Eq '(^|[;&|(`{[:space:]])([^[:space:];&|]*/)?(agent-ext[[:space:]]+(enable|disable)|(claude|agy|omp)[[:space:]]+(plugin|mcp)[[:space:]]+(enable|disable|install|uninstall|add|remove))([[:space:]]|$)' <<<"$(strip_safe_quotes "$cmd")"; then
   emit_decision "deny" "Only the person toggles skills, plugins and MCP servers (Herdr: ctrl-shift-e)."
   exit 0
 fi
@@ -370,7 +475,7 @@ fi
 # --- Rule: Workers never approve, delegate or drive other terminals ----------
 if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
   stripped=$(strip_safe_quotes "$cmd")
-  if printf '%s' "$stripped" | grep -Eq '(^|[;&|(`{])[[:space:]]*((env|command|exec|nohup|time|xargs|timeout[[:space:]]+[^[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:];&|]*/)?(ask[[:space:]]|hc[[:space:]]+(send|keys|run|exec|file|kill|rm|interrupt|label|put|attach|server|machine|connect))'; then
+  if grep -Eq '(^|[;&|(`{])[[:space:]]*((env|command|exec|nohup|time|xargs|timeout[[:space:]]+[^[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:];&|]*/)?(ask[[:space:]]|hc[[:space:]]+(send|keys|run|exec|file|kill|rm|interrupt|label|put|attach|server|machine|connect))' <<<"$stripped"; then
     emit_decision "deny" "Delegated workers cannot approve requests, start agents or drive other terminals. Only: ask --reply '<report>'."
     exit 0
   fi
@@ -412,8 +517,21 @@ if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
 fi
 
 if [ "$is_shell_tool" = 0 ]; then
+  has_agent_uri=0
+  has_fs_target=0
   while IFS= read -r target; do
     [ -n "$target" ] || continue
+    case "$target" in
+    agent://*)
+      if ! is_agent_uri "$target"; then
+        emit_decision "deny" "Invalid agent:// URI '$target'."
+        exit 0
+      fi
+      has_agent_uri=1
+      continue
+      ;;
+    esac
+    has_fs_target=1
     resolved=$(canon "$target")
     if repo=$(other_project "$resolved"); then
       emit_decision "deny" "Project boundary: '$target' belongs to another project ($repo)."
@@ -424,6 +542,10 @@ if [ "$is_shell_tool" = 0 ]; then
       exit 0
     fi
   done <<<"$targets"
+  if [ "$has_agent_uri" = 1 ] && [ "$has_fs_target" = 0 ]; then
+    emit_decision "allow" "Harness-internal agent:// URI."
+    exit 0
+  fi
 fi
 
 # --- Rule 2: Read-only spec enforcement --------------------------------------
@@ -439,13 +561,13 @@ reason_tag=""
 if [ "$is_shell_tool" = 1 ] && [ -n "$cmd" ]; then
   # Escalate git push (allowed if orchestrator approves), destructive git ops,
   # rm -rf, and network-mutating commands.
-  if printf '%s' "$cmd" | grep -Eq '(^|[;&|(`[:space:]])git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+|[[:space:]]+--[^[:space:]]+)*[[:space:]]+(push|reset[[:space:]]+--hard|clean[[:space:]]+-[a-zA-Z]*f|branch[[:space:]]+-D|checkout[[:space:]]+--[[:space:]]+\.)'; then
+  if grep -Eq '(^|[;&|(`[:space:]])git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+|[[:space:]]+--[^[:space:]]+)*[[:space:]]+(push|reset[[:space:]]+--hard|clean[[:space:]]+-[a-zA-Z]*f|branch[[:space:]]+-D|checkout[[:space:]]+--[[:space:]]+\.)' <<<"$cmd"; then
     needs_review=1
     reason_tag="git-write"
-  elif printf '%s' "$cmd" | grep -Eq '(^|[;&|(`[:space:]])rm[[:space:]]+-[a-zA-Z]*r'; then
+  elif grep -Eq '(^|[;&|(`[:space:]])rm[[:space:]]+-[a-zA-Z]*r' <<<"$cmd"; then
     needs_review=1
     reason_tag="recursive-rm"
-  elif printf '%s' "$cmd" | grep -Eq '(^|[;&|(`[:space:]])(curl|wget|ssh|scp|rsync)[[:space:]]'; then
+  elif grep -Eq '(^|[;&|(`[:space:]])(curl|wget|ssh|scp|rsync)[[:space:]]' <<<"$cmd"; then
     needs_review=1
     reason_tag="network-cmd"
   fi
@@ -454,12 +576,13 @@ fi
 if [ "$is_write_tool" = 1 ]; then
   while IFS= read -r target; do
     [ -n "$target" ] || continue
+    is_agent_uri "$target" && continue
     resolved=$(canon "$target")
     case "$(basename "$resolved")" in
     .env | .env.* | *secret* | *credential*)
       needs_review=1
       reason_tag="sensitive-file"
-      path="$target"
+      path="$resolved"
       break
       ;;
     esac
@@ -467,16 +590,35 @@ if [ "$is_write_tool" = 1 ]; then
     in_scope=0
     while IFS= read -r allowed; do
       [ -n "$allowed" ] || continue
+      clean_allowed="${allowed#./}"
       for root in "$workspace" "$base_dir"; do
-        full="$allowed"
-        [[ "$full" == /* ]] || full="$root/${allowed#./}"
-        if within "$resolved" "${full%/}"; then in_scope=1; fi
+        full="$clean_allowed"
+        [[ "$full" == /* ]] || full="$root/$clean_allowed"
+        full="${full%/}"
+        case "$clean_allowed" in
+        *'*'* | *'?'* | *'['*)
+          if glob_match "$resolved" "$full"; then in_scope=1; fi
+          ;;
+        *)
+          if within "$resolved" "$full"; then in_scope=1; fi
+          ;;
+        esac
       done
     done <<<"$spec_files"
     if [ "$in_scope" = 0 ]; then
+      if [ "$out_of_scope_mode" = "deny" ]; then
+        allowed_list=$(printf '%s' "$spec_files" | awk 'NF' | paste -sd ',' - | sed 's/,/, /g')
+        emit_decision "deny" "Outside spec scope ($resolved). Allowed: $allowed_list"
+        exit 0
+      fi
       needs_review=1
       reason_tag="out-of-spec-write"
-      path="$target"
+      path="$resolved"
+      break
+    elif [ "$autoallow" = "0" ]; then
+      needs_review=1
+      reason_tag="spec-write"
+      path="$resolved"
       break
     fi
   done <<<"$targets"
@@ -485,18 +627,40 @@ fi
 # Routine calls: approve in-project file edits; leave everything else (shell
 # commands, reads, MCP tools) to the client's own approval and sandbox.
 if [ "$needs_review" = 0 ]; then
+  has_fs_write=0
   while IFS= read -r target; do
-    [ -z "$target" ] || within "$(canon "$target")" "$workspace" || exit 0
+    [ -n "$target" ] || continue
+    is_agent_uri "$target" && continue
+    resolved=$(canon "$target")
+    within "$resolved" "$workspace" || exit 0
+    has_fs_write=1
   done <<<"$targets"
-  if [ "$is_write_tool" = 1 ] && [ -n "${targets//[[:space:]]/}" ]; then
+  if [ "$is_write_tool" = 1 ] && [ "$has_fs_write" = 1 ]; then
+    if [ -n "$spec_files" ]; then
+      while IFS= read -r target; do
+        [ -n "$target" ] || continue
+        is_agent_uri "$target" && continue
+        resolved=$(canon "$target")
+        log_spec_write "$resolved"
+        log_write_stat "auto" "$resolved"
+      done <<<"$targets"
+    fi
     emit_decision "allow"
   fi
   exit 0
 fi
 
 # --- Rule 4: Escalate to orchestrator over Herdr + decision file -------------
+if [ "$is_write_tool" = 1 ]; then
+  log_write_stat "prompted" "$path"
+fi
 if [ -z "$parent" ]; then
-  emit_decision "deny" "$reason_tag needs review and this run has no orchestrator."
+  if [ "$reason_tag" = "out-of-spec-write" ] && [ -n "$spec_files" ]; then
+    allowed_list=$(printf '%s' "$spec_files" | awk 'NF' | paste -sd ',' - | sed 's/,/, /g')
+    emit_decision "deny" "Outside spec scope ($path). Allowed: $allowed_list"
+  else
+    emit_decision "deny" "$reason_tag needs review and this run has no orchestrator."
+  fi
   exit 0
 fi
 [ -n "${ASK_OUTBOX:-}" ] || mkdir -p "$STATE_DIR/requests"
@@ -537,9 +701,11 @@ if [ -z "${ASK_OUTBOX:-}" ] && ! "$HC_BIN" send "$parent" \
 fi
 
 # Poll for atomic decision file written by `ask --allow` / `ask --deny`.
-deadline=$(($(date +%s) + TIMEOUT))
+gate_started=$(date +%s)
+deadline=$((gate_started + TIMEOUT))
 while [ "$(date +%s)" -lt "$deadline" ]; do
   if [ -f "$dec_file" ]; then
+    GATE_WAIT_S=$(($(date +%s) - gate_started))
     decision=$(jq -r '.decision // "deny"' "$dec_file" 2>/dev/null || echo "deny")
     dec_reason=$(jq -r '.reason // ""' "$dec_file" 2>/dev/null || true)
     case "$decision" in
@@ -551,5 +717,6 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   sleep 0.25
 done
 
+GATE_WAIT_S=$(($(date +%s) - gate_started))
 emit_decision "deny" "Timed out waiting for orchestrator ($parent) to review $reason_tag request ($req_id)."
 exit 0
