@@ -111,6 +111,9 @@ link_file -m "Link agent rules for agy" "$AGENTS_MD" "$HOME/.gemini/GEMINI.md"
 step --skip-if 'merge_json --check "$MODULE_DIR/agy/hooks.json" "$HOME/.gemini/config/hooks.json"' \
   "Merge Antigravity permission gate hook" \
   merge_json "$MODULE_DIR/agy/hooks.json" "$HOME/.gemini/config/hooks.json"
+step --skip-if 'merge_json --check "$MODULE_DIR/agy/settings.json" "$HOME/.gemini/antigravity-cli/settings.json"' \
+  "Merge Antigravity CLI settings" \
+  merge_json "$MODULE_DIR/agy/settings.json" "$HOME/.gemini/antigravity-cli/settings.json"
 
 step "Create Claude Code config directory" mkdir -p "$CLAUDE_HOME/agents"
 step --skip-if 'merge_json --check "$MODULE_DIR/claude/settings.json" "$CLAUDE_HOME/settings.json"' \
@@ -151,7 +154,7 @@ step --skip-if '[ -f "$CLAUDE_HOME/hooks/herdr-agent-state.sh" ]' \
   env CLAUDE_CONFIG_DIR="$CLAUDE_HOME" herdr integration install claude
 
 link_files "$MODULE_DIR/bin" "$BIN_DIR" omp ask agent-gate agent-context agent-ext \
-  agent-board agent-quota privileged-request mcp-chrome-devtools agents-index
+  agent-board agent-quota agent-analytics privileged-request mcp-chrome-devtools agents-index
 # Links into this module whose source was removed (Codex/Copilot configs, old helpers).
 remove_stale_links "$BIN_DIR"/{quota,codex-quota.py,orch} \
   "${HERDR_APP_HOME:-$CONFIG_DIR/herdr-app}"/mods/agent-gate/{mod.json,main.js} \
