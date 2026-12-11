@@ -4,10 +4,13 @@
 
 ;; Inline Mermaid PNG rendering & code-block borders in gfm-view-mode / markdown-view-mode
 (defvar-local my/markdown-view-overlays nil)
+(defvar-local my/markdown--generation nil
+  "Token replaced on each redecoration, to drop outdated diagram jobs.")
 
 (defun my/markdown-clear-view-overlays ()
   "Remove inline Mermaid and code-block overlays from the current buffer."
   (interactive)
+  (setq my/markdown--generation (list nil))
   (mapc #'delete-overlay my/markdown-view-overlays)
   (setq my/markdown-view-overlays nil))
 
@@ -17,18 +20,85 @@
       (let ((local (expand-file-name "~/.local/bin/mmdc")))
         (and (file-executable-p local) local))))
 
+(defun my/markdown--center-prefix (image)
+  "Return a space that centers IMAGE, following window resizes."
+  (propertize " " 'display `(space :align-to (- center (0.5 . ,image)))))
+
+(defun my/markdown-center-inline-images (&rest _)
+  "Center the inline images that start their line."
+  (dolist (ov markdown-inline-image-overlays)
+    (when-let* ((image (overlay-get ov 'display)))
+      (when (save-excursion
+              (goto-char (overlay-start ov))
+              (skip-chars-backward " \t")
+              (bolp))
+        (overlay-put ov 'before-string (my/markdown--center-prefix image))))))
+
+(defun my/markdown--show-mermaid (ov show)
+  "Display the diagram of overlay OV if SHOW is non-nil, else its source."
+  (let ((image (and show (overlay-get ov 'my/mermaid-image))))
+    (overlay-put ov 'display image)
+    (overlay-put ov 'before-string (and image (my/markdown--center-prefix image)))))
+
 (defun my/markdown-mermaid--place-overlay (buf beg end png)
   "Overlay PNG image over BEG..END in BUF if still live and in view mode."
   (when (and (buffer-live-p buf) (file-exists-p png))
     (with-current-buffer buf
       (when (memq major-mode '(gfm-view-mode markdown-view-mode))
         (let ((ov (make-overlay beg end))
-              (img (create-image png 'png nil :scale 0.5 :max-width 680 :max-height 500)))
+              (img (create-image png 'png nil :scale 0.5 :max-width 680 :max-height 900)))
           (overlay-put ov 'my/markdown-view t)
           (overlay-put ov 'my/mermaid t)
           (overlay-put ov 'my/mermaid-image img)
-          (overlay-put ov 'display img)
+          (my/markdown--show-mermaid ov t)
           (push ov my/markdown-view-overlays))))))
+
+(defvar my/markdown--mermaid-queue nil
+  "Pending diagrams, each (BUFFER GENERATION BEG END SOURCE PNG MMDC).")
+(defvar my/markdown--mermaid-process nil)
+(defvar my/markdown--mermaid-failed (make-hash-table :test #'equal)
+  "PNG names that `mmdc' failed to produce in this session.")
+
+(defun my/markdown--mermaid-next ()
+  "Render queued diagrams one at a time; each `mmdc' starts a whole browser."
+  (while (and my/markdown--mermaid-queue
+              (not (process-live-p my/markdown--mermaid-process)))
+    (pcase-let ((`(,buf ,generation ,beg ,end ,src ,png ,mmdc)
+                 (pop my/markdown--mermaid-queue)))
+      (when (and (buffer-live-p buf)
+                 (eq generation (buffer-local-value 'my/markdown--generation buf))
+                 (not (gethash png my/markdown--mermaid-failed)))
+        (if (file-exists-p png)
+            (my/markdown-mermaid--place-overlay buf beg end png)
+          (let ((in (concat (file-name-sans-extension png) ".mmd")))
+            (with-temp-file in (insert src))
+            (setq my/markdown--mermaid-process
+                  (make-process
+                   :name "mmdc"
+                   :buffer (get-buffer-create " *mmdc-output*")
+                   :command (append
+                             (when (executable-find "timeout") '("timeout" "60"))
+                             (list mmdc "-i" in "-o" png "-t" "dark" "-b" "transparent" "-s" "2"))
+                   :sentinel
+                   (lambda (proc _event)
+                     (unless (process-live-p proc)
+                       (if (zerop (process-exit-status proc))
+                           (when (and (buffer-live-p buf)
+                                      (eq generation (buffer-local-value
+                                                      'my/markdown--generation buf)))
+                             (my/markdown-mermaid--place-overlay buf beg end png))
+                         (puthash png t my/markdown--mermaid-failed)
+                         (message "mmdc failed (exit %d); see buffer ' *mmdc-output*'"
+                                  (process-exit-status proc)))
+                       (my/markdown--mermaid-next)))))))))))
+
+(defun my/markdown--mermaid-orient (src)
+  "Turn a long left-to-right flowchart in SRC top-down.
+Otherwise it is shrunk into an unreadable strip to fit the column."
+  (if (< (1- (length (split-string src "-->"))) 6)
+      src
+    (replace-regexp-in-string
+     "\\`\\([ \t\n]*\\(?:flowchart\\|graph\\)[ \t]+\\)LR\\_>" "\\1TB" src)))
 
 (defun my/markdown-decorate-view ()
   "Render ```mermaid blocks as PNGs and add thin borders around fenced code blocks."
@@ -48,24 +118,15 @@
           (when (re-search-forward (concat "^[ \t]*" (regexp-quote fence) "[ \t]*$") nil t)
             (let* ((end (match-end 0))
                    (body-end (match-beginning 0))
-                   (src (buffer-substring-no-properties body-beg body-end)))
+                   (src (my/markdown--mermaid-orient
+                         (buffer-substring-no-properties body-beg body-end))))
               (if (and (string= lang "mermaid") mmdc)
-                  (let* ((hash (sha1 src))
-                         (in-file (expand-file-name (concat hash ".mmd") cache-dir))
-                         (out-file (expand-file-name (concat hash ".png") cache-dir)))
-                    (if (file-exists-p out-file)
-                        (my/markdown-mermaid--place-overlay buf beg end out-file)
-                      (with-temp-file in-file (insert src))
-                      (make-process
-                       :name (concat "mmdc-" hash)
-                       :buffer (get-buffer-create " *mmdc-output*")
-                       :command (list mmdc "-i" in-file "-o" out-file "-t" "dark" "-b" "transparent" "-s" "2")
-                       :sentinel (lambda (proc _event)
-                                   (when (eq (process-status proc) 'exit)
-                                     (if (zerop (process-exit-status proc))
-                                         (my/markdown-mermaid--place-overlay buf beg end out-file)
-                                       (message "mmdc failed (exit %d); see buffer ' *mmdc-output*'"
-                                                (process-exit-status proc))))))))
+                  (setq my/markdown--mermaid-queue
+                        (nconc my/markdown--mermaid-queue
+                               (list (list buf my/markdown--generation
+                                           (copy-marker beg) (copy-marker end) src
+                                           (expand-file-name (concat (sha1 src) ".png") cache-dir)
+                                           mmdc))))
                 ;; Thin top/bottom border + subtle card background on fenced code blocks
                 (when (< body-beg body-end)
                   (let* ((top-end (save-excursion (goto-char body-beg) (line-end-position 1)))
@@ -81,21 +142,26 @@
                     (overlay-put bot-ov 'face '(:underline "#3a3a3a" :extend t))
                     (push bg-ov my/markdown-view-overlays)
                     (push top-ov my/markdown-view-overlays)
-                    (push bot-ov my/markdown-view-overlays)))))))))))
+                    (push bot-ov my/markdown-view-overlays)))))))))
+    (my/markdown--mermaid-next)))
 
 (defun my/markdown-toggle-mermaid ()
   "Toggle Mermaid image/code (for the graph at point, or all graphs in the buffer)."
   (interactive)
   (if-let* ((ov (seq-find (lambda (o) (overlay-get o 'my/mermaid))
                           (overlays-at (point)))))
-      (overlay-put ov 'display
-                   (unless (overlay-get ov 'display)
-                     (overlay-get ov 'my/mermaid-image)))
+      (my/markdown--show-mermaid ov (not (overlay-get ov 'display)))
     (let* ((ovs (seq-filter (lambda (o) (overlay-get o 'my/mermaid))
                             my/markdown-view-overlays))
            (any-shown (seq-some (lambda (o) (overlay-get o 'display)) ovs)))
       (dolist (o ovs)
-        (overlay-put o 'display (unless any-shown (overlay-get o 'my/mermaid-image)))))))
+        (my/markdown--show-mermaid o (not any-shown))))))
+
+(defun my/markdown-follow-at-click (event)
+  "Follow the link clicked in EVENT."
+  (interactive "e")
+  (mouse-set-point event)
+  (markdown-follow-thing-at-point nil))
 
 (defun my/markdown-toggle-wrap ()
   "Toggle line wrapping (useful for extra-wide Markdown tables)."
@@ -110,7 +176,10 @@
 (defun my/markdown-preview-browser ()
   "Render current Markdown buffer (with GFM tables & Mermaid) in the default browser."
   (interactive)
-  (let* ((md (buffer-substring-no-properties (point-min) (point-max)))
+  (let* ((wrapped my/markdown-wrapped-tables)
+         (md (progn (my/markdown-unwrap-tables)
+                    (prog1 (buffer-substring-no-properties (point-min) (point-max))
+                      (when wrapped (my/markdown-wrap-tables)))))
          (title (or (and buffer-file-name (file-name-nondirectory buffer-file-name))
                     (buffer-name)))
          (out (expand-file-name (format "emacs-md-preview-%s.html" (sha1 title))
@@ -151,11 +220,26 @@
                       json-md)))
     (browse-url (concat "file://" out))))
 
+(defun my/valign-shown-window (window)
+  "Realign tables lazily when this buffer is displayed in WINDOW."
+  (with-current-buffer (window-buffer window)
+    (when (bound-and-true-p valign-mode)
+      (jit-lock-refontify))))
+
+(defun my/markdown-view-refresh ()
+  "Wrap the tables and then decorate; wrapping first keeps overlays in place."
+  (my/markdown-wrap-tables)
+  (my/markdown-decorate-view))
+
 ;; Markdown (default to GFM read-only view mode; press `e' to edit, `C-c v' to return to view)
 (defun my/markdown-view-setup ()
   "Configure read-only Markdown view mode (hide line numbers, decorate blocks, realign tables)."
   (display-line-numbers-mode -1)
-  (my/markdown-decorate-view)
+  (my/markdown-view-refresh)
+  (add-hook 'change-major-mode-hook #'my/markdown-unwrap-tables nil t)
+  (add-hook 'after-revert-hook #'my/markdown-view-refresh nil t)
+  ;; valign skips buffers that are not on screen; align again once shown.
+  (add-hook 'window-buffer-change-functions #'my/valign-shown-window nil t)
   (when (bound-and-true-p valign-mode)
     (valign-reset-buffer)))
 
@@ -172,6 +256,9 @@
    (markdown-view-mode . my/markdown-view-setup))
   :bind
   (:map markdown-mode-map
+        ;; The global C-down-mouse-1 buffer menu would swallow the click.
+        ("C-<down-mouse-1>" . ignore)
+        ("C-<mouse-1>" . my/markdown-follow-at-click)
         ("C-c v" . gfm-view-mode)
         ("C-c o" . consult-outline)
         ("C-c p" . my/markdown-preview-browser)
@@ -190,6 +277,7 @@
   (markdown-fontify-code-blocks-natively t)
   (markdown-hide-urls t)
   :config
+  (advice-add 'markdown-display-inline-images :after #'my/markdown-center-inline-images)
   ;; Compact fixed-pitch tables so they fit cleanly inside olivetti without wrapping
   (set-face-attribute 'markdown-table-face nil
                       :inherit 'fixed-pitch
@@ -216,7 +304,76 @@
   :hook ((gfm-view-mode . olivetti-mode)
          (markdown-view-mode . olivetti-mode))
   :custom
-  (olivetti-body-width 115))
+  (olivetti-body-width 115)
+  :config
+  ;; Olivetti margins count toward a window's minimum width, so side windows
+  ;; (dirvish) cannot be created.  Drop them first; olivetti restores them.
+  (advice-add 'window--make-major-side-window :before
+              (lambda (&rest _) (olivetti-reset-all-windows))
+              '((name . my/olivetti-release-margins))))
+
+;; valign aligns but cannot wrap, so view buffers hold a wrapped copy of each
+;; table as normal (clickable, selectable) text; the source returns on exit.
+(defvar-local my/markdown-wrapped-tables nil
+  "List of (BEG END ORIGINAL WRAPPED) for the tables wrapped in this buffer.")
+
+(defun my/markdown-wrap-table (table width)
+  "Return TABLE wrapped to WIDTH, with a blank row between data rows."
+  (require 'markdown-table-wrap)
+  ;; Hide literal bars from the wrapper: ¦ stands for `\|', ¤ for a bare bar
+  ;; inside a code span.
+  (let ((masked (replace-regexp-in-string
+                 "`[^`\n]*`" (lambda (code) (string-replace "|" "¤" (string-replace "\\|" "¦" code)))
+                 table t t)))
+    (setq masked (string-replace "\\|" "¦" masked))
+    (let* ((lines (split-string (markdown-table-wrap masked width nil t) "\n" t))
+           (blank (replace-regexp-in-string "[^|]" " " (car lines)))
+           (source (seq-drop (split-string masked "\n" t) 2))
+           (body (cdr (seq-drop-while (lambda (l) (not (string-match-p "\\`[ |:-]+\\'" l))) lines))))
+      (when (and body (not (seq-some (lambda (l) (equal l blank)) body)) (cdr source))
+        (setq lines (append (seq-take lines (- (length lines) (length body)))
+                            (cdr (mapcan (lambda (l) (list blank l)) body)))))
+      (string-replace
+       "¤" "|" (string-replace "¦" "\\|" (concat (string-join lines "\n") "\n"))))))
+
+(defun my/markdown-wrap-tables ()
+  "Replace each table of this view buffer with its wrapped form."
+  (my/markdown-unwrap-tables)
+  (with-silent-modifications
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward "^|.*\n|[ \t]*:?-.*\n" nil t)
+        (let ((beg (match-beginning 0)))
+          (while (looking-at "|.*\n") (forward-line))
+          (unless (markdown-code-block-at-pos beg)
+            (let* ((original (buffer-substring-no-properties beg (point)))
+                   (wrapped (my/markdown-wrap-table
+                             original (or (bound-and-true-p olivetti-body-width) 115))))
+              (delete-region beg (point))
+              (insert wrapped)
+              (push (list (copy-marker beg) (point-marker) original wrapped)
+                    my/markdown-wrapped-tables))))))))
+
+(defun my/markdown-unwrap-tables ()
+  "Put the original tables back."
+  (with-silent-modifications
+    (save-excursion
+      (pcase-dolist (`(,beg ,end ,original ,wrapped) my/markdown-wrapped-tables)
+        ;; Skip stale entries, e.g. after the buffer was reverted.
+        (when (equal wrapped (buffer-substring-no-properties beg end))
+          (goto-char beg)
+          (delete-region beg end)
+          (insert original)))))
+  (setq my/markdown-wrapped-tables nil))
+
+(use-package markdown-table-wrap
+  :ensure (markdown-table-wrap :host github :repo "dnouri/markdown-table-wrap")
+  :commands (markdown-table-wrap))
+
+;; Must exist before valign loads: markdown fontifies through it.
+(defun my/valign-inactive-p ()
+  "Return non-nil when valign is not aligning this buffer."
+  (not (bound-and-true-p valign-mode)))
 
 ;; Render tables aligned (composition, no buffer rewriting), pipes as
 ;; full-height bars, and the separator row as a line.
@@ -224,6 +381,8 @@
   :hook (markdown-mode . valign-mode)
   :custom
   (valign-fancy-bar t)
+  ;; The 4000 default leaves larger tables (easy once wrapped) as plain `|'.
+  (valign-max-table-size 20000)
   :config
   ;; Upstream only accepts a separator when `-' or `:' directly follows the
   ;; bar, so the common `| :--- | :--- |' style gets no alignment at all.
@@ -234,6 +393,33 @@
         (save-excursion
           (beginning-of-line)
           (looking-at-p "[ \t]*|[ \t]*:?-+:?[ \t]*\\(|[ \t]*:?-+:?[ \t]*\\)*|?[ \t]*$"))))
+  ;; valign counts every `|' as a column break, so one escaped or inside a
+  ;; code span makes it give up on the whole table.  Mask those while aligning.
+  (defun my/valign-mask-literal-bars (orig &rest args)
+    "Call ORIG with ARGS while literal bars in the table are hidden."
+    (let (masked)
+      (with-silent-modifications
+        (save-excursion
+          (valign--beginning-of-table)
+          (let ((end (save-excursion (valign--end-of-table) (point))))
+            (while (re-search-forward "\\\\|\\|`[^`\n]*`" end t)
+              (let ((stop (point)))
+                (goto-char (match-beginning 0))
+                (while (search-forward "|" stop t)
+                  (subst-char-in-region (1- (point)) (point) ?| ?! t)
+                  (push (copy-marker (1- (point))) masked))
+                ;; Without a bar the search leaves point at the match start.
+                (goto-char stop)))))
+        (unwind-protect (apply orig args)
+          (dolist (m masked)
+            (subst-char-in-region m (1+ m) ?! ?| t)
+            (set-marker m nil))))))
+  ;; markdown-mode pads tables around hidden markup with its own `display'
+  ;; spaces, which fight valign's.
+  (advice-add 'markdown--fontify-table-alignment :before-while
+              #'my/valign-inactive-p)
+  (unless (advice-member-p #'my/valign-mask-literal-bars 'valign-table-1)
+    (advice-add 'valign-table-1 :around #'my/valign-mask-literal-bars))
   (unless (advice-member-p #'my/valign-separator-p 'valign--separator-p)
     (advice-add 'valign--separator-p :around #'my/valign-separator-p)))
 

@@ -71,8 +71,9 @@
   :custom
   (eldoc-box-clear-with-C-g t)
   (eldoc-box-max-pixel-width 600)
-  (eldoc-box-position-function #'my/eldoc-box-position-right-corner)
   :config
+  ;; A `defvar' upstream, so `:custom' would be silently ignored.
+  (setq eldoc-box-position-function #'my/eldoc-box-position-right-corner)
   (when (fboundp 'my/ui-refresh-theme-faces)
     (my/ui-refresh-theme-faces)))
 

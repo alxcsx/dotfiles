@@ -4,9 +4,10 @@ modelRoles:
   task: github-copilot/mai-code-2-flash:auto
   smol: llamacpp/local-code:high
   commit: github-copilot/mai-code-2-flash:low
-  default: llamacpp/local-code
+  default: github-copilot/mai-code-2
   judge: opencode-go/jev-1.13-free
-  slow: llamacpp/local-code
+  slow: openai-codex/gpt-6.1-sol:auto
+  vision: llamacpp/local-code
 defaultThinkingLevel: auto
 enabledProviders:
   - opencode-go
@@ -57,3 +58,5 @@ theme:
 update:
   auto: true
 setupVersion: 3
+dev:
+  autoqaConsent: denied

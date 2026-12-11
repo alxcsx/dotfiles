@@ -28,6 +28,7 @@ seed_preset_from_profile() {
 
 step "Create local-ai directories" mkdir -p \
   "$LOCAL_AI_MODELS_DIR" "$LOCAL_AI_BIN_DIR" "$LOCAL_AI_UNITS"
+ensure_btrfs_subvol "$LOCAL_AI_MODELS_DIR"
 
 host_name="${HOSTNAME:-$(uname -n)}"
 host_name="${host_name%%.*}"

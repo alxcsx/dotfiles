@@ -8,7 +8,7 @@ Overview of machines managed by this repository (hardware, modules, and local AI
 - **Installed `dot.sh` modules:** `emacs`, `kitty`, `dev`, `zsh`, `arch`, `ai`, `local-ai`
 - **Host overrides:** [arch/hosts/janga/](arch/hosts/janga/)
 - **Local AI (`local-ai`):** `gpu-16gb` profile / [janga.manifest](local-ai/hosts/janga.manifest)
-  - `local-code`: `qwen3-14b.gguf` (~8.7 GiB, `Q4_K_M`)
+  - `local-code`: `qwen4-35b-a3b.gguf` (~35 GiB, `Q4_K_M`, MoE offloaded via `n-cpu-moe=34`)
   - `local-general`: `gpt-oss-20b.gguf` (~12.9 GiB, `MXFP4`)
   - `local-fast`: `qwen3-8b.gguf` (~4.9 GiB, `Q4_K_M`)
 - **Quick check:**

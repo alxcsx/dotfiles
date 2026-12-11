@@ -2,6 +2,12 @@
 // A tool_call handler that throws blocks the call, so failures fail closed.
 // @ts-nocheck
 import { spawn } from "node:child_process";
+import { resolve as resolvePath } from "node:path";
+
+const AGENT_URI_RE = /^agent:\/\/[A-Za-z0-9._:/-]+$/;
+function isValidAgentUri(p) {
+  return AGENT_URI_RE.test(p) && !p.includes("..");
+}
 
 function gate(payload, event = "pre") {
   return new Promise((resolve, reject) => {
@@ -35,6 +41,7 @@ export default function (pi) {
   pi.on("tool_call", async (event, ctx) => {
     const input = event.input ?? {};
     const name = event.toolName;
+    const cwd = input.cwd ?? ctx.cwd;
     let calls;
     if (name === "bash" || name === "eval") {
       // eval runs arbitrary code, so it gets the same checks as a shell command.
@@ -43,14 +50,31 @@ export default function (pi) {
       const paths = targets(input);
       if (!paths.length && process.env.ASK_WORKSPACE)
         return { block: true, reason: `agent-gate: cannot determine the files '${name}' would change` };
-      calls = paths.map(path => ({ tool_name: name, tool_input: { path } }));
+      calls = [];
+      for (const raw of paths) {
+        if (raw.startsWith("agent://")) {
+          if (!isValidAgentUri(raw))
+            return { block: true, reason: `agent-gate: invalid agent:// URI '${raw}'` };
+          // Harness-internal sub-agent artifact URI; never escalate to orchestrator.
+          continue;
+        }
+        const resolved = raw.startsWith("~") || raw.startsWith("$HOME") || raw.startsWith("${HOME}")
+          ? raw
+          : resolvePath(cwd, raw);
+        calls.push({ tool_name: name, tool_input: { path: resolved } });
+      }
     } else {
       calls = [{ tool_name: name, tool_input: input }];
     }
     for (const call of calls) {
-      const decision = await gate({ ...call, cwd: input.cwd ?? ctx.cwd });
-      if (decision?.permissionDecision === "deny")
-        return { block: true, reason: decision.permissionDecisionReason ?? "Blocked by agent-gate" };
+      const decision = await gate({ ...call, cwd });
+      if (decision?.permissionDecision === "deny") {
+        let reason = decision.permissionDecisionReason ?? "Blocked by agent-gate";
+        const specFiles = (process.env.ASK_SPEC_FILES ?? "").split("\n").filter(Boolean);
+        if (/write|edit/.test(name) && specFiles.length && !reason.includes("Allowed:"))
+          reason += ` (Allowed: ${specFiles.join(", ")})`;
+        return { block: true, reason };
+      }
     }
   });
 
