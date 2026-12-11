@@ -23,11 +23,11 @@ dir="$root/.agents"
       "${title:-no title}" "$(date -r "$f" +%F)"
   done
   echo
-  echo "## Tasks"
-  for f in "$dir"/tasks/*.json; do
+  echo "## Specs"
+  for f in "$dir"/specs/*.json; do
     [ -e "$f" ] || continue
     goal=$(jq -r '.goal // "no goal"' "$f" 2>/dev/null || echo "invalid json")
-    printf -- '- [%s](tasks/%s) — %s\n' "$(basename "$f" .json)" "$(basename "$f")" "$goal"
+    printf -- '- [%s](specs/%s) — %s\n' "$(basename "$f" .json)" "$(basename "$f")" "$goal"
   done
 } >"$dir/INDEX.md"
 echo "$dir/INDEX.md"

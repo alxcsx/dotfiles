@@ -2,11 +2,12 @@
 """Analyze agent delegation history, gate friction, quota burn, and choke points.
 
 Usage:
-  agent-analytics [--json] [--days N]
+  agent-analytics [--json] [--summary] [--days N] [--sync user@host]
 """
 
 import json
 import os
+import subprocess
 import sys
 import time
 from collections import Counter, defaultdict
@@ -97,6 +98,8 @@ def analyze(events, days=None):
             "scoped": 0,
             "routed": Counter(),
             "stale": 0,
+            "write_auto": 0,
+            "write_prompted": 0,
         }
     )
     gates = []
@@ -145,6 +148,12 @@ def analyze(events, days=None):
             runs[(first.get("role", ""), first["model"])]["done"] += 1
         elif ev == "grade" and e.get("grade") in ("pass", "partial", "fail"):
             grades[name] = e["grade"]
+        elif ev == "write_gate" and name in owner:
+            action = e.get("action")
+            if action == "auto":
+                runs[owner[name]]["write_auto"] += 1
+            elif action == "prompted":
+                runs[owner[name]]["write_prompted"] += 1
         elif ev == "gate":
             gates.append(e)
         elif ev == "verify":
@@ -185,17 +194,29 @@ def analyze(events, days=None):
                 "avg_turns": avg_turns,
                 "avg_accept_s": avg_accept,
                 "avg_quota_drop_pct": q_summary,
+                "write_auto": r["write_auto"],
+                "write_prompted": r["write_prompted"],
             }
         )
 
     gate_hotspots = Counter(
         (g.get("client", ""), g.get("tool", ""), g.get("decision", ""), g.get("reason", "")) for g in gates
     )
+    waits = [g.get("wait_s", 0) or 0 for g in gates]
+    worker_calls = Counter((g.get("name", ""), g.get("tool", "")) for g in gates)
+    bursty = [
+        {"name": name, "tool": tool, "count": count}
+        for (name, tool), count in worker_calls.most_common(5)
+        if name and tool and count >= 8
+    ]
     gate_summary = {
         "total": len(gates),
         "denied": sum(1 for g in gates if g.get("decision") == "deny"),
         "allowed": sum(1 for g in gates if g.get("decision") == "allow"),
-        "total_wait_s": sum(g.get("wait_s", 0) or 0 for g in gates),
+        "total_wait_s": sum(waits),
+        "avg_wait_s": round(sum(waits) / len(waits), 1) if waits else 0.0,
+        "max_wait_s": max(waits, default=0),
+        "bursty": bursty,
         "top": [
             {"client": c, "tool": t, "decision": d, "reason": r, "count": n}
             for (c, t, d, r), n in gate_hotspots.most_common(10)
@@ -223,6 +244,10 @@ def analyze(events, days=None):
             suggestions.append(
                 f"Recurring gate denial ({item['count']}x) on {item['client']} {item['tool']}: {item['reason'][:80]}"
             )
+    for item in gate_summary["bursty"]:
+        suggestions.append(
+            f"High call volume ({item['count']}x {item['tool']}) by {item['name']}: prefer batching into one script/command"
+        )
 
     # Quota spent per pool: attributed to runs (avg drop x runs) vs. everything the pool burned.
     pools = defaultdict(lambda: defaultdict(float))
@@ -305,10 +330,13 @@ def render_text(report):
     g = report["gate"]
     if g["total"]:
         print(
-            f"\nGate friction: {g['total']} events ({g['denied']} denied, {g['allowed']} allowed, {g['total_wait_s']}s waited)"
+            f"\nGate friction: {g['total']} events ({g['denied']} denied, {g['allowed']} allowed, "
+            f"{g['total_wait_s']}s waited, avg {g['avg_wait_s']}s, max {g['max_wait_s']}s)"
         )
         for item in g["top"][:5]:
             print(f"  {item['count']}x [{item['decision']}] {item['client']} {item['tool']}: {item['reason'][:90]}")
+        for item in g.get("bursty", []):
+            print(f"  burst: {item['name']} ran {item['count']}x {item['tool']}")
 
     v = report["verify"]
     if v["total"]:
@@ -320,8 +348,60 @@ def render_text(report):
             print(f"  - {s}")
 
 
+def render_summary(report):
+    models = report["models"]
+    if not models:
+        print("no delegations logged yet")
+        return
+    print(
+        f"{'role':<10} {'model':<40} {'started':>7} {'reported':>8} {'median':>7} {'checks ok':>9} {'writes(auto/ask)':>16}"
+    )
+    for m in models:
+        median = f"{int(m['p50_s']) // 60}m" if m["p50_s"] is not None else "-"
+        checks = f"{m['passed']}/{m['checked']}" if m["checked"] else "-"
+        wa, wp = m.get("write_auto", 0), m.get("write_prompted", 0)
+        writes = f"{wa}/{wp}" if (wa or wp) else "-"
+        print(
+            f"{m['role']:<10} {m['model']:<40} {m['started']:>7} {m['reported']:>8} {median:>7} {checks:>9} {writes:>16}"
+        )
+
+
+def sync_remote(remote):
+    """Fetch and merge append-only analytics logs from a remote host over SSH."""
+    state_dir = history_path().parent
+    state_dir.mkdir(parents=True, exist_ok=True)
+    for fname in ("history.jsonl", "quota-history.jsonl"):
+        local = state_dir / fname
+        proc = subprocess.run(
+            ["ssh", remote, f"cat .local/state/agents/{fname} 2>/dev/null || true"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            print(f"agent-analytics: sync failed for {remote}:{fname}: {proc.stderr.strip()}", file=sys.stderr)
+            return proc.returncode
+        existing = local.read_text().splitlines() if local.exists() else []
+        merged = sorted({line for line in [*existing, *proc.stdout.splitlines()] if line.strip()})
+        if merged:
+            tmp = local.with_suffix(".jsonl.tmp")
+            tmp.write_text("\n".join(merged) + "\n")
+            tmp.replace(local)
+        print(f"synced {fname}: {len(merged)} unique lines")
+    return 0
+
+
 def main(argv):
     as_json = "--json" in argv
+    summary = "--summary" in argv
+    if "--sync" in argv:
+        idx = argv.index("--sync")
+        if idx + 1 >= len(argv):
+            print("agent-analytics: --sync requires user@host", file=sys.stderr)
+            return 2
+        rc = sync_remote(argv[idx + 1])
+        if rc != 0:
+            return rc
     days = None
     if "--days" in argv:
         idx = argv.index("--days")
@@ -332,6 +412,8 @@ def main(argv):
     report = analyze(load_events(days=days), days)
     if as_json:
         print(json.dumps(report, indent=2))
+    elif summary:
+        render_summary(report)
     else:
         render_text(report)
     return 0
