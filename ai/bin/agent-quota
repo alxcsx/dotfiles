@@ -40,20 +40,66 @@ def run(*argv):
     ).stdout
 
 
+def _account_label(report, index):
+    raw = (
+        report.get("credentialId")
+        or report.get("accountId")
+        or report.get("email")
+        or report.get("account")
+        or report.get("id")
+    )
+    if raw is None or str(raw).strip() == "":
+        return str(index)
+    text = str(raw).strip()
+    if "@" in text:
+        text = text.split("@", 1)[0]
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", text)[:16].strip("-") or str(index)
+
+
+def _report_windows(report):
+    windows = []
+    for limit in report.get("limits", []):
+        left = limit.get("amount", {}).get("remainingFraction")
+        if left is None:
+            continue
+        window = limit.get("window") or {}
+        reset = window.get("resetsAt")
+        windows.append((window.get("id") or limit.get("id"), left, reset / 1000 if reset else None))
+    return windows
+
+
 # A window is (label, remaining fraction, reset epoch or None).
+# Multiple accounts for the same provider get individual `<pool>:<acct>` keys
+# plus an aggregate `<pool>` entry reflecting the healthiest account so routing
+# only marks a pool out when every account is exhausted.
 def omp_windows():
-    found = {}
+    grouped = {}
     for report in json.loads(run("omp", "usage", "--json"))["reports"]:
         name = OMP_PROVIDERS.get(report.get("provider"))
-        for limit in report.get("limits", []) if name else []:
-            left = limit.get("amount", {}).get("remainingFraction")
-            if left is None:
-                continue
-            window = limit.get("window") or {}
-            reset = window.get("resetsAt")
-            found.setdefault(name, []).append(
-                (window.get("id") or limit.get("id"), left, reset / 1000 if reset else None)
-            )
+        if not name:
+            continue
+        windows = _report_windows(report)
+        if windows:
+            grouped.setdefault(name, []).append((report, windows))
+    found = {}
+    for name, entries in grouped.items():
+        if len(entries) == 1:
+            found[name] = entries[0][1]
+            continue
+        best = None
+        seen = {}
+        for idx, (report, windows) in enumerate(entries, start=1):
+            label = _account_label(report, idx)
+            count = seen.get(label, 0) + 1
+            seen[label] = count
+            if count > 1:
+                label = f"{label}-{count}"
+            found[f"{name}:{label}"] = windows
+            worst = min(w[1] for w in windows)
+            if best is None or worst > min(w[1] for w in best):
+                best = windows
+        if best:
+            found[name] = best
     return found
 
 
@@ -205,14 +251,20 @@ def main(args):
         sys.exit(__doc__.strip())
     found = collect(args == ["--refresh"])
     now = time.time()
-    rows = [row(name, found.get(name), now) for name in AGENTS]
+    pool_keys = []
+    for name in AGENTS:
+        pool_keys.append(name)
+        extras = sorted(k for k in found if k.startswith(f"{name}:"))
+        pool_keys.extend(extras)
+    rows = [row(name, found.get(name), now) for name in pool_keys]
+    base_rows = [r for r in rows if ":" not in r["name"]]
     pref = ECONOMY.read_text().strip() if ECONOMY.exists() else "auto"
     if pref in ("on", "off"):
         economy, why = pref, "forced"
     else:
         # One empty pool is routine; economy starts when little is left to fall back on.
-        healthy = sum(r["state"] == "ok" for r in rows)
-        tight = ", ".join(f"{r['name']} {r['state']}" for r in rows if r["state"] in ("low", "out"))
+        healthy = sum(r["state"] == "ok" for r in base_rows)
+        tight = ", ".join(f"{r['name']} {r['state']}" for r in base_rows if r["state"] in ("low", "out"))
         economy = "on" if healthy < 2 else "off"
         why = f"auto: {healthy} healthy" + (f"; tight: {tight}" if tight else "")
     if args == ["economy"]:
@@ -222,9 +274,11 @@ def main(args):
     if args == ["--json"]:
         print(json.dumps({"economy": economy, "why": why, "rows": rows}))
         return
-    print(f"{'agent':<8} {'state':<7} {'route':<12} note")
+    width = max((len(r["name"]) for r in rows), default=8)
+    width = max(width, 8)
+    print(f"{'agent':<{width}} {'state':<7} {'route':<12} note")
     for r in rows:
-        print("{name:<8} {state:<7} {route:<12} {note}".format_map(r))
+        print(f"{r['name']:<{width}} {r['state']:<7} {r['route']:<12} {r['note']}")
     print(f"economy: {economy.upper()} ({why})")
 
 

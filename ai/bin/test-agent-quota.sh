@@ -34,4 +34,15 @@ grep -q '^off (forced)' <<<"$(quota economy)"
 if quota economy maybe 2>/dev/null; then
   exit 1
 fi
+
+# Multi-account pool: two openai-codex accounts produce per-account rows and
+# an aggregate codex row using the healthiest account.
+cat >"$tmp/bin/omp" <<'EOS'
+#!/bin/sh
+echo '{"reports":[{"provider":"openai-codex","email":"work@example.com","limits":[{"window":{"id":"5h","resetsAt":4000000000000},"amount":{"remainingFraction":0}}]},{"provider":"openai-codex","email":"personal@example.com","limits":[{"window":{"id":"5h","resetsAt":4000000000000},"amount":{"remainingFraction":0.8}}]}]}'
+EOS
+multi=$(quota --refresh)
+grep -q '^codex .*ok .*5h 20%' <<<"$multi"
+grep -q '^codex:work .*out .*5h 100%' <<<"$multi"
+grep -q '^codex:personal .*ok .*5h 20%' <<<"$multi"
 echo ok

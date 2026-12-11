@@ -26,11 +26,12 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 - No handoff files unless work is left half-done (one `session.md`); no INDEX.md entries.
 - Expensive models never read the repo broadly or write bulk code.
 - One task per session; send paths, not pasted logs.
+- Batch related operations into one script or command instead of many separate tool calls to save tokens.
 - Stay in the repository you were started in.
 - Elevation: warn first, then one reviewed idempotent `privileged-request run "reason and rollback"`.
 - Start from `.agents/INDEX.md` only when the task needs history; open only what you need.
 - Local models (roles.json `quick`/`local`) only run well-scoped tasks, never design.
-- Reports: at most 10 lines, `file:line` refs, what changed, what to test.
+- Reports: at most 15 lines, `file:line` refs, what changed, what to test.
 
 ## Delegating (only when `HC_TERMINAL_ID` is set; large or parallel work only)
 
@@ -47,13 +48,8 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 
 ## agy quota (Google AI Pro, one shared 5h + weekly pool)
 
-`agy:hydrogen` is the default (bare `agy` too): reviews, implementation, quick work.
-`agy:neon` only for `hard` and `review-deep`; avoid `carbon` (heavier multiplier).
-`opus`/`sonnet` use the separate `agy-3p` pool. Check `agent-quota`; when `agy` is
-`low`, route to omp roles. Re-tune from `ask --stats --detail`.
+`agy:hydrogen` is the default (reviews, implementation, quick); `agy:neon` only for `hard` and `review-deep`; avoid `carbon`. `opus`/`sonnet` use `agy-3p`. Re-tune from `ask --stats --detail`.
 
 ## agy `/teamwork`
 
-Prefer `gemini-4-hydrogen`, then `gemini-4-*`. `claude-*`/`gpt-oss-*` use a separate
-smaller quota (for when Gemini is out). Herdr shows agy idle while subagents run:
-wait for `.agents/TEAMWORK_DONE.json` or `hc read <child> --lines 30`.
+Prefer `gemini-4-hydrogen`, then `gemini-4-*`. Wait for `.agents/TEAMWORK_DONE.json` or `hc read <child> --lines 30`.

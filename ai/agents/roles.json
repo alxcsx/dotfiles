@@ -25,8 +25,7 @@
     "agents": [
       "agy:hydrogen",
       "omp:openai-codex/gpt-6.2-sol",
-      "claude:sonnet",
-      "agy:neon"
+      "claude:sonnet"
     ],
     "disable": [
       "mcp:chrome-devtools"
@@ -66,5 +65,15 @@
     "disable": [
       "mcp:chrome-devtools"
     ]
+  },
+  "ui": {
+    "when": "Frontend, UI, CSS, design polish, accessibility, layout, typography, or browser debugging.",
+    "agents": [
+      "omp:github-copilot/mai-code-2-flash",
+      "omp:openai-codex/gpt-6.2-sol",
+      "agy:hydrogen"
+    ],
+    "skills": "better-*,build-design,state-machine,variant,break,teardown,explain-interface,interface-review",
+    "only_mcp": "chrome-devtools"
   }
 }

@@ -153,7 +153,7 @@ step --skip-if '[ -f "$CLAUDE_HOME/hooks/herdr-agent-state.sh" ]' \
   "Install Herdr Claude Code integration" \
   env CLAUDE_CONFIG_DIR="$CLAUDE_HOME" herdr integration install claude
 
-link_files "$MODULE_DIR/bin" "$BIN_DIR" omp ask agent-gate agent-context agent-ext \
+link_files "$MODULE_DIR/bin" "$BIN_DIR" omp omp-ui ask agent-gate agent-context agent-ext \
   agent-board agent-quota agent-analytics privileged-request mcp-chrome-devtools agents-index
 # Links into this module whose source was removed (Codex/Copilot configs, old helpers).
 remove_stale_links "$BIN_DIR"/{quota,codex-quota.py,orch} \
@@ -176,6 +176,8 @@ step --run-if '[[ -t 0 ]] && command -v agy >/dev/null 2>&1 && ! agy_logged_in' 
   "Sign in to Antigravity CLI (agy), then run /exit" \
   agy
 
+# Add extra openai-codex accounts anytime with: omp login openai-codex (or omp auth-broker login openai-codex).
+# agent-quota tracks each account separately (codex:<id>) and keeps an aggregate codex row.
 omp_has_account() { omp usage --json 2>/dev/null | jq -e --arg p "$1" 'any(.reports[]; .provider == $p)' >/dev/null; }
 for provider in openai-codex github-copilot; do
   step --run-if "[[ -t 0 ]] && ! omp_has_account $provider" -I \
