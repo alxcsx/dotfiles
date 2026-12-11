@@ -9,6 +9,7 @@
   ask --to <child> <text...>       follow up with one of your children
   ask --reply <text...>            (child) report to your parent
   ask --ls                         your live children
+  ask --wait [child]               wait until your children (or one child) stop working
   ask --done <child>|--all         close children
   ask --pending                    permission requests addressed to you
   ask --allow|--deny <req-id> [reason...]
@@ -44,7 +45,9 @@ HC = os.environ.get("AGENT_GATE_HC") or "hc"
 MAX_CHILDREN = 3
 REVIEW_OF = ""
 REPORT_CHARS = 1200
+REPORT_MAX_LINES = 15
 CHECK_SECONDS = 90  # for all accept[] commands; stop hooks do not wait forever
+_ROLES_CACHE = None
 AGENTS = ("omp", "claude", "agy")
 BLOCKED_MODELS = ("beam-free", "mimo-v2.6-flash", "glm-5.3-flash")
 AGY_MODELS = {  # alias: (model id prefix, highest effort suffix)
@@ -191,71 +194,83 @@ def scope_note():
     return f"SCOPE: outside files[]: {', '.join(outside)[:200]}\n" if outside else "SCOPE ok\n"
 
 
+def roles_data():
+    global _ROLES_CACHE
+    if _ROLES_CACHE is None:
+        _ROLES_CACHE = json.loads(ROLES.read_text())
+    return _ROLES_CACHE
+
+
+def run_accept(commands, cwd=None, timeout=None, verbose=False):
+    deadline = (time.monotonic() + timeout) if timeout else None
+    passed, failed = 0, []
+    for command in commands:
+        left = max(deadline - time.monotonic(), 1) if deadline is not None else None
+        try:
+            done = subprocess.run(
+                ["bash", "-c", command],
+                cwd=cwd,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=left,
+            )
+            ok = done.returncode == 0
+            out = done.stdout
+        except (OSError, subprocess.TimeoutExpired):
+            ok, out = False, "timed out"
+        if verbose:
+            last = next((line for line in reversed(out.splitlines()) if line.strip()), "")
+            print(f"[{'PASS' if ok else 'FAIL'}] {command}" + (f" — {last}" if last else ""))
+        if ok:
+            passed += 1
+        else:
+            failed.append(command)
+    return passed, failed
+
+
 def check_accept():
     """Run the spec's accept[] where the child runs (so inside its sandbox)."""
     commands = json.loads(os.environ.get("ASK_ACCEPT") or "[]")
     if not commands:
         return ""
-    return run_checks(commands) + scope_note()
+    passed, failed = run_accept(commands, cwd=os.environ.get("ASK_BASE") or None, timeout=CHECK_SECONDS)
+    summary = f"CHECKS {passed}/{len(commands)}" + (f" (failed: {'; '.join(failed)[:200]})" if failed else "") + "\n"
+    return summary + scope_note()
 
 
-def run_checks(commands):
-    deadline, passed, failed = time.monotonic() + CHECK_SECONDS, 0, []
-    for command in commands:
-        try:
-            left = max(deadline - time.monotonic(), 1)
-            ok = run("bash", "-c", command, cwd=os.environ.get("ASK_BASE") or None, timeout=left).returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            ok = False
-        passed += ok
-        if not ok:
-            failed.append(command)
-    return f"CHECKS {passed}/{len(commands)}" + (f" (failed: {'; '.join(failed)[:200]})" if failed else "") + "\n"
+def reported_marker(name):
+    return history_path().parent / "reported" / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', name)}"
 
 
-def stats():
-    started, by_name, runs = {}, {}, {}
+def save_handoff_report(name, text):
+    path = Path(project_root()) / ".agents" / "handoff" / f"{name}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # A child could have planted a symlink pointing outside its project.
+    if not path.resolve().is_relative_to(Path(project_root()).resolve()):
+        die(f"refusing to write the report outside the project: {path}")
+    path.write_text(f"# Report from {name}\n\n{text}\n")
+    return path
+
+
+def ungraded_recent(hours=24):
+    """Reported children from the last N hours with no grade event yet."""
+    cutoff = time.time() - hours * 3600
+    reported, graded = {}, set()
     try:
         lines = history_path().read_text().splitlines()
     except OSError:
-        lines = []
+        return []
     for line in lines:
         try:
             e = json.loads(line)
         except ValueError:
             continue
-        if e["event"] == "start" and "model" in e:
-            started[e["name"]] = e
-            key = (e.get("role", ""), e["model"])
-            by_name[e["name"]] = key
-            runs.setdefault(key, {"started": 0, "seconds": [], "passed": 0, "checked": 0, "auto": 0, "prompted": 0})[
-                "started"
-            ] += 1
-        elif e["event"] == "report" and e["name"] in started:
-            first = started.pop(e["name"])
-            row = runs[(first.get("role", ""), first["model"])]
-            row["seconds"].append(e["at"] - first["at"])
-            if "checks" in e:
-                done, total = e["checks"]
-                row["checked"] += 1
-                row["passed"] += done == total
-        elif e["event"] == "write_gate" and e.get("name") in by_name:
-            row = runs[by_name[e["name"]]]
-            if e.get("action") == "auto":
-                row["auto"] += 1
-            elif e.get("action") == "prompted":
-                row["prompted"] += 1
-    if not runs:
-        return print("no delegations logged yet")
-    print(
-        f"{'role':<10} {'model':<40} {'started':>7} {'reported':>8} {'median':>7} {'checks ok':>9} {'writes(auto/ask)':>16}"
-    )
-    for (role, model), row in sorted(runs.items()):
-        seconds = sorted(row["seconds"])
-        median = f"{seconds[len(seconds) // 2] // 60}m" if seconds else "-"
-        checks = f"{row['passed']}/{row['checked']}" if row["checked"] else "-"
-        writes = f"{row['auto']}/{row['prompted']}" if (row["auto"] or row["prompted"]) else "-"
-        print(f"{role:<10} {model:<40} {row['started']:>7} {len(seconds):>8} {median:>7} {checks:>9} {writes:>16}")
+        if e.get("event") == "report" and e.get("at", 0) >= cutoff and e.get("name"):
+            reported[e["name"]] = e["at"]
+        elif e.get("event") == "grade" and e.get("name"):
+            graded.add(e["name"])
+    return sorted(name for name in reported if name not in graded)
 
 
 def report(text):
@@ -273,6 +288,13 @@ def report(text):
     if not own or own.get("labels", {}).get("ask") != "1" or not own.get("parent"):
         die("this terminal is not a delegated child")
     name = own.get("name") or own["address"]
+    # Guard against duplicate/retry floods when a parent is slow, dead, or out of quota.
+    marker = reported_marker(name)
+    if marker.exists():
+        print(f"ask: {name} already reported; do not retry --reply")
+        if own["labels"].get("keep") != "1":
+            close_later(own["address"])
+        return
     t0 = time.monotonic()
     accept_out = check_accept()
     accept_s = round(time.monotonic() - t0, 1) if os.environ.get("ASK_ACCEPT") else None
@@ -281,17 +303,26 @@ def report(text):
     text = accept_out + (text.strip() or "finished")
     found = re.match(r"CHECKS (\d+)/(\d+)", text)
     checks = {"checks": [int(found[1]), int(found[2])]} if found else {}
-    if len(text) > REPORT_CHARS:
-        path = Path(project_root()) / ".agents" / "handoff" / f"{name}.md"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # A child could have planted a symlink pointing outside its project.
-        if not path.resolve().is_relative_to(Path(project_root()).resolve()):
-            die(f"refusing to write the report outside the project: {path}")
-        path.write_text(f"# Report from {name}\n\n{text}\n")
-        message = f"{text[:300]}… (full report: {path})"
+    lines = text.splitlines()
+    if len(text) > REPORT_CHARS or len(lines) > REPORT_MAX_LINES:
+        path = save_handoff_report(name, text)
+        preview = "\n".join(lines[:5])[:300]
+        message = f"{preview}… (full report: {path})"
     else:
         message = text
-    hc("send", own["parent"], f"REPORT({name}): {message}")
+    parent_info = terminal(own["parent"])
+    delivered = False
+    if parent_info is not None:
+        sent = run(HC, "send", own["parent"], f"REPORT({name}): {message}")
+        delivered = sent.returncode == 0
+    if not delivered:
+        path = save_handoff_report(name, text)
+        print(f"ask: parent unreachable; report saved to {path}. Do not retry; stop now.")
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(str(int(time.time())))
+    except OSError:
+        pass
     labels = own.get("labels", {})
     provider = quota_row(labels.get("agent", ""), labels.get("model", ""))
     refresh_quota()
@@ -304,6 +335,7 @@ def report(text):
             "quota": quota_snapshot(provider) or None,
             "quota_age_s": quota_age(),
             "pool": provider,
+            "delivered": delivered,
             "scope_out": len(scope[1].split(", ")) if scope else (0 if "SCOPE ok" in text else None),
         }.items()
         if v is not None
@@ -353,7 +385,7 @@ def quota_row(agent, model):
 
 def pick(target, rows):
     """Resolve a role or agent[:model] to (role, agent, model)."""
-    roles = json.loads(ROLES.read_text())
+    roles = roles_data()
     if target in roles:
         candidates = [c.partition(":")[::2] for c in roles[target]["agents"]]
         for wanted in (("ok", "low"), ("unknown",)):
@@ -388,6 +420,13 @@ def agent_argv(agent, model, effort, task):
         argv += ["--model", model]
     if effort:
         argv += ["--thinking" if agent == "omp" else "--effort", effort]
+    if agent == "omp":
+        max_time = os.environ.get("ASK_MAX_TIME", "25m")
+        if max_time:
+            argv += ["--max-time", max_time]
+        max_cost = os.environ.get("ASK_MAX_COST", "")
+        if max_cost:
+            argv += ["--max-cost", max_cost]
     # The task is part of the launch, so it cannot be lost while the agent boots.
     return argv + (["-i", task] if agent == "agy" else [task])
 
@@ -449,6 +488,8 @@ def spec_task(spec):
         )
     if spec.get("criteria"):
         lines += ["Also required (a reviewer checks these; they are not run):"] + [f"- {c}" for c in spec["criteria"]]
+    max_lines = spec.get("report_max_lines") or REPORT_MAX_LINES
+    lines.append(f"Report at most {max_lines} lines (file:line refs, what changed, what to test).")
     return "\n".join(lines + ["Acceptance (shell commands; each must exit 0):"] + [f"- {c}" for c in spec["accept"]])
 
 
@@ -471,14 +512,20 @@ def spawn(target, args, effort, sudo, keep, sandbox):
         die(f"already {len(live)} children ({', '.join(t['name'] for t in live)}); ask --done one first")
     spec_path = args[1] if args[0] == "--spec" and len(args) == 2 else ""
     spec = load_spec(spec_path) if spec_path else None
+    roles = roles_data()
     rows, forced = quota()
-    routed = "auto" if target == "auto" else "role" if target in json.loads(ROLES.read_text()) else "explicit"
+    routed = "auto" if target == "auto" else "role" if target in roles else "explicit"
     if target == "auto":
         text = spec["goal"] if spec else " ".join(args)
-        target = classify(text, json.loads(ROLES.read_text()))
+        target = classify(text, roles)
     if target in ("quick", "local") and spec and (len(spec.get("files", [])) > 1 or len(spec["goal"]) > 400):
         print(f"ask: spec too big for '{target}' (>1 file or long goal); using 'implement'", file=sys.stderr)
         target, routed = "implement", routed + "+upgraded"
+    if spec and not spec.get("files") and target in ("implement", "hard", "local"):
+        print(
+            f"ask: warning: read-only spec (no files[]) sent to '{target}'; consider 'review' or 'review-deep'",
+            file=sys.stderr,
+        )
     role, agent, model = pick(target, rows)
     if spec:
         effort = effort or spec.get("effort", "")
@@ -486,7 +533,7 @@ def spawn(target, args, effort, sudo, keep, sandbox):
     # Economy is per provider: only a tight (or forced) one is throttled.
     if not effort and (forced or rows.get(quota_row(agent, model)) == "low"):
         effort = "low"
-    effort = effort or json.loads(ROLES.read_text()).get(role, {}).get("effort", "")
+    effort = effort or roles.get(role, {}).get("effort", "")
     root = project_root()
     slug = re.sub(r"[^a-z0-9-]+", "-", f"{role}-{Path(root).name}".lower())[:27].strip("-")
     name = f"{slug}-{secrets.token_hex(2)}"
@@ -503,8 +550,6 @@ def spawn(target, args, effort, sudo, keep, sandbox):
     if sudo:
         print(f"ask: SUDO NOTICE: this task may request elevation ({sudo})", file=sys.stderr)
         task += f"\nElevation is expected ({sudo}): batch it into one `privileged-request run` call."
-    if (Path(root) / ".agents").is_dir():
-        run(str(BIN / "agents-index"), root)
 
     autoallow = spec.get("autoallow", True) if spec and spec.get("files") else True
     out_of_scope = spec.get("out_of_scope", "prompt") if spec else "prompt"
@@ -532,13 +577,18 @@ def spawn(target, args, effort, sudo, keep, sandbox):
     env = [f"{k}={v}" for k, v in os.environ.items() if not skip.search(k)]
     env += [f"{k}={v}" for k, v in context.items()]
     argv = agent_argv(agent, model, effort, task)
-    # A role may start omp with less loaded (see agents/roles.json "disable").
-    unused = json.loads(ROLES.read_text()).get(role, {}).get("disable")
+    # A role may start omp with less loaded or specific skills/MCPs (see agents/roles.json).
+    role_cfg = roles.get(role, {})
+    unused = role_cfg.get("disable")
     if agent == "omp" and unused:
         made = run(str(BIN / "agent-ext"), "overlay", *unused)
         if made.returncode:
             die(f"cannot build the role profile: {made.stderr.strip()}")
         argv[1:1] = ["--config", made.stdout.strip()]
+    if agent == "omp" and role_cfg.get("skills"):
+        argv[1:1] = [f"--skills={role_cfg['skills']}"]
+    if agent == "omp" and role_cfg.get("only_mcp"):
+        argv[1:1] = [f"--only-mcp={role_cfg['only_mcp']}"]
     # agy signs in through the desktop keyring, which the sandbox hides.
     sandbox = sandbox and agent != "agy" and not sudo and sys.platform == "linux" and bool(shutil.which("bwrap"))
     if sandbox:
@@ -593,6 +643,11 @@ def spawn(target, args, effort, sudo, keep, sandbox):
         **({"quota": start_quota} if start_quota else {}),
     )
     print(f"started {name} ({agent}{':' + model if model else ''}); its reply arrives as REPORT({name})")
+    ungraded = ungraded_recent()
+    if ungraded:
+        print(
+            f"ask: ungraded ({len(ungraded)}): {', '.join(ungraded[:5])} — run `ask --grade <name> pass|partial|fail`"
+        )
 
 
 def decide(decision, request, reason):
@@ -624,17 +679,8 @@ def pending():
 
 def verify(path, directory):
     commands = load_spec(path)["accept"]
-    t0, passed, failed_cmds = time.monotonic(), 0, []
-    for command in commands:
-        done = subprocess.run(
-            ["bash", "-c", command], cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-        )
-        last = next((line for line in reversed(done.stdout.splitlines()) if line.strip()), "")
-        print(f"[{'FAIL' if done.returncode else 'PASS'}] {command}" + (f" — {last}" if last else ""))
-        if done.returncode:
-            failed_cmds.append(command)
-        else:
-            passed += 1
+    t0 = time.monotonic()
+    passed, failed_cmds = run_accept(commands, cwd=directory, verbose=True)
     log(
         "verify",
         Path(path).stem,
@@ -669,15 +715,27 @@ def main(argv):
                 die("grade must be pass, partial or fail")
             return log("grade", rest[0], " ".join(rest[2:]), grade=rest[1], by="orchestrator")
         if flag == "--stats":
-            if "--detail" in rest:
-                os.execvp(
-                    str(BIN / "agent-analytics"), [str(BIN / "agent-analytics"), *[a for a in rest if a != "--detail"]]
-                )
-            return stats()
+            args = [a for a in rest if a != "--detail"]
+            if "--detail" not in rest:
+                args = ["--summary", *args]
+            os.execvp(str(BIN / "agent-analytics"), [str(BIN / "agent-analytics"), *args])
         if flag == "--ls":
             for t in children():
                 labels = t["labels"]
                 print(f"{t['name']}\t{labels.get('agent')}:{labels.get('model', '')}\tturn {t.get('turn')}")
+            ungraded = ungraded_recent()
+            if ungraded:
+                print(
+                    f"ungraded ({len(ungraded)}): {', '.join(ungraded[:5])} — run `ask --grade <name> pass|partial|fail`"
+                )
+            return
+        if flag == "--wait":
+            target = own_child(rest[0])["address"] if rest else "--children"
+            done = run(HC, "wait", target)
+            if done.returncode:
+                die(done.stderr.strip() or done.stdout.strip())
+            if done.stdout.strip():
+                print(done.stdout.strip())
             return
         if flag == "--done" and rest:
             for t in children() if rest[0] == "--all" else [own_child(rest[0])]:

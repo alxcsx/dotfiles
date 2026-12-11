@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Launch omp with the frontend/UI skill set and chrome-devtools MCP enabled.
+set -euo pipefail
+exec omp \
+  --skills="better-*,build-design,state-machine,variant,break,teardown,explain-interface,interface-review" \
+  --only-mcp="chrome-devtools" \
+  "$@"

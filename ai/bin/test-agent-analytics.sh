@@ -31,6 +31,7 @@ assert m["p50_s"] == 120 and m["avg_turns"] == 6.0 and m["avg_accept_s"] == 4.2,
 assert abs(m["avg_quota_drop_pct"]["5h"] - 5.0) < 0.01, m
 assert m["grades"] == {"partial": 1} and m["quality_pct"] == 0.0, m
 assert d["gate"]["denied"] == 3 and d["verify"]["passed"] == 1, d
+assert d["gate"]["avg_wait_s"] == 0.0 and d["gate"]["max_wait_s"] == 0, d["gate"]
 assert len(d["suggestions"]) >= 2, d["suggestions"]
 print("test-agent-analytics: ok")
 PY
