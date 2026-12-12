@@ -140,6 +140,7 @@ def claude_reset(text):
 
 
 def claude_windows():
+    # Keep an inherited CLAUDE_CONFIG_DIR (for example from a CC Switch account-pinned terminal).
     # GUI launchers (Herdr app) miss the shell's XDG variables; without this claude looks logged out.
     xdg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "claude"
     if xdg.is_dir():

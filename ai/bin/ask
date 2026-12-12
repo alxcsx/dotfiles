@@ -569,6 +569,8 @@ def spawn(target, args, effort, sudo, keep, sandbox):
     }
     if spec:  # files already dirty now are not the child's doing
         context["ASK_BASELINE"] = json.dumps(sorted(dirty_paths(root)))
+    # A CC Switch account-pinned terminal exports CLAUDE_CONFIG_DIR; keep it so
+    # Claude children run under that account. The value is a path, not a credential.
     # hc shows argv to anyone listing terminals, so secrets are never forwarded.
     skip = re.compile(
         r"^(HC_|HERDR_|ASK_|TERM|TMUX|ZELLIJ|KITTY_|ANTIGRAVITY_|SHLVL$|PWD$|OLDPWD$|_$)"
