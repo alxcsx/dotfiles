@@ -6,7 +6,7 @@ modelRoles:
   commit: github-copilot/mai-code-2-flash:low
   default: github-copilot/mai-code-2
   judge: opencode-go/jev-1.13-free
-  slow: openai-codex/gpt-6.1-sol:auto
+  slow: openai-codex/gpt-6.2-sol:auto
   vision: llamacpp/local-code
 defaultThinkingLevel: auto
 enabledProviders:
