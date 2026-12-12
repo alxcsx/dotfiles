@@ -14,10 +14,12 @@ assert [ -n "$(command -v npm)" ] -- \
   "npm not found" \
   "Install the dev module first (it provides mise + node + npm env)"
 
-# --- Claude Code ---
+# --- Claude Code and configuration managers ---
 require_pkgs \
   arch:aur:claude-code \
-  macos:cask:claude-code
+  macos:cask:claude-code \
+  arch:aur:cc-switch \
+  macos:cask:cc-switch
 
 # --- Tools agents lean on: structural search, data/SQL, diffs, benchmarks ---
 # Prebuilt binaries via mise/uv: Homebrew has no bottles for most of these on

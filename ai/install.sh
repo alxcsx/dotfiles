@@ -74,6 +74,7 @@ step "Install or update herdr-core (hc)" install_or_update_hc
 step "Install or update Herdr app (GUI)" install_herdr_app
 
 HERDR_APP_DIR="${HERDR_APP_HOME:-$CONFIG_DIR/herdr-app}"
+
 link_files "$MODULE_DIR/herdr-app" "$HERDR_APP_DIR" \
   mods/agents-tabs/{mod.json,main.js,foot-left.svg,foot-right.svg,preview.svg,board.svg,status.svg,extensions.svg} \
   mods/agent-ext/{mod.json,main.js} \
