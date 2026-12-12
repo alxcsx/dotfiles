@@ -2,8 +2,9 @@
   "implement": {
     "when": "Write or change code: add a feature, fix a straightforward bug, write tests, refactor.",
     "agents": [
-      "omp:github-copilot/mai-code-2-flash",
+      "omp:openai-codex/gpt-6.1-terra",
       "omp:openai-codex/gpt-6.2-sol",
+      "omp:github-copilot/mai-code-2-flash",
       "agy:hydrogen",
       "omp:opencode-go/deepseek-v4.1-flash",
       "omp:github-copilot/mai-code-2",
