@@ -25,10 +25,10 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 - Full suites never run locally: derby runs them after each push (`just ci`).
 - Unfinished work only: pipe `# Title`, goal, state, decisions and next steps
   (≤30 lines) to `agent-context save <task-slug>` in the task folder. Share the path; no INDEX.md edits.
-- Resume via `agent-context handoff [keywords...]`. Prefer the requested topic;
-  otherwise use the only note or unique closest folder match. Ask by title if ambiguous.
-  Read only the selected note; report no match rather than guessing.
-- Remove only the note you resumed, after completion or a successful replacement.
+- `agent-context handoff [keywords...]`: prefer topic, else sole or closest unique folder match.
+  Ask by title if ambiguous; report no match. Read only the selected note.
+- `agent-context mark <path> done` only after completion or replacement of the resumed note.
+  `review` lists all; mark `stale` or `invalid` with a reason; `pending` restores. Never delete; users confirm `cleanup`.
 - Expensive models never read the repo broadly or write bulk code.
 - One task per session; send paths, not pasted logs.
 - Batch related operations into one script or command instead of many separate tool calls to save tokens.

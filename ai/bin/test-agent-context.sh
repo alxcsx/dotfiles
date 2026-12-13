@@ -56,4 +56,71 @@ rm "backend/$(<"$tmp/api")"
 ambiguous=$(cd frontend && prompt ambiguous)
 [[ $ambiguous == *'ask which task'* && $ambiguous != *"$default"* ]]
 [[ $(hook <<<'{"hook_event_name":"PostToolUse","tool_name":"ExitPlanMode"}') == *'ask auto'* ]]
+
+# Only pending notes appear on startup. A flag needs a reason and is reversible.
+ui_path=$(cd frontend && realpath "$(<"$tmp/ui")")
+id=${ui_path%.md}
+id=${id##*-}
+cp "$ui_path" "$tmp/original"
+for state in stale invalid unknown; do
+  if hook mark "$id" "$state" 2>/dev/null; then exit 1; fi
+done
+if hook mark implement-1234 'done' 2>/dev/null; then exit 1; fi
+hook mark "$id" stale 'API changed' >/dev/null
+[[ $(prompt flagged) == *"$default"*'Edit profile'* ]]
+[[ $(hook handoff login) == *'No matching'* ]]
+review=$(hook review)
+[[ $review == *'[stale '* && $review == *'API changed'* && $review == *'[pending]'* && $review != *'Report from'* ]]
+[[ $(hook cleanup) == *'Nothing eligible'* ]]
+hook mark "$ui_path" pending >/dev/null
+cmp "$ui_path" "$tmp/original"
+[[ $(hook handoff login) == *'Login screen'* ]]
+
+# Age starts at completion, not at creation or the last filesystem touch.
+touch -t 202001010000 "$ui_path"
+hook mark "$id" 'done' >/dev/null
+touch -t 202001010000 "$ui_path"
+[[ $(hook cleanup) == *'Nothing eligible'* ]]
+old=$(hook save old <<<'# Retired feature')
+hook mark "$old" 'done' >/dev/null
+sed -i 's/^Handoff status: done .*/Handoff status: done 1600000000/' "$old"
+hook mark "$old" 'done' >/dev/null
+invalid=$(hook save duplicate <<<'# Duplicate task')
+hook mark "$invalid" invalid 'Already covered' >/dev/null
+stale=$(hook save investigate <<<'# Recheck')
+hook mark "$stale" stale 'Needs review' >/dev/null
+preview=$(hook cleanup <<<DELETE)
+[[ $preview == *'Retired feature'* && $preview == *'Already covered'* && $preview == *'Preview only'* ]]
+[[ $preview != *'Login screen'* && $preview != *'Recheck'* && $preview != *'Edit profile'* ]]
+[[ -f $old && -f $invalid ]]
+
+# Exercise real terminal confirmation, including a restore during the preview.
+env -u ASK_PARENT python3 - "$root/ai/bin/agent-context" "$invalid" <<'PY'
+import os, pty, select, subprocess, sys
+from pathlib import Path
+
+tool, path = sys.argv[1:]
+for answer in (b"no\n", b"DELETE\n"):
+    master, slave = pty.openpty()
+    with subprocess.Popen([tool, "cleanup"], stdin=slave, stdout=slave) as proc:
+        try:
+            preview = b""
+            while b"Type DELETE" not in preview:
+                assert select.select([master], [], [], 3)[0], preview
+                preview += os.read(master, 4096)
+            assert b"Duplicate task" in preview and b"Retired feature" in preview
+            if answer == b"DELETE\n":
+                subprocess.run([tool, "mark", path, "pending"], check=True, stdout=subprocess.DEVNULL)
+            os.write(master, answer)
+            assert proc.wait(timeout=3) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            os.close(master)
+            os.close(slave)
+    assert Path(path).exists()
+PY
+[[ ! -e $old && -f $ui_path && -f $stale && -f $invalid ]]
+[[ $(hook handoff) == *'Duplicate task'* ]]
+[[ $(hook cleanup) == *'Nothing eligible'* ]]
 echo ok
