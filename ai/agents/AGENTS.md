@@ -23,7 +23,12 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 - Review (different model family) only for schema, auth, concurrency and
   migration changes, or one batch review before a release. Not per change.
 - Full suites never run locally: derby runs them after each push (`just ci`).
-- No handoff files unless work is left half-done (one `session.md`); no INDEX.md entries.
+- Unfinished work only: pipe `# Title`, goal, state, decisions and next steps
+  (≤30 lines) to `agent-context save <task-slug>` in the task folder. Share the path; no INDEX.md edits.
+- Resume via `agent-context handoff [keywords...]`. Prefer the requested topic;
+  otherwise use the only note or unique closest folder match. Ask by title if ambiguous.
+  Read only the selected note; report no match rather than guessing.
+- Remove only the note you resumed, after completion or a successful replacement.
 - Expensive models never read the repo broadly or write bulk code.
 - One task per session; send paths, not pasted logs.
 - Batch related operations into one script or command instead of many separate tool calls to save tokens.
