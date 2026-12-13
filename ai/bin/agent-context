@@ -3,21 +3,26 @@
 
 Reads one hook event as JSON on stdin and answers in Claude's hook format:
   Stop                       tell the person when the context has grown too large
-  UserPromptSubmit           have the agent leave notes; offer the last session's notes
+  UserPromptSubmit           have the agent leave notes; offer pending handoffs
   PostToolUse(ExitPlanMode)  after plan approval, the agent decides how to delegate
+
+  agent-context handoff [terms...]  search pending notes in this project
+  agent-context save <topic>        save a new handoff from stdin
 
 Thresholds in tokens: AGENT_CONTEXT_WARN (100000), AGENT_CONTEXT_URGENT (150000).
 """
 
 import json
 import os
+import re
+import secrets
+import subprocess
 import sys
-import time
+import tempfile
 from pathlib import Path
 
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "agents/context"
-NOTES = ".agents/handoff/session.md"
-NOTES_SECONDS = 72 * 3600
+HANDOFF = Path(".agents/handoff")
 DELEGATE = (
     "Plan approved. Decide yourself how to carry it out; do not ask the user how. Make small changes "
     "(up to about three files) directly. Otherwise write each independent task as a spec in "
@@ -26,9 +31,83 @@ DELEGATE = (
     "Check results with `ask --verify <spec>` before saying the work is done."
 )
 SAVE = (
-    f"This session's context is large (~{{size}}k tokens). Finish only the current step, write {NOTES} "
-    "(goal, state, decisions, next steps; at most 30 lines), and tell the user to start a new session."
+    "This session's context is large (~{size}k tokens). Finish only the current step. If unfinished, "
+    "pipe a handoff (# title, goal, state, decisions, next steps; at most 30 lines) to "
+    "`agent-context save <task-slug>`. Give the user the saved path and suggest starting a new session."
 )
+
+
+def project_root(cwd):
+    result = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True)
+    return Path(result.stdout.rstrip("\n")) if result.returncode == 0 else cwd
+
+
+def save_handoff(cwd, topic):
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", topic):
+        sys.exit("Use a lowercase task slug, e.g. frontend-login")
+    text = sys.stdin.read().strip()
+    if not text:
+        sys.exit("Empty handoff")
+    root = project_root(cwd)
+    directory = root / HANDOFF
+    if not directory.resolve().is_relative_to(root):
+        sys.exit("Handoff directory outside project")
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{topic}-{secrets.token_hex(6)}.md"
+    # Publish only complete notes, without replacing another writer's file.
+    with tempfile.NamedTemporaryFile(mode="w", dir=directory) as draft:
+        draft.write(f"{text}\n\nFolder: {cwd.relative_to(root)}\n")
+        draft.flush()
+        os.link(draft.name, path)
+    print(os.path.relpath(path, cwd))
+
+
+def handoffs(cwd, terms):
+    root = project_root(cwd)
+    folder = cwd.relative_to(root)
+    # Older hooks wrote session.md under the launch directory, not the git root.
+    for base in (folder, *folder.parents):
+        directory = root / base / HANDOFF
+        if not directory.resolve().is_relative_to(root):
+            continue
+        for path in sorted(directory.glob("*.md")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                text = path.read_text(errors="replace").strip()
+            except FileNotFoundError:  # completed during discovery
+                continue
+            if not text or text.startswith("# Report from "):
+                continue
+            if terms:
+                haystack = f"{path.stem}\n{text}".casefold()
+                if not all(term in haystack for term in terms):
+                    continue
+            first = text.partition("\n")[0]
+            last = text.rpartition("\n")[2]
+            scope = Path(last.removeprefix("Folder: ")) if last.startswith("Folder: ") else base
+            depth = len(scope.parts) if folder.is_relative_to(scope) else 0
+            title = first.lstrip("# ")[:100] if first.startswith("# ") else path.stem
+            yield depth, f"{os.path.relpath(path, cwd)} — {title} [{scope}]"
+
+
+def describe_handoffs(cwd, terms=(), *, hook=False):
+    matches = sorted(handoffs(cwd, terms), key=lambda row: -row[0])
+    if not matches:
+        return "" if hook else "No matching pending handoffs in this project."
+    count = len(matches)
+    unique = count == 1 or matches[0][0] > matches[1][0]
+    lines = [f"Pending handoffs: {count}. Paths relative to current folder."]
+    if hook:
+        lines.append("Only resume if requested. For a named task, search with `agent-context handoff [terms...]`.")
+        if not unique:
+            lines.append("For an ambiguous continuation, ask which task by title before reading a note.")
+    for index, (_, row) in enumerate(matches[:5] if hook else matches):
+        label = "Default for an unspecified continuation: " if unique and index == 0 else ""
+        lines.append(f"- {label}{row}")
+    if hook and count > 5:
+        lines.append("Run `agent-context handoff` for all matches before choosing by topic.")
+    return "\n".join(lines)
 
 
 def threshold(name, fallback):
@@ -88,15 +167,18 @@ def answer(event):
     if name == "Stop":
         if level and (level == 2 or seen.get("told", 0) < level):
             urgency = "Start a new session now" if level == 2 else "Start a new session after this task"
-            out["systemMessage"] = f"Context is ~{size}k tokens. {urgency} (notes go to {NOTES})."
+            out["systemMessage"] = (
+                f"Context is ~{size}k tokens. {urgency}. Save unfinished work with `agent-context save <task-slug>`."
+            )
         seen["told"] = level
     else:
         if level and (level == 2 or seen.get("asked", 0) < level):
             context.append(SAVE.format(size=size))
         seen["asked"] = level
-        notes = Path(event.get("cwd") or ".") / NOTES
-        if not seen.get("started") and notes.is_file() and time.time() - notes.stat().st_mtime < NOTES_SECONDS:
-            context.append(f"A previous session left notes in {NOTES}; read them if this request continues that work.")
+        if not seen.get("started"):
+            pending = describe_handoffs(Path(event.get("cwd") or ".").resolve(), hook=True)
+            if pending:
+                context.append(pending)
         seen["started"] = True
     if context:
         out["hookSpecificOutput"] = {"hookEventName": name, "additionalContext": "\n".join(context)}
@@ -109,6 +191,14 @@ def main():
     if os.environ.get("ASK_PARENT"):  # children live for one task
         return
     try:
+        if sys.argv[1:2] == ["handoff"]:
+            print(describe_handoffs(Path.cwd(), " ".join(sys.argv[2:]).casefold().split()))
+            return
+        if len(sys.argv) == 3 and sys.argv[1] == "save":
+            save_handoff(Path.cwd(), sys.argv[2])
+            return
+        if len(sys.argv) > 1:
+            sys.exit("Usage: agent-context handoff [terms...] | agent-context save <task-slug> < notes.md")
         out = answer(json.load(sys.stdin))
     except (OSError, ValueError, AttributeError) as error:
         sys.exit(f"agent-context: {error}")  # exit 1: reported, never blocks
