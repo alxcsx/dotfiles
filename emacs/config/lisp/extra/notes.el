@@ -28,62 +28,95 @@
 (defvar my/notes-sync-status nil
   "Result of the last Notes sync or check, shown on the dashboard.")
 
-(defun my/notes-sync--set-status (status)
-  "Store STATUS, echo it and redraw the dashboard."
-  (setq my/notes-sync-status
-        (format "%s (%s)" status (format-time-string "%H:%M")))
-  (message "Notes: %s" status)
-  (when (and (get-buffer "*dashboard*") (fboundp 'dashboard-refresh-buffer))
-    (save-window-excursion (dashboard-refresh-buffer))))
+;; The dashboard is loaded before this file and only reads these variables.
+(defvar my/notes-sync-needed nil
+  "Non-nil when the last check or sync says `notes-sync' should be run.")
 
-(defun my/notes-sync--run (args on-exit)
-  "Run `notes-sync' with ARGS, then call ON-EXIT with the exit code and output."
+(defvar my/notes-check-interval 600
+  "Seconds between automatic Notes checks.")
+
+(defvar my/notes-check-timer nil)
+
+(defun my/notes-sync--set-status (status &optional needed)
+  "Store STATUS and NEEDED; redraw the dashboard if either changed."
+  (unless (and (equal status my/notes-sync-status)
+               (eq needed my/notes-sync-needed))
+    (setq my/notes-sync-status status
+          my/notes-sync-needed needed)
+    (when-let* ((buf (and (fboundp 'dashboard-refresh-buffer)
+                          (get-buffer "*dashboard*"))))
+      (let ((pos (with-current-buffer buf (point))))
+        (save-window-excursion (dashboard-refresh-buffer))
+        (dolist (win (get-buffer-window-list "*dashboard*" nil t))
+          (set-window-point win pos))))))
+
+(defun my/notes-sync--run (name args on-exit)
+  "Run `notes-sync' with ARGS in buffer *NAME*, unless already running.
+Call ON-EXIT with the exit code and output when it finishes."
   (let ((bin (or (executable-find "notes-sync")
                  (let ((local (expand-file-name "~/.local/bin/notes-sync")))
                    (and (file-executable-p local) local))))
-        (buf (get-buffer-create "*notes-sync*")))
-    (unless bin
-      (user-error "notes-sync script not found in PATH or ~/.local/bin"))
-    (when (get-buffer-process buf)
-      (user-error "notes-sync is already running"))
-    (with-current-buffer buf (erase-buffer))
-    (make-process
-     :name "notes-sync"
-     :buffer buf
-     :command (cons bin args)
-     :sentinel (lambda (proc _event)
-                 (when (memq (process-status proc) '(exit signal))
-                   (funcall on-exit (process-exit-status proc)
-                            (with-current-buffer buf (buffer-string))))))))
+        (buf (get-buffer-create (format "*%s*" name))))
+    (unless (or (not bin) (get-buffer-process buf))
+      (with-current-buffer buf (erase-buffer))
+      (make-process
+       :name name
+       :buffer buf
+       :noquery t
+       :command (cons bin args)
+       :sentinel (lambda (proc _event)
+                   (when (memq (process-status proc) '(exit signal))
+                     (funcall on-exit (process-exit-status proc)
+                              (with-current-buffer buf (buffer-string)))))))))
 
 (defun my/notes-sync ()
   "Sync `my/notes-directory' with Google Drive asynchronously."
   (interactive)
   (message "Syncing notes...")
   (my/notes-sync--run
-   nil
+   "notes-sync" nil
    (lambda (code _output)
-     (my/notes-sync--set-status
-      (if (zerop code) "synced" "sync failed, see *notes-sync*")))))
+     (if (zerop code)
+         (progn (my/notes-sync--set-status "in sync")
+                (message "Notes synced."))
+       (my/notes-sync--set-status "sync failed, see *notes-sync*" t)
+       (message "notes-sync failed (exit %d); see *notes-sync*" code)))))
 
 (defun my/notes-check ()
-  "Report what differs between `my/notes-directory' and Google Drive."
+  "Compare `my/notes-directory' with Google Drive and update the indicator."
   (interactive)
-  (message "Checking notes...")
-  (my/notes-sync--run
-   '("--check")
-   (lambda (code output)
-     (let ((count (lambda (mark)
-                    (seq-count (lambda (line) (string-prefix-p mark line))
-                               (split-string output "\n")))))
-       (let ((local (funcall count "+ "))
-             (remote (funcall count "- "))
-             (differ (funcall count "* ")))
-         (my/notes-sync--set-status
-          (cond ((zerop code) "up to date")
-                ((zerop (+ local remote differ)) "check failed, see *notes-sync*")
-                (t (format "out of sync: %d only local, %d only on Drive, %d differ"
-                           local remote differ)))))))))
+  (unless (get-buffer-process "*notes-sync*")
+    (my/notes-sync--run
+     "notes-check" '("--check")
+     (lambda (code output)
+       (let ((count (lambda (mark)
+                      (seq-count (lambda (line) (string-prefix-p mark line))
+                                 (split-string output "\n")))))
+         (let ((local (funcall count "+ "))
+               (remote (funcall count "- "))
+               (differ (funcall count "* ")))
+           (cond
+            ((get-buffer-process "*notes-sync*"))
+            ((zerop code) (my/notes-sync--set-status "in sync"))
+            ((zerop (+ local remote differ))
+             (my/notes-sync--set-status "check failed, see *notes-check*"))
+            (t (my/notes-sync--set-status
+                (format "sync needed: %d only local, %d only on Drive, %d differ"
+                        local remote differ)
+                t))))))))))
+
+(defun my/notes-check-after-save ()
+  "Update the indicator shortly after a note is saved."
+  (when (my/notes-file-p buffer-file-name)
+    (run-with-idle-timer 2 nil #'my/notes-check)))
+
+(add-hook 'after-save-hook #'my/notes-check-after-save)
+
+(when (timerp my/notes-check-timer)
+  (cancel-timer my/notes-check-timer))
+(unless noninteractive
+  (setq my/notes-check-timer
+        (run-with-timer 15 my/notes-check-interval #'my/notes-check)))
 
 (defun my/denote-setup-new-note ()
   "Ensure newly created Markdown notes are editable and start with an H1 title."
