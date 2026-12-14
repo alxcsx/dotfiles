@@ -24,26 +24,66 @@
   (make-directory my/notes-directory t)
   (dired my/notes-directory))
 
+;; The dashboard is loaded before this file and only reads this variable.
+(defvar my/notes-sync-status nil
+  "Result of the last Notes sync or check, shown on the dashboard.")
+
+(defun my/notes-sync--set-status (status)
+  "Store STATUS, echo it and redraw the dashboard."
+  (setq my/notes-sync-status
+        (format "%s (%s)" status (format-time-string "%H:%M")))
+  (message "Notes: %s" status)
+  (when (and (get-buffer "*dashboard*") (fboundp 'dashboard-refresh-buffer))
+    (save-window-excursion (dashboard-refresh-buffer))))
+
+(defun my/notes-sync--run (args on-exit)
+  "Run `notes-sync' with ARGS, then call ON-EXIT with the exit code and output."
+  (let ((bin (or (executable-find "notes-sync")
+                 (let ((local (expand-file-name "~/.local/bin/notes-sync")))
+                   (and (file-executable-p local) local))))
+        (buf (get-buffer-create "*notes-sync*")))
+    (unless bin
+      (user-error "notes-sync script not found in PATH or ~/.local/bin"))
+    (when (get-buffer-process buf)
+      (user-error "notes-sync is already running"))
+    (with-current-buffer buf (erase-buffer))
+    (make-process
+     :name "notes-sync"
+     :buffer buf
+     :command (cons bin args)
+     :sentinel (lambda (proc _event)
+                 (when (memq (process-status proc) '(exit signal))
+                   (funcall on-exit (process-exit-status proc)
+                            (with-current-buffer buf (buffer-string))))))))
+
 (defun my/notes-sync ()
-  "Run `notes-sync' asynchronously to sync `my/notes-directory' with Google Drive."
+  "Sync `my/notes-directory' with Google Drive asynchronously."
   (interactive)
-  (if-let* ((bin (or (executable-find "notes-sync")
-                     (let ((local (expand-file-name "~/.local/bin/notes-sync")))
-                       (and (file-executable-p local) local)))))
-      (let ((buf (get-buffer-create "*notes-sync*")))
-        (with-current-buffer buf (erase-buffer))
-        (message "Syncing notes...")
-        (make-process
-         :name "notes-sync"
-         :buffer buf
-         :command (list bin)
-         :sentinel (lambda (proc _event)
-                     (when (eq (process-status proc) 'exit)
-                       (if (zerop (process-exit-status proc))
-                           (message "Notes synced.")
-                         (message "notes-sync failed (exit %d); see *notes-sync*"
-                                  (process-exit-status proc)))))))
-    (user-error "notes-sync script not found in PATH or ~/.local/bin")))
+  (message "Syncing notes...")
+  (my/notes-sync--run
+   nil
+   (lambda (code _output)
+     (my/notes-sync--set-status
+      (if (zerop code) "synced" "sync failed, see *notes-sync*")))))
+
+(defun my/notes-check ()
+  "Report what differs between `my/notes-directory' and Google Drive."
+  (interactive)
+  (message "Checking notes...")
+  (my/notes-sync--run
+   '("--check")
+   (lambda (code output)
+     (let ((count (lambda (mark)
+                    (seq-count (lambda (line) (string-prefix-p mark line))
+                               (split-string output "\n")))))
+       (let ((local (funcall count "+ "))
+             (remote (funcall count "- "))
+             (differ (funcall count "* ")))
+         (my/notes-sync--set-status
+          (cond ((zerop code) "up to date")
+                ((zerop (+ local remote differ)) "check failed, see *notes-sync*")
+                (t (format "out of sync: %d only local, %d only on Drive, %d differ"
+                           local remote differ)))))))))
 
 (defun my/denote-setup-new-note ()
   "Ensure newly created Markdown notes are editable and start with an H1 title."
