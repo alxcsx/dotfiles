@@ -103,7 +103,7 @@ Call ON-EXIT with the exit code and output when it finishes."
             (t (my/notes-sync--set-status
                 (format "sync needed: %d only local, %d only on Drive, %d differ"
                         local remote differ)
-                t))))))))))
+                t)))))))))
 
 (defun my/notes-check-after-save ()
   "Update the indicator shortly after a note is saved."
