@@ -43,5 +43,7 @@ link_file -m "Link noctalia-sync" \
   "$MODULE_DIR/noctalia-state/noctalia-sync" "$HOME/.local/bin/noctalia-sync"
 link_dir_content "$MODULE_DIR/noctalia-state/systemd" "$CONFIG_DIR/systemd/user"
 
+link_dir_content "$MODULE_DIR/environment.d" "$CONFIG_DIR/environment.d"
+
 systemd_reload --user
 systemd_enable --user noctalia-sync.path
