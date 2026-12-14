@@ -3,35 +3,6 @@
 [accessibility]
 ui_scale = 1.05
 
-[idle]
-behavior_order = [ "lock", "screen-off", "lock-and-suspend" ]
-pre_action_fade_seconds = 2.0
-
-    [idle.behavior.lock]
-    action = "lock"
-    command = ""
-    enabled = false
-    locked_timeout = 0.0
-    resume_command = ""
-    timeout = 600.0
-
-    [idle.behavior.lock-and-suspend]
-    action = "lock_and_suspend"
-    command = ""
-    enabled = false
-    locked_timeout = 0.0
-    resume_command = ""
-    timeout = 900.0
-
-    [idle.behavior.screen-off]
-    action = "screen_off"
-    command = ""
-    enabled = true
-    locked_timeout = 0.0
-    resume_command = ""
-    timeout = 900.0
-
-
 [calendar]
 enabled = true
 
@@ -70,6 +41,34 @@ widget_order = [ "desktop-widget-0000000000000001" ]
         bands = 48
         color_2 = "primary"
         show_when_idle = true
+
+[idle]
+behavior_order = [ "lock", "screen-off", "lock-and-suspend" ]
+pre_action_fade_seconds = 2.0
+
+    [idle.behavior.lock]
+    action = "lock"
+    command = ""
+    enabled = false
+    locked_timeout = 0.0
+    resume_command = ""
+    timeout = 600.0
+
+    [idle.behavior.lock-and-suspend]
+    action = "lock_and_suspend"
+    command = ""
+    enabled = false
+    locked_timeout = 0.0
+    resume_command = ""
+    timeout = 900.0
+
+    [idle.behavior.screen-off]
+    action = "screen_off"
+    command = ""
+    enabled = true
+    locked_timeout = 0.0
+    resume_command = ""
+    timeout = 900.0
 
 [lockscreen_widgets]
 enabled = false
@@ -113,7 +112,7 @@ widget_order = [ "lockscreen-login-box@DP-1", "lockscreen-login-box@HDMI-A-1" ]
     [lockscreen_widgets.widget."lockscreen-login-box@HDMI-A-1"]
     box_height = 196.0
     box_width = 810.0
-    cx = 960.0000610351562
+    cx = 960.000061
     cy = 881.5
     output = "HDMI-A-1"
     placement_height = 2560.0
@@ -156,4 +155,3 @@ path = "/home/alexcs/Pictures/Wallpapers/1776911666279633.png"
 
 [wallpaper.monitors.HDMI-A-1]
 path = "/home/alexcs/Pictures/Wallpapers/1776911666279633.png"
-

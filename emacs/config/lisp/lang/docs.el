@@ -220,11 +220,17 @@ Otherwise it is shrunk into an unreadable strip to fit the column."
                       json-md)))
     (browse-url (concat "file://" out))))
 
+(defvar-local my/valign--pending-align nil
+  "Non-nil when `valign-mode' needs to align once the buffer is shown.")
+
 (defun my/valign-shown-window (window)
-  "Realign tables lazily when this buffer is displayed in WINDOW."
+  "Realign visible tables once when this buffer is first displayed in WINDOW."
   (with-current-buffer (window-buffer window)
-    (when (bound-and-true-p valign-mode)
-      (jit-lock-refontify))))
+    (when (and my/valign--pending-align
+               (bound-and-true-p valign-mode))
+      (setq my/valign--pending-align nil)
+      (remove-hook 'window-buffer-change-functions #'my/valign-shown-window t)
+      (jit-lock-refontify (window-start window) (window-end window)))))
 
 (defun my/markdown-view-refresh ()
   "Wrap the tables and then decorate; wrapping first keeps overlays in place."
@@ -235,13 +241,35 @@ Otherwise it is shrunk into an unreadable strip to fit the column."
 (defun my/markdown-view-setup ()
   "Configure read-only Markdown view mode (hide line numbers, decorate blocks, realign tables)."
   (display-line-numbers-mode -1)
+  (setq-local global-hl-line-mode nil)
+  (when (bound-and-true-p hl-line-mode)
+    (hl-line-mode -1))
   (my/markdown-view-refresh)
   (add-hook 'change-major-mode-hook #'my/markdown-unwrap-tables nil t)
   (add-hook 'after-revert-hook #'my/markdown-view-refresh nil t)
-  ;; valign skips buffers that are not on screen; align again once shown.
-  (add-hook 'window-buffer-change-functions #'my/valign-shown-window nil t)
+  ;; valign skips buffers that are not on screen; align visible region once shown.
   (when (bound-and-true-p valign-mode)
-    (valign-reset-buffer)))
+    (if (get-buffer-window (current-buffer) t)
+        (when my/markdown-wrapped-tables
+          (valign-reset-buffer))
+      (setq my/valign--pending-align t)
+      (add-hook 'window-buffer-change-functions #'my/valign-shown-window nil t))))
+
+(defun my/markdown-fast-inline-code-at-pos (orig pos &optional from)
+  "Skip `markdown-match-code' when no backticks surround POS in its text block."
+  (let ((p (or pos (point))))
+    (when (save-match-data
+            (save-excursion
+              (goto-char p)
+              (let* ((beg (or from (save-excursion (markdown-beginning-of-text-block) (point))))
+                     (end (save-excursion (markdown-end-of-text-block) (point)))
+                     (b-start (min end (1+ p)))
+                     (f-start (max beg (1- p))))
+                (and (< beg b-start)
+                     (< f-start end)
+                     (progn (goto-char b-start) (search-backward "`" beg t))
+                     (progn (goto-char f-start) (search-forward "`" end t))))))
+      (funcall orig pos from))))
 
 (use-package markdown-mode
   :mode (("README\\.md\\'" . gfm-view-mode)
@@ -277,6 +305,7 @@ Otherwise it is shrunk into an unreadable strip to fit the column."
   (markdown-fontify-code-blocks-natively t)
   (markdown-hide-urls t)
   :config
+  (advice-add 'markdown-inline-code-at-pos :around #'my/markdown-fast-inline-code-at-pos)
   (advice-add 'markdown-display-inline-images :after #'my/markdown-center-inline-images)
   ;; Compact fixed-pitch tables so they fit cleanly inside olivetti without wrapping
   (set-face-attribute 'markdown-table-face nil
@@ -339,20 +368,21 @@ Otherwise it is shrunk into an unreadable strip to fit the column."
 (defun my/markdown-wrap-tables ()
   "Replace each table of this view buffer with its wrapped form."
   (my/markdown-unwrap-tables)
-  (with-silent-modifications
-    (save-excursion
-      (goto-char (point-min))
-      (while (re-search-forward "^|.*\n|[ \t]*:?-.*\n" nil t)
-        (let ((beg (match-beginning 0)))
-          (while (looking-at "|.*\n") (forward-line))
-          (unless (markdown-code-block-at-pos beg)
-            (let* ((original (buffer-substring-no-properties beg (point)))
-                   (wrapped (my/markdown-wrap-table
-                             original (or (bound-and-true-p olivetti-body-width) 115))))
-              (delete-region beg (point))
-              (insert wrapped)
-              (push (list (copy-marker beg) (point-marker) original wrapped)
-                    my/markdown-wrapped-tables))))))))
+  (when (<= (buffer-size) 100000)
+    (with-silent-modifications
+      (save-excursion
+        (goto-char (point-min))
+        (while (re-search-forward "^|.*\n|[ \t]*:?-.*\n" nil t)
+          (let ((beg (match-beginning 0)))
+            (while (looking-at "|.*\n") (forward-line))
+            (unless (markdown-code-block-at-pos beg)
+              (let* ((original (buffer-substring-no-properties beg (point)))
+                     (wrapped (my/markdown-wrap-table
+                               original (or (bound-and-true-p olivetti-body-width) 115))))
+                (delete-region beg (point))
+                (insert wrapped)
+                (push (list (copy-marker beg) (point-marker) original wrapped)
+                      my/markdown-wrapped-tables)))))))))
 
 (defun my/markdown-unwrap-tables ()
   "Put the original tables back."
@@ -375,14 +405,22 @@ Otherwise it is shrunk into an unreadable strip to fit the column."
   "Return non-nil when valign is not aligning this buffer."
   (not (bound-and-true-p valign-mode)))
 
+(defun my/markdown-maybe-valign ()
+  "Enable `valign-mode' only in reasonably sized buffers that contain a table."
+  (when (and (<= (buffer-size) 100000)
+             (save-excursion
+               (goto-char (point-min))
+               (re-search-forward "^[ \t]*|.*\n[ \t]*|[ \t]*:?-+" nil t)))
+    (valign-mode 1)))
+
 ;; Render tables aligned (composition, no buffer rewriting), pipes as
 ;; full-height bars, and the separator row as a line.
 (use-package valign
-  :hook (markdown-mode . valign-mode)
+  :hook (markdown-mode . my/markdown-maybe-valign)
   :custom
   (valign-fancy-bar t)
-  ;; The 4000 default leaves larger tables (easy once wrapped) as plain `|'.
-  (valign-max-table-size 20000)
+  ;; Keep above the 4000 default for wrapped tables, without stalling on huge ones.
+  (valign-max-table-size 8000)
   :config
   ;; Upstream only accepts a separator when `-' or `:' directly follows the
   ;; bar, so the common `| :--- | :--- |' style gets no alignment at all.

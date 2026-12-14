@@ -208,16 +208,20 @@
     map)
   "Keymap for the mode-line buffer name.")
 
+(defvar my/ui--window-indicator-active nil)
+(defvar my/ui--window-indicator-inactive nil)
+
 (defun my/ui-window-indicator ()
-  "Return a circle indicating if the window is active."
-  (let* ((active (mode-line-window-selected-p))
-         (color (if active 'font-lock-keyword-face 'shadow))
-         (icon (ignore-errors
-                 (if active
-                     (nerd-icons-faicon "nf-fa-circle")
-                   (nerd-icons-faicon "nf-fa-circle_o")))))
-    (propertize (concat (or icon (if active "◉" "○")) " ")
-                'face color)))
+  "Return a cached circle indicating if the window is active."
+  (if (mode-line-window-selected-p)
+      (or my/ui--window-indicator-active
+          (let ((icon (ignore-errors (nerd-icons-faicon "nf-fa-circle"))))
+            (setq my/ui--window-indicator-active
+                  (propertize (concat (or icon "◉") " ") 'face 'font-lock-keyword-face))))
+    (or my/ui--window-indicator-inactive
+        (let ((icon (ignore-errors (nerd-icons-faicon "nf-fa-circle_o"))))
+          (setq my/ui--window-indicator-inactive
+                (propertize (concat (or icon "○") " ") 'face 'shadow))))))
 
 (defun my/ui-open-buffer-list (event)
   "Open a buffer list from the mode line."
@@ -282,18 +286,26 @@
                  (propertize (format "%s:%d" lines chars) 'face 'font-lock-keyword-face))
              (propertize "%l:%c" 'face 'my/ui-faded-face)))))
 
+(defvar my/modeline--git-icon nil)
+
+(defun my/modeline-git-icon ()
+  "Return cached git branch icon for the mode-line."
+  (or my/modeline--git-icon
+      (setq my/modeline--git-icon
+            (propertize (concat (or (and (fboundp 'nerd-icons-octicon)
+                                         (ignore-errors (nerd-icons-octicon "nf-oct-git_branch")))
+                                    "")
+                                " ")
+                        'face 'my/ui-faded-face))))
+
 (defvar my/modeline-right
   `(" "
     (:eval (when defining-kbd-macro
              (propertize "⏺ REC  " 'face '(:inherit warning :weight bold))))
     (:eval (when (and vc-mode (stringp vc-mode))
              (let ((branch (replace-regexp-in-string "^[ -]*[A-Za-z]+[-:]" "" (substring-no-properties vc-mode))))
-                (concat (propertize (if (fboundp 'nerd-icons-octicon)
-                                        (nerd-icons-octicon "nf-oct-git_branch")
-                                      "")
-                                    'face 'my/ui-faded-face)
-                        " "
-                        (propertize branch 'face 'my/ui-faded-face)))))
+               (concat (my/modeline-git-icon)
+                       (propertize branch 'face 'my/ui-faded-face)))))
     " "))
 
 (setq-default mode-line-format

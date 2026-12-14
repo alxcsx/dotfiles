@@ -373,18 +373,38 @@ function statusIcon(status, t) {
   return div().size(STATUS_DOT_SIZE).rounded(STATUS_DOT_SIZE / 2).bg(t[status]);
 }
 
-function closeTabButton(id, color, hoverColor) {
+function settleTabButton(id, color, hoverColor) {
+  return div()
+    .id(`settle-${id}`)
+    .flex_none()
+    .text_color(color)
+    .hover((s) => s.text_color(hoverColor))
+    .accessibility_label("Settle tab")
+    .tooltip("Settle tab (hide while keeping running)")
+    .on_mouse_down("left", stopMouseDown)
+    .on_click((_event, cx) => {
+      cx.stop_propagation();
+      run("tab.settle", { id });
+    })
+    .child(svg("mods/tabs/win-min.svg").size(TAB_ACTION_ICON_SIZE));
+}
+
+function closeTabButton(id, terminal, color, hoverColor) {
   return div()
     .id(`close-${id}`)
     .flex_none()
     .text_color(color)
     .hover((s) => s.text_color(hoverColor))
     .accessibility_label("Close tab")
-    .tooltip("Close tab")
+    .tooltip(terminal ? "Close tab (Shift+click: kill with sub-agents)" : "Close tab")
     .on_mouse_down("left", stopMouseDown)
-    .on_click((_event, cx) => {
+    .on_click((event, cx) => {
       cx.stop_propagation();
-      run("tab.close", { id });
+      if (event.modifiers?.shift && terminal) {
+        run("terminal.kill", { terminal });
+      } else {
+        run("tab.close", { id });
+      }
     })
     .child(svg("mods/pane/close.svg").size(TAB_ACTION_ICON_SIZE));
 }
@@ -543,6 +563,10 @@ export default class Tabs extends View {
         if (event.click_count === 2) run("tab.rename", { id: tab.id });
       })
       .on_mouse_up("left", () => this.finishTabDrag(tab.id, index, tabs))
+      .on_mouse_down("middle", (_event, cx) => {
+        cx.stop_propagation();
+        run("tab.close", { id: tab.id });
+      })
       .on_mouse_down("right", (_event, cx) => {
         cx.stop_propagation();
         openOverlay({
@@ -558,7 +582,8 @@ export default class Tabs extends View {
         svg("mods/pane/unzoom.svg").size(TAB_ACTION_ICON_SIZE).flex_none().text_color(t.accent),
       ))
       .when(!squeeze && hasStatus, (el) => el.child(statusIcon(tab.status, t)))
-      .when(tab.active && !squeeze, (el) => el.child(closeTabButton(tab.id, closeInk ?? t.dim, ink)));
+      .when(tab.active && !squeeze, (el) => el.child(settleTabButton(tab.id, closeInk ?? t.dim, ink)))
+      .when(tab.active && !squeeze, (el) => el.child(closeTabButton(tab.id, lead?.terminal ?? null, closeInk ?? t.dim, ink)));
   }
 
   tabSlot(tab, index, state) {
@@ -645,7 +670,7 @@ export default class Tabs extends View {
   render(cx) {
     const t = theme();
     const space = spaces().find((space) => space.active);
-    const tabs = space?.tabs ?? [];
+    const tabs = (space?.tabs ?? []).filter((tab) => !tab.settled || tab.active);
     const active = tabs.findIndex((tab) => tab.active);
     const selected = tabs[active]?.id;
     const allPanes = panes();
