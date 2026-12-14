@@ -271,6 +271,18 @@ Otherwise it is shrunk into an unreadable strip to fit the column."
                      (progn (goto-char f-start) (search-forward "`" end t))))))
       (funcall orig pos from))))
 
+(defun scratch-md (&optional new)
+  "Switch to the *scratch-md* buffer in `gfm-mode', creating it if needed.
+With prefix argument NEW, always create another one."
+  (interactive "P")
+  (let ((buf (if new
+                 (generate-new-buffer "*scratch-md*")
+               (get-buffer-create "*scratch-md*"))))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'gfm-mode)
+        (gfm-mode)))
+    (pop-to-buffer-same-window buf)))
+
 (use-package markdown-mode
   :mode (("README\\.md\\'" . gfm-view-mode)
          ("\\.md\\'"       . gfm-view-mode)
