@@ -27,23 +27,22 @@
           title))
       (file-name-nondirectory file))))
 
-(defun my/dashboard--insert-sync-buttons ()
-  "Insert the Notes sync and check buttons, followed by the last result."
-  (insert "    ")
-  (dolist (spec '(("[Sync now]" . my/notes-sync)
-                   ("[Check]" . my/notes-check)))
-    (let ((command (cdr spec)))
-      (widget-create 'item
-        :tag (car spec)
-        :action (lambda (&rest _) (call-interactively command))
-        :mouse-face 'highlight
-        :button-prefix ""
-        :button-suffix ""
-        :format "%[%t%]"))
-    (insert "  "))
+(defun my/dashboard--insert-sync-status ()
+  "Insert the Notes sync indicator, with a sync button when one is needed."
   (when (bound-and-true-p my/notes-sync-status)
-    (insert (propertize my/notes-sync-status 'face 'shadow)))
-  (insert "\n"))
+    (let ((needed (bound-and-true-p my/notes-sync-needed)))
+      (insert "    "
+              (propertize my/notes-sync-status 'face (if needed 'warning 'shadow)))
+      (when needed
+        (insert "  ")
+        (widget-create 'item
+          :tag "[Sync now]"
+          :action (lambda (&rest _) (call-interactively #'my/notes-sync))
+          :mouse-face 'highlight
+          :button-prefix ""
+          :button-suffix ""
+          :format "%[%t%]"))
+      (insert "\n"))))
 
 (defun my/dashboard-insert-notes (list-size)
   "Insert a Notes section with up to LIST-SIZE recently modified notes."
@@ -56,7 +55,7 @@
     (when (fboundp 'dashboard-insert-shortcut)
       (dashboard-insert-shortcut 'notes "n" "Notes:"))
     (insert "\n")
-    (my/dashboard--insert-sync-buttons)
+    (my/dashboard--insert-sync-status)
     (if notes
       (dolist (file notes)
         (insert "    ")
