@@ -21,6 +21,7 @@ fi
 link_dir_content "$MODULE_DIR/hypr" "$CONFIG_DIR/hypr"
 link_dir_content "$MODULE_DIR/noctalia" "$CONFIG_DIR/noctalia"
 link_dir_content "$MODULE_DIR/satty" "$CONFIG_DIR/satty"
+link_dir_content "$MODULE_DIR/fontconfig" "$CONFIG_DIR/fontconfig"
 
 # Machine-specific overrides (monitors, workspaces) — hosts/<hostname>/hypr/
 HOST_DIR="$MODULE_DIR/hosts/$(uname -n)"

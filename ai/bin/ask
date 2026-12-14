@@ -11,6 +11,7 @@
   ask --ls                         your live children
   ask --wait [child]               wait until your children (or one child) stop working
   ask --done <child>|--all         close children
+  ask --prune                      close done/idle children and remove finished terminals
   ask --pending                    permission requests addressed to you
   ask --allow|--deny <req-id> [reason...]
   ask --verify <spec.json> [dir]   run the spec's accept[] commands
@@ -102,11 +103,52 @@ def project_key(directory="."):
     return hashlib.sha1((common or project_root(directory)).encode()).hexdigest()[:10]
 
 
+def delegated_tasks(own_only=True, include_all=False):
+    own = me() if own_only else os.environ.get("HC_TERMINAL_ID")
+    args = ["ls", "--json", "--label", "ask=1"]
+    if include_all:
+        args.insert(1, "--all")
+    listed = json.loads(hc(*args))["terminals"]
+    found = [terminal(t["address"]) for t in listed if "/" not in t["address"]]
+    return [t for t in found if t and (not own or t.get("parent") == own)]
+
+
 def children():
-    own = me()
-    listed = json.loads(hc("ls", "--json", "--label", "ask=1"))["terminals"]
-    found = [terminal(t["address"]) for t in listed]
-    return [t for t in found if t and t.get("parent") == own]
+    return delegated_tasks(own_only=True)
+
+
+def task_state(t):
+    return (t.get("status") or {}).get("state") or t.get("state") or ""
+
+
+def close_tasks(targets):
+    if not targets:
+        print("no matching children")
+        return
+    for t in targets:
+        log("done", t["name"], "closed", **({"turns": t.get("turn")} if t.get("turn") is not None else {}))
+        hc("kill", t["address"])
+        print(f"closed {t['name']}")
+
+
+def prune_tasks():
+    own = os.environ.get("HC_TERMINAL_ID")
+    live = delegated_tasks(own_only=bool(own))
+    done_live = [t for t in live if task_state(t) not in ("working", "blocked")]
+    closed = 0
+    for t in done_live:
+        log("done", t["name"], "pruned", **({"turns": t.get("turn")} if t.get("turn") is not None else {}))
+        hc("kill", t["address"])
+        print(f"closed {t['name']}")
+        closed += 1
+    live_addrs = {t["address"] for t in live}
+    for t in delegated_tasks(own_only=bool(own), include_all=True):
+        if t["address"] not in live_addrs and task_state(t) not in ("working", "blocked", "running"):
+            if run(HC, "rm", t["address"]).returncode == 0:
+                print(f"removed {t['name']}")
+                closed += 1
+    if not closed:
+        print("no done children")
 
 
 def own_child(ref):
@@ -612,7 +654,18 @@ def spawn(target, args, effort, sudo, keep, sandbox):
         "keep": "1" if keep else "0",
         "where": f"{Path(root).name} / {role}",
     }
-    command = [HC, "run", "--bg", "--rm", "--name", name, "--parent", own, "--cwd", os.getcwd()]
+    command = [
+        HC,
+        "run",
+        "--bg",
+        "--keep" if keep else "--rm",
+        "--name",
+        name,
+        "--parent",
+        own,
+        "--cwd",
+        os.getcwd(),
+    ]
     for key, value in labels.items():
         if value:
             command += ["--label", f"{key}={value}"]
@@ -740,10 +793,15 @@ def main(argv):
                 print(done.stdout.strip())
             return
         if flag == "--done" and rest:
-            for t in children() if rest[0] == "--all" else [own_child(rest[0])]:
-                log("done", t["name"], "closed", **({"turns": t.get("turn")} if t.get("turn") is not None else {}))
-                hc("kill", t["address"])
-                print(f"closed {t['name']}")
+            targets = (
+                delegated_tasks(own_only=bool(os.environ.get("HC_TERMINAL_ID")))
+                if rest[0] == "--all"
+                else [own_child(rest[0])]
+            )
+            close_tasks(targets)
+            return
+        if flag == "--prune":
+            prune_tasks()
             return
         if flag == "--pending":
             return pending()

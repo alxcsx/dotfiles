@@ -134,7 +134,7 @@ function card(agent, task, t) {
     .when(Boolean(detail), (element) => element.child(cardDetail(detail, t)));
 }
 
-function statusHeader(status, label, count, t) {
+function statusHeader(status, label, count, t, onCloseAll) {
   const dot = div()
     .size(LAYOUT.statusDot)
     .flex_none()
@@ -156,6 +156,24 @@ function statusHeader(status, label, count, t) {
     .text_size(TYPE.header)
     .text_color(t.foreground)
     .child(String(count));
+  const closeAll = onCloseAll && count > 0
+    ? div()
+      .id(`strip-close-${status}`)
+      .flex_none()
+      .px(LAYOUT.badgePadding)
+      .rounded(4)
+      .bg(t.raised)
+      .text_size(TYPE.header)
+      .text_color(t.muted)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .cursor_pointer()
+      .tooltip(`Close all ${label.toLowerCase()} agents`)
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        onCloseAll();
+      })
+      .child("×")
+    : null;
 
   return h_flex()
     .h(LAYOUT.headerHeight)
@@ -164,6 +182,7 @@ function statusHeader(status, label, count, t) {
     .items_center()
     .child(dot)
     .child(title)
+    .when(Boolean(closeAll), (el) => el.child(closeAll))
     .child(badge);
 }
 
@@ -179,6 +198,11 @@ function moreAgents(count, t) {
 function column(status, label, group, tasks, t) {
   const visible = group.slice(0, LIMIT);
   const hiddenCount = group.length - visible.length;
+  const onCloseAll = status === "done"
+    ? () => {
+      for (const agent of group) run("terminal.kill", { terminal: agent.address });
+    }
+    : null;
 
   return v_flex()
     .flex_1()
@@ -189,7 +213,7 @@ function column(status, label, group, tasks, t) {
     .rounded(8)
     .border_1()
     .border_color(t.border)
-    .child(statusHeader(status, label, group.length, t))
+    .child(statusHeader(status, label, group.length, t, onCloseAll))
     .children(visible.map((agent) => card(agent, tasks.get(agent.address), t)))
     .when(hiddenCount > 0, (element) => element.child(moreAgents(hiddenCount, t)));
 }
@@ -206,6 +230,7 @@ export default class AgentsStrip extends View {
     this.seen = null;
     this.tasks = new Map();
     this.polling = false;
+    this.lastAgentsSig = null;
     if (checking()) return;
     cx.timer.every(10000, (cx) => this.poll(cx));
     this.poll(cx);
@@ -241,9 +266,15 @@ export default class AgentsStrip extends View {
     this.seen = permissions.map((permission) => permission.id);
   }
 
-  render() {
+  render(cx) {
     const t = theme();
-    const groups = groupAgents(agents());
+    const list = agents();
+    if (!checking()) {
+      const sig = list.map((a) => `${a.address}:${a.status}:${a.seq}`).join(",");
+      if (this.lastAgentsSig !== null && this.lastAgentsSig !== sig) this.poll(cx);
+      this.lastAgentsSig = sig;
+    }
+    const groups = groupAgents(list);
     const columns = COLUMNS.map(([status, label]) =>
       column(status, label, groups[status], this.tasks, t)
     );
