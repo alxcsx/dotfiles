@@ -27,6 +27,24 @@
           title))
       (file-name-nondirectory file))))
 
+(defun my/dashboard--insert-sync-buttons ()
+  "Insert the Notes sync and check buttons, followed by the last result."
+  (insert "    ")
+  (dolist (spec '(("[Sync now]" . my/notes-sync)
+                   ("[Check]" . my/notes-check)))
+    (let ((command (cdr spec)))
+      (widget-create 'item
+        :tag (car spec)
+        :action (lambda (&rest _) (call-interactively command))
+        :mouse-face 'highlight
+        :button-prefix ""
+        :button-suffix ""
+        :format "%[%t%]"))
+    (insert "  "))
+  (when (bound-and-true-p my/notes-sync-status)
+    (insert (propertize my/notes-sync-status 'face 'shadow)))
+  (insert "\n"))
+
 (defun my/dashboard-insert-notes (list-size)
   "Insert a Notes section with up to LIST-SIZE recently modified notes."
   (let ((notes (my/dashboard--recent-notes list-size))
@@ -38,6 +56,7 @@
     (when (fboundp 'dashboard-insert-shortcut)
       (dashboard-insert-shortcut 'notes "n" "Notes:"))
     (insert "\n")
+    (my/dashboard--insert-sync-buttons)
     (if notes
       (dolist (file notes)
         (insert "    ")
