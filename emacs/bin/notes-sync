@@ -6,6 +6,9 @@
 #
 # Subsequent runs (manual, Emacs `C-c n S`, or systemd timer):
 #   notes-sync
+#
+# Show what is out of sync:
+#   notes-sync --check
 set -euo pipefail
 
 NOTES_DIR="${NOTES_DIR:-$HOME/Notes}"
@@ -16,6 +19,21 @@ command -v rclone >/dev/null 2>&1 || {
   echo "notes-sync: rclone not installed" >&2
   exit 2
 }
+
+EXCLUDES=(
+  --exclude '.DS_Store'
+  --exclude '.obsidian/workspace*.json'
+  --exclude '#*#'
+  --exclude '.#*'
+  --exclude '*~'
+  --exclude '.Trash/**'
+)
+
+# --check: compare only, change nothing. Prints "+ file" (only local),
+# "- file" (only remote), "* file" (differs); exits 1 if there are differences.
+if [[ "${1:-}" == "--check" ]]; then
+  exec rclone check "$NOTES_DIR" "$NOTES_REMOTE" --combined - "${EXCLUDES[@]}"
+fi
 
 mkdir -p "$NOTES_DIR"
 rclone mkdir "$NOTES_REMOTE"
@@ -32,10 +50,5 @@ rclone bisync "$NOTES_DIR" "$NOTES_REMOTE" \
   --conflict-loser num \
   --resilient \
   --recover \
-  --exclude '.DS_Store' \
-  --exclude '.obsidian/workspace*.json' \
-  --exclude '#*#' \
-  --exclude '.#*' \
-  --exclude '*~' \
-  --exclude '.Trash/**' \
+  "${EXCLUDES[@]}" \
   "$@"
