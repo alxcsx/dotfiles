@@ -4,7 +4,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, run, notify, checking, props, openOverlay, closeOverlay, setBadge, shared, setShared, theme, window, layout } from "herdr";
+import { agents, exec, run, notify, checking, props, openOverlay, closeOverlay, setBadge, shared, setShared, theme, window, layout } from "herdr";
 
 const EMPTY = { usage: { rows: [], economy: "unknown" }, tasks: [], waiting: [], permissions: [], history: [] };
 const SIZES = {
@@ -97,12 +97,26 @@ export default class AgentBoard extends View {
     this.commandError = "";
     this.loading = false;
     this.seen = null;
+    this.lastAgentsSig = null;
     if (checking()) return;
     cx.timer.every(5000, (cx) => {
       if (this.docked) this.refreshDock(cx);
       else if (window()?.visible) this.refresh(cx);
     });
     if (!this.docked) this.refresh(cx, false);
+  }
+
+  syncAgents(cx) {
+    if (checking()) return;
+    const sig = agents().map((a) => `${a.address}:${a.status}:${a.seq}`).join(",");
+    if (this.lastAgentsSig !== null && this.lastAgentsSig !== sig) {
+      if (this.docked) {
+        if (window()?.visible && shown(layout(), "board")) this.refresh(cx, false);
+      } else if (window()?.visible) {
+        this.refresh(cx, false);
+      }
+    }
+    this.lastAgentsSig = sig;
   }
 
   refreshDock(cx, repaint = true) {
@@ -249,7 +263,7 @@ export default class AgentBoard extends View {
       .children(buttons);
   }
 
-  sectionHeader(key, title, trailing, foldable, folded) {
+  sectionHeader(key, title, trailing, foldable, folded, actions = []) {
     const t = theme();
     return h_flex()
       .id(key)
@@ -274,6 +288,7 @@ export default class AgentBoard extends View {
         .text_size(12)
         .text_color(t.muted)
         .child(title))
+      .children(actions)
       .when(Boolean(trailing), (el) => el.child(div()
         .flex_none()
         .text_size(SIZES.pillText)
@@ -281,14 +296,14 @@ export default class AgentBoard extends View {
         .child(trailing)));
   }
 
-  section(title, trailing, cards, foldable = false) {
+  section(title, trailing, cards, foldable = false, actions = []) {
     // Folded card builders stay lazy so closed sections do no render work.
     const key = `agent-board.fold.${title}`;
     const folded = foldable && shared(key) === true;
     return v_flex()
       .flex_none()
       .gap(4)
-      .child(this.sectionHeader(key, title, trailing, foldable, folded))
+      .child(this.sectionHeader(key, title, trailing, foldable, folded, actions))
       .when(!folded, (el) => el.children(cards()));
   }
 
@@ -442,7 +457,10 @@ export default class AgentBoard extends View {
             `stop-${task.address}`,
             "Stop",
             false,
-            (_e, cx) => this.command("hc", ["kill", task.address], cx),
+            (_e, cx) => {
+              run("terminal.kill", { terminal: task.address });
+              this.refresh(cx, false);
+            },
           ),
         ],
       );
@@ -609,6 +627,19 @@ export default class AgentBoard extends View {
     const permissions = this.permissionCards(data);
     const focusAgent = (address) => (_e, _cx) => run("agent.focus", { terminal: address });
     const waiting = this.waitingCards(data, focusAgent);
+    const taskActions = [];
+    if (data.tasks.some((task) => task.state !== "working" && task.state !== "blocked")) {
+      taskActions.push(this.button("tasks-close-done", "Close done", false, (_e, cx) => {
+        cx.stop_propagation();
+        this.command("ask", ["--prune"], cx);
+      }));
+    }
+    if (data.tasks.length > 0) {
+      taskActions.push(this.button("tasks-stop-all", "Stop all", false, (_e, cx) => {
+        cx.stop_propagation();
+        this.command("ask", ["--done", "--all"], cx);
+      }));
+    }
     return v_flex()
       .id("agent-board-body")
       .flex_1()
@@ -628,6 +659,7 @@ export default class AgentBoard extends View {
           String(data.tasks.length),
           () => this.taskCards(data, focusAgent),
           true,
+          taskActions,
         ))
         .child(this.section(
           "Usage",
@@ -656,6 +688,7 @@ export default class AgentBoard extends View {
   render(cx) {
     if (this.entry) return this.renderEntry();
     if (this.docked && !checking()) this.refreshDock(cx, false);
+    this.syncAgents(cx);
     const t = theme();
     const now = Date.now() / 1000;
     return v_flex()
