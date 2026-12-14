@@ -84,6 +84,20 @@
 (with-eval-after-load 'markdown-mode
   (keymap-set markdown-mode-map "C-c C-x C-b" #'markdown-toggle-gfm-checkbox))
 
+(defun my/notes-from-buffer (title keywords)
+  "Create a Denote note with TITLE and KEYWORDS from the current buffer.
+Use the active region instead of the whole buffer, if there is one."
+  (interactive
+   (progn (require 'denote)
+          (list (denote-title-prompt) (denote-keywords-prompt))))
+  (let ((text (if (use-region-p)
+                  (buffer-substring-no-properties (region-beginning) (region-end))
+                (buffer-substring-no-properties (point-min) (point-max)))))
+    (denote title keywords)
+    (goto-char (point-max))
+    (insert text)
+    (save-buffer)))
+
 (use-package denote
   :hook
   ((dired-mode . denote-dired-mode)
@@ -91,6 +105,7 @@
   :bind
   (("C-c n n" . denote)
    ("C-c n t" . denote-template)
+   ("C-c n w" . my/notes-from-buffer)
    ("C-c n o" . denote-open-or-create)
    ("C-c n l" . denote-link-or-create)
    ("C-c n b" . denote-backlinks)
