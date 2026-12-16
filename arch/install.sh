@@ -22,6 +22,7 @@ link_dir_content "$MODULE_DIR/hypr" "$CONFIG_DIR/hypr"
 link_dir_content "$MODULE_DIR/noctalia" "$CONFIG_DIR/noctalia"
 link_dir_content "$MODULE_DIR/satty" "$CONFIG_DIR/satty"
 link_dir_content "$MODULE_DIR/fontconfig" "$CONFIG_DIR/fontconfig"
+link_dir_content "$MODULE_DIR/mpv" "$CONFIG_DIR/mpv"
 
 # Machine-specific overrides (monitors, workspaces) — hosts/<hostname>/hypr/
 HOST_DIR="$MODULE_DIR/hosts/$(uname -n)"
@@ -44,6 +45,32 @@ link_file -m "Link noctalia-sync" \
 link_dir_content "$MODULE_DIR/noctalia-state/systemd" "$CONFIG_DIR/systemd/user"
 
 link_dir_content "$MODULE_DIR/environment.d" "$CONFIG_DIR/environment.d"
+
+VIDEO_MIMES=(
+  video/mp4
+  video/x-matroska
+  video/mkv
+  video/webm
+  video/x-msvideo
+  video/avi
+  video/quicktime
+  video/mpeg
+  video/x-mpeg2
+  video/x-mpeg3
+  video/x-m4v
+  video/ogg
+  video/x-theora
+  video/x-theora+ogg
+  video/x-flv
+  video/x-ms-wmv
+  video/mp2t
+  video/3gpp
+  video/3gpp2
+  application/x-matroska
+)
+step --run-if 'command -v xdg-mime >/dev/null 2>&1 && [ -f /usr/share/applications/mpv.desktop ]' \
+  "Set mpv as default video player" \
+  xdg-mime default mpv.desktop "${VIDEO_MIMES[@]}"
 
 systemd_reload --user
 systemd_enable --user noctalia-sync.path
