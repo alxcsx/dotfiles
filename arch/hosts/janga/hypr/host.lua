@@ -18,6 +18,8 @@ return {
             mode     = "2560x1440@180",
             position = "1080x0",
             scale    = 1,
+            bitdepth = 10,
+            vrr      = 2, -- fullscreen-only Adaptive Sync (VRR)
         },
     },
 }

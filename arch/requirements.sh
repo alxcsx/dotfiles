@@ -23,9 +23,15 @@ require_pkgs \
   wl-clipboard \
   satty \
   playerctl \
+  mpv \
+  mpv-mpris \
+  yt-dlp \
   gnome-keyring \
   glib2 \
   nemo \
+  adw-gtk-theme \
   dunst \
+  networkmanager-l2tp \
+  strongswan \
   aur:noctalia-git \
   aur:zen-browser-bin
