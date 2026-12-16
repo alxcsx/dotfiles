@@ -42,6 +42,13 @@ done
 
 link_file -m "Symlink Custom Modules Dir" "$ZSH_SRC/modules" "$MODULES_LINK"
 
+BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
+step "Create local bin and mount directories" mkdir -p "$BIN_DIR" "$HOME/mnt"
+step --skip-if '[ -x "$ZSH_SRC/bin/mntssh" ]' \
+  "Make mntssh executable" \
+  chmod +x "$ZSH_SRC/bin/mntssh"
+link_file "$ZSH_SRC/bin/mntssh" "$BIN_DIR/mntssh"
+
 step -b \
   --skip-if '[[ "$SHELL" == *"/zsh" ]]' \
   "Set ZSH as default shell" \

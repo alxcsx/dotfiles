@@ -96,7 +96,9 @@ install)
       export DOT_CURRENT_MODULE="$module"
       export DOT_STEP_COUNT=0
       printfln "${BLUE}[i]${NC} Verifying Module Requirements:"
+      # shellcheck source=/dev/null
       [[ -f "$MODULE_DIR/requirements.sh" ]] && source "$MODULE_DIR/requirements.sh"
+      # shellcheck source=/dev/null
       if source "$MODULE_DIR/install.sh" && [[ "$DOT_DRY_RUN" == "0" ]]; then
         update_state "$module" installed "$(get_git_hash)"
       fi
