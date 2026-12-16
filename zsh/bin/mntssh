@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# mntssh — mount/unmount remote SSH directories under ~/mnt/<host> via sshfs.
+# Shared across Arch Linux and macOS.
+
+set -euo pipefail
+
+MNT_BASE="${MNTSSH_DIR:-$HOME/mnt}"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  mntssh <user@host[:path]> [--ro | --rw]   Mount remote dir at ~/mnt/<host> (default: --ro)
+  mntssh -u | --umount <host|user@host|dir>  Unmount ~/mnt/<host> (or given path)
+  mntssh -l | --list                         List active mounts under ~/mnt
+  mntssh -h | --help                         Show this help
+EOF
+}
+
+is_mounted() {
+  local dir="$1"
+  if [[ "$(uname -s)" == "Linux" ]] && command -v mountpoint >/dev/null 2>&1; then
+    mountpoint -q "$dir"
+  else
+    grep -Fq " on $dir " < <(mount)
+  fi
+}
+
+do_umount() {
+  local dir="$1"
+  if ! is_mounted "$dir"; then
+    echo "mntssh: not mounted: $dir"
+    return 0
+  fi
+
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    umount "$dir" || diskutil unmount "$dir"
+  elif command -v fusermount3 >/dev/null 2>&1; then
+    fusermount3 -u "$dir"
+  elif command -v fusermount >/dev/null 2>&1; then
+    fusermount -u "$dir"
+  else
+    umount "$dir"
+  fi
+  echo "Unmounted $dir"
+}
+
+resolve_mount_dir() {
+  local arg="$1"
+  if [[ -d "$arg" ]]; then
+    (cd "$arg" && pwd -P)
+    return
+  fi
+  local host="${arg#*@}"
+  host="${host%%:*}"
+  printf '%s/%s\n' "$MNT_BASE" "$host"
+}
+
+list_mounts() {
+  if [[ ! -d "$MNT_BASE" ]]; then
+    echo "No mounts under $MNT_BASE"
+    return 0
+  fi
+  local found=0
+  for d in "$MNT_BASE"/*; do
+    [[ -d "$d" ]] || continue
+    if is_mounted "$d"; then
+      echo "$d"
+      found=1
+    fi
+  done
+  if [[ "$found" -eq 0 ]]; then
+    echo "No active mounts under $MNT_BASE"
+  fi
+}
+
+main() {
+  if [[ $# -eq 0 ]]; then
+    usage
+    exit 1
+  fi
+
+  local action="mount"
+  local mode="ro"
+  local target=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      -l|--list)
+        action="list"
+        shift
+        ;;
+      -u|--umount|--unmount)
+        action="umount"
+        shift
+        if [[ $# -gt 0 && -z "$target" ]]; then
+          target="$1"
+          shift
+        fi
+        ;;
+      --ro)
+        mode="ro"
+        shift
+        ;;
+      --rw)
+        mode="rw"
+        shift
+        ;;
+      -*)
+        echo "mntssh: unknown option: $1" >&2
+        usage >&2
+        exit 1
+        ;;
+      *)
+        if [[ -z "$target" ]]; then
+          target="$1"
+        else
+          echo "mntssh: unexpected argument: $1" >&2
+          exit 1
+        fi
+        shift
+        ;;
+    esac
+  done
+
+  if [[ "$action" == "list" ]]; then
+    list_mounts
+    exit 0
+  fi
+
+  if [[ -z "$target" ]]; then
+    echo "mntssh: missing target" >&2
+    usage >&2
+    exit 1
+  fi
+
+  if [[ "$action" == "umount" ]]; then
+    do_umount "$(resolve_mount_dir "$target")"
+    exit 0
+  fi
+
+  if ! command -v sshfs >/dev/null 2>&1; then
+    echo "mntssh: sshfs not found." >&2
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+      echo "  Install macFUSE + sshfs (e.g. brew install --cask macfuse && brew install gromgit/fuse/sshfs-mac)" >&2
+    else
+      echo "  Install sshfs (e.g. sudo pacman -S sshfs)" >&2
+    fi
+    exit 1
+  fi
+
+  local remote="$target"
+  if [[ "$remote" != *:* ]]; then
+    remote="${remote}:"
+  fi
+
+  local host="${target#*@}"
+  host="${host%%:*}"
+  local mount_dir="$MNT_BASE/$host"
+
+  mkdir -p "$mount_dir"
+
+  if is_mounted "$mount_dir"; then
+    echo "mntssh: remounting $mount_dir ($mode)..."
+    do_umount "$mount_dir"
+  fi
+
+  local -a opts=(
+    -o reconnect
+    -o ServerAliveInterval=15
+    -o ServerAliveCountMax=3
+    -o follow_symlinks
+  )
+  if [[ "$mode" == "ro" ]]; then
+    opts+=(-o ro)
+  fi
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    opts+=(-o "volname=$host")
+  fi
+
+  sshfs "$remote" "$mount_dir" "${opts[@]}"
+  echo "Mounted $remote -> $mount_dir ($mode)"
+}
+
+main "$@"

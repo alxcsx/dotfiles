@@ -15,7 +15,10 @@ require_pkgs \
   btop \
   fzf \
   fd \
-  zoxide
+  zoxide \
+  arch:sshfs \
+  macos:cask:macfuse \
+  macos:gromgit/fuse/sshfs-mac
 
 if ! (command -v pacman >/dev/null 2>&1 && pacman -Qq starship >/dev/null 2>&1); then
   step "Install or update starship" run_remote_script https://starship.rs/install.sh -y
