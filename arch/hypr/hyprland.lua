@@ -10,7 +10,7 @@ local c = require("constants")
 hl.on("hyprland.start", function ()
     hl.exec_cmd("dbus-update-activation-environment --systemd --all")
     hl.exec_cmd("gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'")
-    hl.exec_cmd("gsettings set org.gnome.desktop.interface gtk-theme 'Adwaita-dark'")
+    hl.exec_cmd("gsettings set org.gnome.desktop.interface gtk-theme 'adw-gtk3-dark'")
     hl.exec_cmd("gsettings set org.gnome.desktop.interface font-antialiasing 'rgba'")
     hl.exec_cmd("gsettings set org.gnome.desktop.interface font-hinting 'slight'")
     hl.exec_cmd("gsettings set org.gnome.desktop.interface font-rgba-order 'rgb'")
@@ -46,6 +46,10 @@ hl.config({
         initial_workspace_token_timeout = 60,
         mouse_move_enables_dpms = true,
         key_press_enables_dpms = true,
+    },
+    render = {
+        -- Prevent auto-switching to HDR/wide-gamut on fullscreen video (causes 10-bit warning & bad image on 8-bit/SDR)
+        cm_auto_hdr = 0,
     },
     xwayland = {
         force_zero_scaling = true,
