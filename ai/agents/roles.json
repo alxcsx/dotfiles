@@ -2,13 +2,14 @@
   "implement": {
     "when": "Write or change code: add a feature, fix a straightforward bug, write tests, refactor.",
     "agents": [
-      "omp:openai-codex/gpt-6.1-terra",
-      "omp:openai-codex/gpt-6.2-sol",
-      "omp:github-copilot/mai-code-2-flash",
-      "agy:hydrogen",
       "omp:opencode-go/deepseek-v4.1-flash",
+      "omp:openai-codex/gpt-6.2-sol",
+      "agy:hydrogen",
       "omp:github-copilot/mai-code-2",
-      "agy:neon"
+      "agy:neon",
+      "opencode:opencode/deepseek-v4.1-flash-free",
+      "omp:openai-codex/gpt-6.1-terra",
+      "omp:github-copilot/mai-code-2-flash"
     ]
   },
   "hard": {
@@ -35,9 +36,10 @@
   "local": {
     "when": "Small, well-scoped code edit, docstring, or single-function test where local reasoning is enough.",
     "agents": [
+      "opencode:opencode/deepseek-v4.1-flash-free",
+      "omp:opencode-go/hy4-flash-free",
       "omp:llamacpp/local-code",
-      "omp:github-copilot/mai-code-2-flash",
-      "omp:opencode-go/hy4-flash-free"
+      "omp:github-copilot/mai-code-2-flash"
     ],
     "disable": [
       "mcp:chrome-devtools"
@@ -46,10 +48,11 @@
   "quick": {
     "when": "Trivial single-file work: list files, look something up, rename, fix a typo, summarize a short text. Never features or multi-file changes.",
     "agents": [
-      "omp:llamacpp/local-fast",
-      "omp:github-copilot/mai-code-2-flash",
+      "opencode:opencode/deepseek-v4.1-flash-free",
       "omp:opencode-go/hy4-flash-free",
-      "agy:hydrogen"
+      "agy:hydrogen",
+      "omp:llamacpp/local-fast",
+      "omp:github-copilot/mai-code-2-flash"
     ],
     "disable": [
       "mcp:chrome-devtools"
@@ -70,9 +73,9 @@
   "ui": {
     "when": "Frontend, UI, CSS, design polish, accessibility, layout, typography, or browser debugging.",
     "agents": [
-      "omp:github-copilot/mai-code-2-flash",
       "omp:openai-codex/gpt-6.2-sol",
-      "agy:hydrogen"
+      "agy:hydrogen",
+      "omp:github-copilot/mai-code-2-flash"
     ],
     "skills": "better-*,build-design,state-machine,variant,break,teardown,explain-interface,interface-review",
     "only_mcp": "chrome-devtools"

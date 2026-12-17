@@ -64,11 +64,25 @@ install_or_update_hc() {
   fi
 }
 
+install_or_update_opencode() {
+  local bin
+  bin=$(command -v opencode || echo "$HOME/.opencode/bin/opencode")
+  if [ -x "$bin" ]; then
+    "$bin" upgrade || true
+  else
+    run_remote_script "https://opencode.ai/install"
+  fi
+  if [ -x "$HOME/.opencode/bin/opencode" ] && [ ! -e "$BIN_DIR/opencode" ]; then
+    ln -s "$HOME/.opencode/bin/opencode" "$BIN_DIR/opencode"
+  fi
+}
+
 install_herdr_app() {
   run_remote_script "https://releases.herdr.dev/app/install.sh"
 }
 
 step "Install or update omp" install_or_update_omp
+step "Install or update opencode" install_or_update_opencode
 step "Install or update herdr TUI" install_or_update_herdr
 step "Install or update herdr-core (hc)" install_or_update_hc
 step "Install or update Herdr app (GUI)" install_herdr_app
@@ -153,6 +167,14 @@ step --skip-if '[ -f "$HOME/.gemini/config/hooks/herdr-agent-state.sh" ]' \
 step --skip-if '[ -f "$CLAUDE_HOME/hooks/herdr-agent-state.sh" ]' \
   "Install Herdr Claude Code integration" \
   env CLAUDE_CONFIG_DIR="$CLAUDE_HOME" herdr integration install claude
+
+OPENCODE_HOME="$CONFIG_DIR/opencode"
+step "Create OpenCode config directory" mkdir -p "$OPENCODE_HOME/plugins"
+link_file -m "Link agent rules for OpenCode" "$AGENTS_MD" "$OPENCODE_HOME/AGENTS.md"
+link_file -m "Link agent-gate plugin for OpenCode" "$MODULE_DIR/opencode/plugins/agent-gate.ts" "$OPENCODE_HOME/plugins/agent-gate.ts"
+step --skip-if '[ -f "$OPENCODE_HOME/plugins/herdr-agent-state.js" ]' \
+  "Install Herdr OpenCode integration" \
+  herdr integration install opencode
 
 link_files "$MODULE_DIR/bin" "$BIN_DIR" omp omp-ui ask agent-gate agent-context agent-ext \
   agent-board agent-quota agent-analytics privileged-request mcp-chrome-devtools agents-index

@@ -155,12 +155,15 @@ def claude_windows():
 
 
 def collect(refresh):
-    if not refresh:
-        try:
-            if time.time() - CACHE.stat().st_mtime < CACHE_TTL:
-                return json.loads(CACHE.read_text())
-        except (OSError, ValueError):
-            pass
+    prev, prev_age = {}, 0.0
+    try:
+        prev_age = time.time() - CACHE.stat().st_mtime
+        prev = json.loads(CACHE.read_text())
+    except (OSError, ValueError):
+        prev = {}
+
+    if not refresh and prev and prev_age < CACHE_TTL:
+        return prev
 
     def safe(probe):
         try:
@@ -172,6 +175,11 @@ def collect(refresh):
     with ThreadPoolExecutor() as pool:
         for result in pool.map(safe, (omp_windows, agy_windows, claude_windows)):
             found.update(result)
+    now = time.time()
+    if prev and prev_age < 3600:
+        for k, windows in prev.items():
+            if k not in found and windows and any(w[2] is None or w[2] > now for w in windows):
+                found[k] = windows
     CACHE.write_text(json.dumps(found))
     # One line per fresh probe, for later usage analysis (burn per window over time).
     try:
