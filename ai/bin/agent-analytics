@@ -100,6 +100,7 @@ def analyze(events, days=None):
             "stale": 0,
             "write_auto": 0,
             "write_prompted": 0,
+            "write_blocked": 0,
         }
     )
     gates = []
@@ -154,6 +155,8 @@ def analyze(events, days=None):
                 runs[owner[name]]["write_auto"] += 1
             elif action == "prompted":
                 runs[owner[name]]["write_prompted"] += 1
+            elif action == "blocked":
+                runs[owner[name]]["write_blocked"] += 1
         elif ev == "gate":
             gates.append(e)
         elif ev == "verify":
@@ -196,6 +199,7 @@ def analyze(events, days=None):
                 "avg_quota_drop_pct": q_summary,
                 "write_auto": r["write_auto"],
                 "write_prompted": r["write_prompted"],
+                "write_blocked": r["write_blocked"],
             }
         )
 
@@ -272,6 +276,10 @@ def analyze(events, days=None):
         if m["stale_quota_reports"]:
             suggestions.append(
                 f"{m['stale_quota_reports']} reports of {m['model']} used a quota snapshot older than 150s"
+            )
+        if m["write_blocked"] >= 3:
+            suggestions.append(
+                f"Out-of-scope writes blocked ({m['write_blocked']}x) for {m['role']}/{m['model']}: tighten or widen spec files[]"
             )
     return {
         "attributed_burn_pct": by_model,

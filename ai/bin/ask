@@ -49,7 +49,7 @@ REPORT_CHARS = 1200
 REPORT_MAX_LINES = 15
 CHECK_SECONDS = 90  # for all accept[] commands; stop hooks do not wait forever
 _ROLES_CACHE = None
-AGENTS = ("omp", "claude", "agy")
+AGENTS = ("omp", "claude", "agy", "opencode")
 BLOCKED_MODELS = ("beam-free", "mimo-v2.6-flash", "glm-5.3-flash")
 AGY_MODELS = {  # alias: (model id prefix, highest effort suffix)
     "neon": ("gemini-4-neon", "xhigh"),
@@ -131,7 +131,66 @@ def close_tasks(targets):
         print(f"closed {t['name']}")
 
 
+def reap_stale_runs():
+    """Close/log orphaned runs in history.jsonl whose hc terminal exited or went idle."""
+    try:
+        lines = history_path().read_text().splitlines()
+    except OSError:
+        return
+    active = {}
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        ev, name = e.get("event"), e.get("name")
+        if not name:
+            continue
+        if ev == "start":
+            active[name] = e
+        elif ev in ("report", "done", "exit"):
+            active.pop(name, None)
+    if not active:
+        return
+    try:
+        listed = run(HC, "ls", "--all", "--json", "--label", "ask=1", timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    if listed.returncode != 0:
+        return
+    try:
+        by_name = {t.get("name"): t for t in json.loads(listed.stdout).get("terminals", []) if t.get("name")}
+    except ValueError:
+        return
+    now = time.time()
+    for name, entry in active.items():
+        age = now - entry.get("at", now)
+        t = by_name.get(name)
+        if t is None:
+            if age >= 300:
+                pool = entry.get("pool") or ""
+                snap = quota_snapshot(pool) if pool else {}
+                log(
+                    "exit",
+                    name,
+                    "reaped (terminal gone)",
+                    reason="terminal_gone",
+                    **({"pool": pool} if pool else {}),
+                    **({"quota": snap} if snap else {}),
+                )
+        elif task_state(t) not in ("working", "blocked", "running") and age >= 1800:
+            log(
+                "done",
+                name,
+                "auto-reaped",
+                reason="auto_reaped",
+                **({"turns": t.get("turn")} if t.get("turn") is not None else {}),
+            )
+            run(HC, "kill", t["address"])
+
+
 def prune_tasks():
+    reap_stale_runs()
     own = os.environ.get("HC_TERMINAL_ID")
     live = delegated_tasks(own_only=bool(own))
     done_live = [t for t in live if task_state(t) not in ("working", "blocked")]
@@ -422,6 +481,8 @@ def quota_row(agent, model):
         )
     if agent == "agy":
         return "agy-3p" if model in ("opus", "sonnet", "gpt-oss") else "agy"
+    if agent == "opencode":
+        return "opencode"
     return agent
 
 
@@ -443,6 +504,8 @@ def pick(target, rows):
         die(f"unknown role or agent '{target}' (roles: {', '.join(roles)}; agents: {', '.join(AGENTS)})")
     if rows.get(quota_row(agent, model)) == "out" and not model.endswith("-free"):
         die(f"'{target}' is out of quota (see agent-quota); use a role to pick another")
+    if agent == "opencode":
+        return "opencode"
     return agent, agent, model
 
 
@@ -460,7 +523,7 @@ def agent_argv(agent, model, effort, task):
         elif agent == "agy" and model == "gpt-oss":
             model = "gpt-oss-120b-medium"
         argv += ["--model", model]
-    if effort:
+    if effort and agent != "opencode":
         argv += ["--thinking" if agent == "omp" else "--effort", effort]
     if agent == "omp":
         max_time = os.environ.get("ASK_MAX_TIME", "25m")
@@ -470,7 +533,11 @@ def agent_argv(agent, model, effort, task):
         if max_cost:
             argv += ["--max-cost", max_cost]
     # The task is part of the launch, so it cannot be lost while the agent boots.
-    return argv + (["-i", task] if agent == "agy" else [task])
+    if agent == "agy":
+        return argv + ["-i", task]
+    if agent == "opencode":
+        return argv + ["--prompt", task]
+    return argv + [task]
 
 
 def command_exists(command):
@@ -594,7 +661,7 @@ def spawn(target, args, effort, sudo, keep, sandbox):
         task += f"\nElevation is expected ({sudo}): batch it into one `privileged-request run` call."
 
     autoallow = spec.get("autoallow", True) if spec and spec.get("files") else True
-    out_of_scope = spec.get("out_of_scope", "prompt") if spec else "prompt"
+    out_of_scope = spec.get("out_of_scope", "deny") if spec else "prompt"
     context = {
         "ASK_PARENT": own,
         "ASK_WORKSPACE": root,
@@ -770,6 +837,7 @@ def main(argv):
                 die("grade must be pass, partial or fail")
             return log("grade", rest[0], " ".join(rest[2:]), grade=rest[1], by="orchestrator")
         if flag == "--stats":
+            reap_stale_runs()
             args = [a for a in rest if a != "--detail"]
             if "--detail" not in rest:
                 args = ["--summary", *args]

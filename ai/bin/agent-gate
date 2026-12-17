@@ -394,6 +394,43 @@ def log_write_stat(client: str, action: str, target_path: str) -> None:
     )
 
 
+def check_batch_budget(client: str, is_shell: bool, is_write: bool) -> tuple[str, str, int] | None:
+    """Enforce batching by denying once every N calls past a threshold for delegated workers."""
+    if not (is_shell or is_write):
+        return None
+    kind = "bash" if is_shell else "write"
+    try:
+        threshold = int(os.environ.get("ASK_BATCH_BASH" if is_shell else "ASK_BATCH_WRITE", "25"))
+        step = int(os.environ.get("ASK_BATCH_STEP", "15"))
+    except ValueError:
+        return None
+    if threshold <= 0 or step <= 0:
+        return None
+    worker = os.environ.get("ASK_WORKER_NAME") or os.environ.get("HC_TERMINAL_ID") or ""
+    if not worker:
+        return None
+    safe_worker = re.sub(r"[^A-Za-z0-9._-]+", "_", worker)
+    counter_file = state_dir() / "calls" / f"{safe_worker}.json"
+    try:
+        counts = json.loads(counter_file.read_text()) if counter_file.is_file() else {}
+    except (OSError, ValueError):
+        counts = {}
+    count = int(counts.get(kind, 0)) + 1
+    counts[kind] = count
+    try:
+        counter_file.parent.mkdir(parents=True, exist_ok=True)
+        counter_file.write_text(json.dumps(counts))
+    except OSError:
+        pass
+    if count >= threshold and (count - threshold) % step == 0:
+        return (
+            "deny",
+            f"Batching limit ({count} {kind} calls in this run): combine remaining commands/edits into one script or batched call.",
+            0,
+        )
+    return None
+
+
 def format_decision(decision: str, reason: str = "") -> dict[str, Any]:
     out: dict[str, Any] = {"hookEventName": "PreToolUse", "permissionDecision": decision}
     if reason:
@@ -552,6 +589,11 @@ def evaluate_pre(payload: dict[str, Any], client: str) -> tuple[str, str, int] |
     if readonly_mode and is_write:
         return ("deny", "Task is read-only (spec has no editable files).", 0)
 
+    # Rule 2a: Reinforce batching for delegated workers (only when not blocked by read-only)
+    batch_deny = check_batch_budget(client, is_shell, is_write)
+    if batch_deny is not None:
+        return batch_deny
+
     # Rule 2b: Block full reads of generated lockfiles / build artifacts unless in spec files[]
     if is_read and targets:
         for target in targets:
@@ -605,6 +647,7 @@ def evaluate_pre(payload: dict[str, Any], client: str) -> tuple[str, str, int] |
                         in_scope = True
             if not in_scope:
                 if out_of_scope_mode == "deny":
+                    log_write_stat(client, "blocked", resolved)
                     allowed_list = ", ".join(spec_files)
                     return ("deny", f"Outside spec scope ({resolved}). Allowed: {allowed_list}", 0)
                 needs_review, reason_tag, path = True, "out-of-spec-write", resolved
