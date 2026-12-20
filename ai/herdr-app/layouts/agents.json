@@ -252,6 +252,16 @@
           }
         },
         {
+          "id": "machine-stats",
+          "type": "block",
+          "size": {
+            "px": 36
+          },
+          "content": {
+            "mod": "machine-stats"
+          }
+        },
+        {
           "id": "sidebar-lists",
           "type": "column",
           "divider": {
