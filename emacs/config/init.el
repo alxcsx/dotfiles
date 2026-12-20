@@ -31,6 +31,7 @@
 
 ;; Language:
 (require 'lang/core)
+(require 'lang/data)
 (require 'lang/lisp)
 (require 'lang/lua)
 (require 'lang/sh)
