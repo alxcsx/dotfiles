@@ -7,7 +7,7 @@ if false; then
   source "../dot.sh"
 fi
 
-command -v mise >/dev/null 2>&1 && eval "$(mise activate bash)"
+use_mise
 
 source "$MODULE_DIR/helpers.sh"
 
@@ -46,9 +46,10 @@ mise_install_step erlang 29.0.4
 mise_install_step elixir latest
 mise_install_step elixir-ls latest
 
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
+CONFIG_DIR="$DOT_CONFIG_DIR"
 link_files "$MODULE_DIR/elixir_ls" "$CONFIG_DIR/elixir_ls" setup.sh
-step "Run elixir_ls setup hook" "$CONFIG_DIR/elixir_ls/setup.sh"
+step --skip-if '[ -L "$HOME/.local/share/mise/current-elixir" ] && [ "$(readlink "$HOME/.local/share/mise/current-elixir" 2>/dev/null)" = "$(mise where elixir 2>/dev/null)" ]' \
+  "Run elixir_ls setup hook" "$CONFIG_DIR/elixir_ls/setup.sh"
 
 if is_os linux; then
   step --skip-if '[ -d /home/runner/work/elixir ]' \
@@ -77,7 +78,8 @@ mise_install_step shfmt latest
 
 if is_os macos; then
   if ! podman machine list | grep -q "podman-machine-default"; then
-    step "Init Podman Machine" mise exec podman -- podman machine init
+    step --skip-if 'podman machine list 2>/dev/null | grep -q "podman-machine-default"' \
+      "Init Podman Machine" mise exec podman -- podman machine init
   fi
 else
   systemd_enable --user podman.socket

@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from agent_scope import in_spec_scope, within
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 HOME = Path.home()
 AGENT_URI_RE = re.compile(r"^agent://[A-Za-z0-9._:/-]+$")
@@ -121,50 +123,6 @@ def canon(raw: str, cwd: str) -> str:
         real = "/"
     joined = real.rstrip("/") + ("/" + "/".join(reversed(rest)) if rest else "")
     return joined or "/"
-
-
-def within(path: str, root: str) -> bool:
-    norm_path = path.rstrip("/") + "/"
-    norm_root = root.rstrip("/") + "/"
-    return norm_path.startswith(norm_root) and "/../" not in norm_path
-
-
-def glob_match(text: str, pattern: str) -> bool:
-    i, n = 0, len(pattern)
-    parts = ["^"]
-    while i < n:
-        c = pattern[i]
-        if c == "*":
-            if i + 1 < n and pattern[i + 1] == "*":
-                if i + 2 < n and pattern[i + 2] == "/":
-                    parts.append("(.*/)?")
-                    i += 3
-                else:
-                    parts.append(".*")
-                    i += 2
-            else:
-                parts.append("[^/]*")
-                i += 1
-        elif c == "?":
-            parts.append("[^/]")
-            i += 1
-        elif c == "[":
-            parts.append("[")
-            i += 1
-            if i < n and pattern[i] == "!":
-                parts.append("^")
-                i += 1
-            while i < n and pattern[i] != "]":
-                parts.append(pattern[i])
-                i += 1
-            if i < n:
-                parts.append("]")
-                i += 1
-        else:
-            parts.append(re.escape(c))
-            i += 1
-    parts.append("$")
-    return re.match("".join(parts), text) is not None
 
 
 def is_agent_uri(target: str) -> bool:
@@ -634,18 +592,7 @@ def evaluate_pre(payload: dict[str, Any], client: str) -> tuple[str, str, int] |
                 break
             if not spec_files:
                 continue
-            in_scope = False
-            for allowed in spec_files:
-                clean = allowed[2:] if allowed.startswith("./") else allowed
-                for root in (workspace, base_dir):
-                    full = clean if clean.startswith("/") else f"{root}/{clean}"
-                    full = full.rstrip("/")
-                    if any(ch in clean for ch in "*?["):
-                        if glob_match(resolved, full):
-                            in_scope = True
-                    elif within(resolved, full):
-                        in_scope = True
-            if not in_scope:
+            if not in_spec_scope(resolved, spec_files, workspace, base_dir):
                 if out_of_scope_mode == "deny":
                     log_write_stat(client, "blocked", resolved)
                     allowed_list = ", ".join(spec_files)

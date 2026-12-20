@@ -1,0 +1,13 @@
+.tests/test-agent-analytics.sh: ai/bin/agent-analytics
+.tests/test-agent-board.sh: ai/bin/agent-board ai/bin/agent-quota
+.tests/test-agent-context.sh: ai/bin/agent-context
+.tests/test-agent-ext.sh: ai/bin/agent-ext
+.tests/test-agent-gate.sh: ai/bin/agent-gate ai/bin/ask ai/bin/agent_scope.py
+.tests/test-agent-quota.sh: ai/bin/agent-quota
+.tests/test-agent-sandbox.sh: ai/bin/agent-sandbox
+.tests/test-ask-spec.sh: ai/bin/ask ai/bin/agent_scope.py ai/agents/roles.json
+.tests/test-dot.sh: dot.sh .utils/** */depends hosts/** unix_base/** arch_desktop/** arch_server/**
+.tests/test-ensure-dir.sh: .utils/step.sh .tests/test-ensure-dir.sh
+.tests/test-isolation.sh: dot.sh .utils/** */install.sh */requirements.sh
+.tests/test-utils-api.sh: dot.sh .utils/**
+.tests/test-privileged-request.sh: ai/bin/privileged-request

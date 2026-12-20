@@ -6,7 +6,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, exec, run, notify, checking, props, openOverlay, closeOverlay, setBadge, shared, setShared, theme, window, layout } from "herdr";
 
-const EMPTY = { usage: { rows: [], economy: "unknown" }, tasks: [], waiting: [], permissions: [], history: [] };
+const EMPTY = { usage: { rows: [], economy: "unknown" }, tasks: [], waiting: [], permissions: [], history: [], runs: [] };
 const SIZES = {
   buttonHeight: 24,
   buttonIcon: 24,
@@ -83,15 +83,70 @@ function resetText(window, now) {
   return `${window.resets_in} · ${MONTHS[date.getMonth()]} ${date.getDate()}, ${hour}:${minute}`;
 }
 
+function epochText(at) {
+  if (!Number.isFinite(at) || at <= 0) return "";
+  const date = new Date(at * 1000);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function durationText(started, ended) {
+  if (!Number.isFinite(started) || started <= 0) return "";
+  const finish = Number.isFinite(ended) && ended > 0 ? ended : Date.now() / 1000;
+  const seconds = Math.max(0, Math.floor(finish - started));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return `${hours}h ${minutes}m`;
+}
+
+function readableRunState(run) {
+  const state = String(run?.state ?? "").toLowerCase();
+  const names = {
+    working: "Working", running: "Running", blocked: "Waiting",
+    reported: "Reported", closed: "Closed", exited: "Exited", unknown: "Unknown",
+  };
+  if (names[state]) return names[state];
+  return state ? state.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Unknown";
+}
+
+function isLiveRun(run) {
+  return Boolean(run?.address);
+}
+
+function deliveryText(delivery) {
+  if (delivery === "sent") return "Sent";
+  if (delivery === "saved") return "Saved";
+  if (delivery === "unknown") return "Unknown";
+  return "Unknown";
+}
+
+function uniqueRuns(runs) {
+  const seen = new Set();
+  return (runs ?? []).filter((run) => {
+    const key = run?.id ? `id:${run.id}` : `snapshot:${run?.name}:${run?.started_at}:${run?.task}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export default class AgentBoard extends View {
   init(_props, cx) {
     const p = props();
     this.entry = p?.entry;
+    this.run = p?.run;
     this.docked = !!p?.docked;
     this.nextRefresh = 0;
     this.handle = cx.focus_handle();
     if (!this.docked && !checking()) this.handle.focus();
     if (this.entry) return;
+    if (this.run) {
+      cx.timer.every(5000, (detailCx) => this.refreshRunDetail(detailCx));
+      this.refreshRunDetail(cx);
+      return;
+    }
     this.data = EMPTY;
     this.loadError = "";
     this.commandError = "";
@@ -153,6 +208,26 @@ export default class AgentBoard extends View {
       if (this.nextRefresh) this.nextRefresh = Date.now() + 5000;
       this.loading = false;
       cx.notify();
+    });
+  }
+
+  refreshRunDetail(cx) {
+    if (checking() || this.detailLoading) return;
+    this.detailLoading = true;
+    cx.spawn(async (detailCx) => {
+      try {
+        const result = await exec("agent-board", ["--json"], { timeout: 90000 });
+        if (result.code === 0) {
+          const data = JSON.parse(result.stdout);
+          const fresh = uniqueRuns(data.runs ?? []).find((candidate) =>
+            candidate.id === this.run.id || (!candidate.id && candidate.address === this.run.address));
+          if (fresh) this.run = { ...this.run, ...fresh };
+        }
+      } catch (_error) {
+        // Keep the initial snapshot visible when a refresh fails.
+      }
+      this.detailLoading = false;
+      detailCx.notify();
     });
   }
 
@@ -467,6 +542,86 @@ export default class AgentBoard extends View {
     });
   }
 
+  openRun(runItem) {
+    openOverlay({
+      mod: "agent-board",
+      kind: "dialog",
+      width: 700,
+      height: 0.75,
+      props: { run: runItem },
+    });
+  }
+
+  runCards(runs) {
+    const t = theme();
+    const live = uniqueRuns(runs).sort((a, b) => (b.started_at ?? 0) - (a.started_at ?? 0));
+    if (!live.length) return [div().text_color(t.dim).child("No task runs.")];
+
+    const groups = new Map();
+    for (const runItem of live) {
+      const project = runItem.project || runItem.project_id || "Unknown project";
+      const worktree = runItem.worktree || "Unknown worktree";
+      const key = `${project}\u0000${worktree}`;
+      if (!groups.has(key)) groups.set(key, { project, worktree, runs: [] });
+      groups.get(key).runs.push(runItem);
+    }
+
+    const nodes = [];
+    for (const group of groups.values()) {
+      nodes.push(v_flex()
+        .flex_none()
+        .gap(4)
+        .mt(nodes.length ? 6 : 0)
+        .child(div()
+          .text_size(SIZES.pillText)
+          .text_color(t.dim)
+          .child(`${group.project} · ${group.worktree}`)));
+      for (const runItem of group.runs) {
+        const liveRun = isLiveRun(runItem);
+        const stateColor = liveRun ? (runItem.state === "blocked" ? t.blocked : t.working)
+          : (runItem.state === "reported" ? t.done : runItem.state === "exited" ? t.accent : t.muted);
+        const buttons = [this.button(
+          `details-${runItem.id ?? runItem.address ?? runItem.name}`,
+          "Details",
+          false,
+          () => this.openRun(runItem),
+        )];
+        if (liveRun) {
+          buttons.unshift(this.button(
+            `peek-${runItem.address}`,
+            "Peek",
+            false,
+            () => run("terminal.peek", { terminal: runItem.address }),
+          ));
+          buttons.unshift(this.button(
+            `open-${runItem.address}`,
+            "Open",
+            false,
+            () => run("agent.focus", { terminal: runItem.address }),
+          ));
+          buttons.push(this.button(
+            `stop-run-${runItem.address}`,
+            "Stop",
+            false,
+            (_e, cx) => {
+              run("terminal.kill", { terminal: runItem.address });
+              this.refresh(cx, false);
+            },
+          ));
+        }
+        nodes.push(this.card(
+          `run-${runItem.id ?? runItem.address ?? runItem.name}`,
+          runItem.name || runItem.task || "Untitled run",
+          [runItem.role, runItem.model, clip(runItem.task, 90)].filter(Boolean).join(" · "),
+          readableRunState(runItem),
+          stateColor,
+          buttons,
+        ));
+      }
+    }
+    return nodes;
+  }
+
   usageCards(data, now) {
     const t = theme();
     return data.usage.rows.length
@@ -539,6 +694,124 @@ export default class AgentBoard extends View {
         .line_height(1.33)
         .text_color(t.muted)
         .child(clip(entry.text, 180)));
+  }
+
+  detailRow(label, value) {
+    if (value === undefined || value === null || value === "") return null;
+    return h_flex()
+      .gap(8)
+      .items_start()
+      .child(div().w(100).flex_none().text_size(11).text_color(theme().dim).child(label))
+      .child(div().flex_1().min_w(0).whitespace_normal().text_color(theme().foreground).child(String(value)));
+  }
+
+  renderRunDetail() {
+    const t = theme();
+    const item = this.run;
+    const live = isLiveRun(item);
+    const acceptance = item.acceptance;
+    const acceptanceRows = [];
+    if (acceptance) {
+      acceptanceRows.push(this.detailRow("Acceptance", `${acceptance.passed ?? 0}/${acceptance.total ?? 0} passed`));
+      for (const result of acceptance.results ?? []) {
+        const status = ["passed", "failed", "timed_out", "skipped"].includes(result.status)
+          ? result.status.replace(/_/g, " ") : (result.status ?? "unknown");
+        acceptanceRows.push(this.detailRow(
+          `#${result.index ?? "?"} ${status}`,
+          result.command ?? "No command recorded",
+        ));
+      }
+    } else if (Number.isFinite(item.accept_n)) {
+      acceptanceRows.push(this.detailRow("Acceptance", `${item.accept_n} planned`));
+    } else {
+      acceptanceRows.push(this.detailRow("Acceptance", "No telemetry"));
+    }
+
+    const historical = !live;
+    const summaryOnly = historical && !item.report && !item.report_path && !acceptance
+      && item.grade == null && item.exit_code == null;
+
+    const fields = [
+      this.detailRow("State", readableRunState(item)),
+      this.detailRow("Task", item.task),
+      this.detailRow("Role", item.role),
+      this.detailRow("Model", item.model),
+      this.detailRow("Project", item.project || item.project_id),
+      this.detailRow("Worktree", item.worktree),
+      this.detailRow("CWD", item.cwd),
+      this.detailRow("Parent", item.parent),
+      this.detailRow("Started", epochText(item.started_at)),
+      this.detailRow("Ended", epochText(item.ended_at)),
+      this.detailRow("Duration", durationText(item.started_at, item.ended_at)),
+      this.detailRow("Delivery", deliveryText(item.delivery)),
+      this.detailRow("Grade", item.grade),
+      this.detailRow("Exit code", item.exit_code),
+      this.detailRow("Report path", item.report_path),
+    ];
+
+    const reportText = typeof item.report === "string" && item.report.trim()
+      ? item.report
+      : (historical ? "No report recorded." : "Report pending or unavailable.");
+
+    const closeAction = this.button("close-run-detail", "Close", false,
+      () => closeOverlay(props()?.overlay));
+    const reportPanel = v_flex()
+      .gap(4)
+      .child(div().font_semibold().text_size(12).text_color(t.muted).child("Report"))
+      .child(div().w_full().whitespace_normal().text_color(t.foreground).child(reportText));
+
+    const actions = [];
+    if (live) {
+      actions.push(this.button(`detail-open-${item.address}`, "Open", false,
+        () => {
+          closeOverlay(props()?.overlay);
+          run("agent.focus", { terminal: item.address });
+        }));
+      actions.push(this.button(`detail-peek-${item.address}`, "Peek", false,
+        () => {
+          closeOverlay(props()?.overlay);
+          run("terminal.peek", { terminal: item.address });
+        }));
+      actions.push(this.button(`detail-stop-${item.address}`, "Stop", false,
+        () => run("terminal.kill", { terminal: item.address })));
+    }
+
+    return v_flex()
+      .id("agent-board-run-detail")
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        if (e.key !== "escape") return;
+        closeOverlay(props()?.overlay);
+        cx.stop_propagation();
+      })
+      .size_full()
+      .min_h(0)
+      .rounded(SIZES.boardRadius)
+      .bg(t.popover)
+      .text_size(13)
+      .child(h_flex()
+        .flex_none()
+        .px(14)
+        .py(8)
+        .gap(8)
+        .items_center()
+        .border_b(1)
+        .border_color(t.border)
+        .child(div().flex_1().min_w(0).font_semibold().truncate().child(item.name || item.task || "Run details"))
+        .children(actions)
+        .child(closeAction))
+      .child(v_flex()
+        .id("agent-board-run-detail-text")
+        .flex_1()
+        .min_h(0)
+        .p(14)
+        .gap(10)
+        .overflow_y_scrollbar()
+        .when(summaryOnly, (el) => el.child(div().text_size(11).text_color(t.dim).child("Historical summary only; detailed telemetry is absent.")))
+        .when(historical && !summaryOnly && !acceptance, (el) => el.child(div().text_size(11).text_color(t.dim).child("Detailed acceptance telemetry is absent.")))
+        .children(fields.filter(Boolean))
+        .children(acceptanceRows.filter(Boolean))
+        .child(reportPanel));
   }
 
   renderEntry() {
@@ -628,7 +901,7 @@ export default class AgentBoard extends View {
     const focusAgent = (address) => (_e, _cx) => run("agent.focus", { terminal: address });
     const waiting = this.waitingCards(data, focusAgent);
     const taskActions = [];
-    if (data.tasks.some((task) => task.state !== "working" && task.state !== "blocked")) {
+    if (data.tasks.some((task) => !["working", "blocked", "running"].includes(task.state))) {
       taskActions.push(this.button("tasks-close-done", "Close done", false, (_e, cx) => {
         cx.stop_propagation();
         this.command("ask", ["--prune"], cx);
@@ -662,6 +935,12 @@ export default class AgentBoard extends View {
           taskActions,
         ))
         .child(this.section(
+          "Runs",
+          String(uniqueRuns(data.runs ?? []).length),
+          () => this.runCards(data.runs ?? []),
+          true,
+        ))
+        .child(this.section(
           "Usage",
           `Economy: ${data.usage.economy}`,
           () => this.usageCards(data, now),
@@ -687,6 +966,7 @@ export default class AgentBoard extends View {
 
   render(cx) {
     if (this.entry) return this.renderEntry();
+    if (this.run) return this.renderRunDetail();
     if (this.docked && !checking()) this.refreshDock(cx, false);
     this.syncAgents(cx);
     const t = theme();

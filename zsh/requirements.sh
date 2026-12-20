@@ -19,7 +19,10 @@ require_pkgs \
   arch:sshfs \
   macos:cask:macfuse \
   macos:gromgit/fuse/sshfs-mac
+# ripgrep and fd stay here because zsh modules use them standalone (aliases.zsh and fzf.zsh),
+# even though dev also owns them for the shared toolchain.
 
-if ! (command -v pacman >/dev/null 2>&1 && pacman -Qq starship >/dev/null 2>&1); then
-  step "Install or update starship" run_remote_script https://starship.rs/install.sh -y
+if ! pkg_installed starship; then
+  install_or_update "starship" 'command -v starship' \
+    run_remote_script https://starship.rs/install.sh -y -- https://starship.rs/install.sh -y
 fi

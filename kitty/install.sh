@@ -7,7 +7,7 @@ if false; then
   source "../dot.sh"
 fi
 
-KITTY_DEST="${XDG_CONFIG_HOME:-$HOME/.config}/kitty"
+KITTY_DEST="$DOT_CONFIG_DIR/kitty"
 
 # Symlink the configurations
 link_files "$MODULE_DIR" "$KITTY_DEST" kitty.conf theme.conf kitty.app.png kitty.app.icns

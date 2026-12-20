@@ -69,19 +69,31 @@ Call ON-EXIT with the exit code and output when it finishes."
                      (funcall on-exit (process-exit-status proc)
                               (with-current-buffer buf (buffer-string)))))))))
 
-(defun my/notes-sync ()
-  "Sync `my/notes-directory' with Google Drive asynchronously."
-  (interactive)
+(defun my/notes-sync--start (args)
+  "Start a Notes sync with command-line ARGS and report its result."
   (message "Syncing notes...")
   (my/notes-sync--run
-   "notes-sync" nil
+   "notes-sync" args
    (lambda (code _output)
      (if (zerop code)
          (progn (my/notes-sync--set-status "in sync")
                 (message "Notes synced."))
        (my/notes-sync--set-status "sync failed, see *notes-sync*" t)
        (message "notes-sync failed (exit %d); see *notes-sync*" code)))))
-
+ 
+(defun my/notes-sync ()
+  "Sync `my/notes-directory' with Google Drive asynchronously.
+If rclone aborts because all files changed, review the changes before
+using `my/notes-sync-force'."
+  (interactive)
+  (my/notes-sync--start nil))
+ 
+(defun my/notes-sync-force ()
+  "Sync notes once with rclone's all-files-changed safety check disabled."
+  (interactive)
+  (when (yes-or-no-p "Force Notes sync and bypass rclone's all-files-changed safety check? ")
+    (my/notes-sync--start '("--force"))))
+ 
 (defun my/notes-check ()
   "Compare `my/notes-directory' with Google Drive and update the indicator."
   (interactive)
@@ -186,7 +198,8 @@ Use the active region instead of the whole buffer, if there is one."
    ("C-c n R" . denote-rename-file-using-front-matter)
    ("C-c n d" . my/notes-dired)
    ("C-c n s" . my/notes-search)
-   ("C-c n S" . my/notes-sync))
+   ("C-c n S" . my/notes-sync)
+   ("C-c n F" . my/notes-sync-force))
   :custom
   (denote-directory my/notes-directory)
   (denote-file-type 'markdown-yaml)

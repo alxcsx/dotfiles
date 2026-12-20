@@ -6,9 +6,9 @@ if false; then
   source "../dot.sh"
 fi
 
+use_mise
+export UV_PYTHON_PREFERENCE="${UV_PYTHON_PREFERENCE:-system}"
+
 require_pkgs jq curl arch:llama.cpp macos:llama.cpp
 
-if command -v uv >/dev/null 2>&1; then
-  step "Install or update huggingface-hub (uv)" \
-    uv tool install --upgrade huggingface-hub
-fi
+uv_tool_step huggingface-hub

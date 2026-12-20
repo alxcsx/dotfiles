@@ -7,6 +7,10 @@ if false; then
   source "../dot.sh"
 fi
 
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 source "$MODULE_DIR/shell/env.zsh"
 
 # --- Tools ---
@@ -26,15 +30,6 @@ require_pkgs \
   unixodbc \
   "linux:inotify-tools"
 
-install_or_update_mise() {
-  if command -v mise >/dev/null 2>&1; then
-    if command -v pacman >/dev/null 2>&1 && pacman -Qq mise >/dev/null 2>&1; then
-      return 0
-    fi
-    mise self-update -y
-  else
-    run_remote_script https://mise.run
-  fi
-}
-
-step "Install or update mise" install_or_update_mise
+# The pacman package updates with the system; otherwise self-update or bootstrap.
+pkg_installed mise ||
+  install_or_update "mise" 'command -v mise' mise self-update -y -- https://mise.run

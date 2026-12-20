@@ -7,11 +7,8 @@ if false; then
   source "../dot.sh"
 fi
 
-assert is_os macos -- \
-  "Not on MACOS" \
-  "This Module Only Works on Darwin Machines"
 
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
+CONFIG_DIR="$DOT_CONFIG_DIR"
 # - Core Defaults
 
 macos_defaults "com.apple.loginwindow" \
@@ -61,7 +58,8 @@ macos_defaults "com.colliderli.iina" \
   "AppleMenuBarVisibleInFullscreen" "bool" "false" \
   "iinaEnablePluginSystem" "bool" "true"
 
-step "Disable Window Recover" defaults write -g NSQuitAlwaysKeepsWindows -bool false
+step --skip-if '[ "$(defaults read -g NSQuitAlwaysKeepsWindows 2>/dev/null)" = "0" ]' \
+  "Disable Window Recover" defaults write -g NSQuitAlwaysKeepsWindows -bool false
 
 step "Restart affected macOS system services" bash -c 'killall cfprefsd Finder Dock WindowManager SystemUIServer Itsycal 2>/dev/null || true'
 
@@ -73,8 +71,7 @@ step --skip-if '[ -f "$HOME/.hushlogin" ]' \
   "Suppress macOS last login message" \
   touch "$HOME/.hushlogin"
 
-step "Setup Config Directories" \
-  mkdir -p "$CONFIG_DIR/borders" "$CONFIG_DIR/aerospace" "$CONFIG_DIR/karabiner"
+ensure_dir "$CONFIG_DIR/borders" "$CONFIG_DIR/aerospace" "$CONFIG_DIR/karabiner"
 
 link_files "$MODULE_DIR" "$CONFIG_DIR" \
   borders/bordersrc borders/toggle.sh aerospace/aerospace.toml
@@ -84,15 +81,18 @@ step \
   "Remove auto-generated AeroSpace config to enforce XDG path" \
   rm -f "$HOME/.aerospace.toml"
 
-step "Make Scripts Executable" \
+step --skip-if '[ -x "$CONFIG_DIR/borders/bordersrc" ] && [ -x "$CONFIG_DIR/borders/toggle.sh" ]' \
+  "Make Scripts Executable" \
   chmod +x "$CONFIG_DIR/borders/bordersrc" "$CONFIG_DIR/borders/toggle.sh"
 
-step "Start Visual Presentation Services" bash -c '
+step --skip-if 'brew services list 2>/dev/null | grep -Eq "^borders[[:space:]]+started"' \
+  "Start Visual Presentation Services" bash -c '
   brew services restart borders
 '
 
 ## - Emacs Client app & server daemon
-step "Install Emacs Client app and enable the server daemon" \
+step --skip-if '[ -d "/Applications/Emacs Client.app" ] && launchctl print "gui/$(id -u)/org.gnu.Emacs" >/dev/null 2>&1' \
+  "Install Emacs Client app and enable the server daemon" \
   "$MODULE_DIR/emacs-client/install.sh"
 
 ## - Karabiner

@@ -30,11 +30,14 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+from agent_scope import in_spec_scope
 
 BIN = Path(__file__).resolve().parent
 ROLES = BIN.parent / "agents" / "roles.json"
@@ -121,12 +124,23 @@ def task_state(t):
     return (t.get("status") or {}).get("state") or t.get("state") or ""
 
 
+def is_active_task(t):
+    return task_state(t) in ("working", "blocked", "running")
+
+
 def close_tasks(targets):
     if not targets:
         print("no matching children")
         return
     for t in targets:
-        log("done", t["name"], "closed", **({"turns": t.get("turn")} if t.get("turn") is not None else {}))
+        rid = trusted_run_id(t.get("labels") or {}, allow_env=False)
+        log(
+            "done",
+            t["name"],
+            "closed",
+            **({"turns": t.get("turn")} if t.get("turn") is not None else {}),
+            **({"run_id": rid} if rid else {}),
+        )
         hc("kill", t["address"])
         print(f"closed {t['name']}")
 
@@ -141,15 +155,23 @@ def reap_stale_runs():
     for line in lines:
         try:
             e = json.loads(line)
-        except ValueError:
+        except (ValueError, TypeError):
             continue
         ev, name = e.get("event"), e.get("name")
         if not name:
             continue
+        rid = e.get("run_id") if isinstance(e.get("run_id"), str) else None
         if ev == "start":
-            active[name] = e
+            key = (name, rid) if rid else (name, None)
+            active[key] = e
         elif ev in ("report", "done", "exit"):
-            active.pop(name, None)
+            if rid:
+                active.pop((name, rid), None)
+            else:
+                # Legacy events have no run_id, so preserve legacy name-only cleanup.
+                for key in list(active):
+                    if key[0] == name and key[1] is None:
+                        active.pop(key, None)
     if not active:
         return
     try:
@@ -159,13 +181,24 @@ def reap_stale_runs():
     if listed.returncode != 0:
         return
     try:
-        by_name = {t.get("name"): t for t in json.loads(listed.stdout).get("terminals", []) if t.get("name")}
-    except ValueError:
+        terminals = [t for t in json.loads(listed.stdout).get("terminals", []) if t.get("name")]
+    except (ValueError, TypeError):
         return
+
     now = time.time()
-    for name, entry in active.items():
+    for (name, rid), entry in active.items():
         age = now - entry.get("at", now)
-        t = by_name.get(name)
+        candidates = [t for t in terminals if t.get("name") == name]
+        if rid:
+            matched = [t for t in candidates if ((t.get("labels") or {}).get("run_id") == rid)]
+            if not matched:
+                matched = []
+                for candidate in candidates:
+                    detail = terminal(candidate["address"])
+                    if detail and ((detail.get("labels") or {}).get("run_id") == rid):
+                        matched.append(detail)
+            candidates = matched
+        t = candidates[0] if len(candidates) == 1 else None
         if t is None:
             if age >= 300:
                 pool = entry.get("pool") or ""
@@ -177,32 +210,50 @@ def reap_stale_runs():
                     reason="terminal_gone",
                     **({"pool": pool} if pool else {}),
                     **({"quota": snap} if snap else {}),
+                    **({"run_id": rid} if rid else {}),
                 )
-        elif task_state(t) not in ("working", "blocked", "running") and age >= 1800:
-            log(
-                "done",
-                name,
-                "auto-reaped",
-                reason="auto_reaped",
-                **({"turns": t.get("turn")} if t.get("turn") is not None else {}),
-            )
-            run(HC, "kill", t["address"])
+        elif not is_active_task(t):
+            # The compact list does not include the status timestamp or keep flag.
+            detail = terminal(t["address"])
+            if not detail or detail.get("keep") or (detail.get("labels") or {}).get("keep") == "1":
+                continue
+            if task_state(detail) not in ("idle", "done", "error"):
+                continue
+            since_ms = detail.get("status_ms")
+            if since_ms is None or now - since_ms / 1000 < 1800:
+                continue
+            if run(HC, "kill", t["address"]).returncode == 0:
+                log(
+                    "done",
+                    name,
+                    "auto-reaped",
+                    reason="auto_reaped",
+                    **({"turns": detail.get("turn")} if detail.get("turn") is not None else {}),
+                    **({"run_id": rid} if rid else {}),
+                )
 
 
 def prune_tasks():
     reap_stale_runs()
     own = os.environ.get("HC_TERMINAL_ID")
     live = delegated_tasks(own_only=bool(own))
-    done_live = [t for t in live if task_state(t) not in ("working", "blocked")]
+    done_live = [t for t in live if not is_active_task(t)]
     closed = 0
     for t in done_live:
-        log("done", t["name"], "pruned", **({"turns": t.get("turn")} if t.get("turn") is not None else {}))
+        rid = trusted_run_id(t.get("labels") or {}, allow_env=False)
+        log(
+            "done",
+            t["name"],
+            "pruned",
+            **({"turns": t.get("turn")} if t.get("turn") is not None else {}),
+            **({"run_id": rid} if rid else {}),
+        )
         hc("kill", t["address"])
         print(f"closed {t['name']}")
         closed += 1
     live_addrs = {t["address"] for t in live}
     for t in delegated_tasks(own_only=bool(own), include_all=True):
-        if t["address"] not in live_addrs and task_state(t) not in ("working", "blocked", "running"):
+        if t["address"] not in live_addrs and not is_active_task(t):
             if run(HC, "rm", t["address"]).returncode == 0:
                 print(f"removed {t['name']}")
                 closed += 1
@@ -261,6 +312,49 @@ def refresh_quota():
         pass
 
 
+def trusted_run_id(labels=None, allow_env=True):
+    """Return launch/terminal run id, never an id supplied by report packets."""
+    value = (labels or {}).get("run_id") if isinstance(labels, dict) else None
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,128}", value):
+        return value
+    if not allow_env:
+        return None
+    env_value = os.environ.get("ASK_RUN_ID")
+    return env_value if isinstance(env_value, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,128}", env_value) else None
+
+
+def normalize_acceptance(value):
+    """Accept only the bounded, structured check result shape produced by ask."""
+    if not isinstance(value, dict):
+        return None
+    passed = value.get("passed")
+    total = value.get("total")
+    results = value.get("results")
+    if type(passed) is not int or type(total) is not int:
+        return None
+    if passed < 0 or total < 0 or passed > total or total > 1000:
+        return None
+    if not isinstance(results, list) or len(results) != total:
+        return None
+
+    clean = []
+    for index, result in enumerate(results, 1):
+        if not isinstance(result, dict):
+            return None
+        if type(result.get("index")) is not int or result["index"] != index:
+            return None
+        status = result.get("status")
+        command = result.get("command")
+        if status not in ("passed", "failed", "timed_out", "skipped"):
+            return None
+        if not isinstance(command, str) or not command or len(command) > 4000:
+            return None
+        clean.append({"index": index, "status": status, "command": command})
+    if sum(r["status"] == "passed" for r in clean) != passed:
+        return None
+    return {"passed": passed, "total": total, "results": clean}
+
+
 def log(event, name, text, **extra):
     """Append to the history the board shows; never let logging break a delegation."""
     path = history_path()
@@ -273,26 +367,58 @@ def log(event, name, text, **extra):
         pass
 
 
-def dirty_paths(directory):
-    out = run("git", "-C", str(directory), "status", "--porcelain", "-uall").stdout
-    return {line[3:].split(" -> ")[-1].strip('"') for line in out.splitlines() if len(line) > 3}
+def scope_snapshot(root, base, allowed):
+    """Fingerprint out-of-scope changes in the index and worktree."""
+    root, base = os.path.realpath(root), os.path.realpath(base)
+    status = subprocess.run(
+        ["git", "-C", root, "status", "--porcelain=v2", "-z", "-uall", "--no-renames"],
+        capture_output=True,
+    )
+    if status.returncode:
+        return None
+    snapshot = {}
+    for record in status.stdout.split(b"\0"):
+        if not record:
+            continue
+        # With renames disabled, each record has one path. All preceding fields
+        # (including index object IDs for tracked files) go into the fingerprint.
+        *fields, raw_path = record.split(b" ", {b"1": 8, b"u": 10, b"?": 1}[record[:1]])
+        name = os.fsdecode(raw_path)
+        path = Path(root) / name
+        if name.startswith(".agents/") or in_spec_scope(str(path), allowed, root, base):
+            continue
+        digest = hashlib.sha256(b" ".join(fields))
+        try:
+            mode = path.lstat().st_mode
+            digest.update(str(mode).encode())
+            if stat.S_ISLNK(mode):
+                digest.update(os.fsencode(os.readlink(path)))
+            elif stat.S_ISREG(mode):
+                with path.open("rb") as content:
+                    for block in iter(lambda: content.read(65536), b""):
+                        digest.update(block)
+        except FileNotFoundError:
+            pass  # The status entry can be a deletion.
+        except OSError:
+            return None
+        snapshot[name] = digest.hexdigest()
+    return snapshot
 
 
 def scope_note():
     """Which files changed since the child started that its spec did not allow."""
-    root, base = os.environ.get("ASK_WORKSPACE"), os.environ.get("ASK_BASE") or "."
-    if not root or os.environ.get("ASK_BASELINE") is None:
+    root, baseline = os.environ.get("ASK_WORKSPACE"), os.environ.get("ASK_BASELINE")
+    if not root or baseline is None:
         return ""
-    allowed = [
-        os.path.relpath(Path(base) / f, root).rstrip("/")
-        for f in os.environ.get("ASK_SPEC_FILES", "").splitlines()
-        if f
-    ]
-    changed = dirty_paths(root) - set(json.loads(os.environ["ASK_BASELINE"]))
-    outside = sorted(
-        c for c in changed if not c.startswith(".agents/") and not any(c == a or c.startswith(a + "/") for a in allowed)
-    )
-    return f"SCOPE: outside files[]: {', '.join(outside)[:200]}\n" if outside else "SCOPE ok\n"
+    before = json.loads(baseline)
+    base = os.environ.get("ASK_BASE") or root
+    allowed = os.environ.get("ASK_SPEC_FILES", "").splitlines()
+    after = scope_snapshot(root, base, allowed) if before is not None else None
+    if after is None:
+        return "SCOPE unavailable: could not snapshot worktree\n"
+    changed = sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
+    outside = ", ".join(path if path.isprintable() else repr(path) for path in changed)
+    return f"SCOPE: outside files[]: {outside[:200]}\n" if changed else "SCOPE ok\n"
 
 
 def roles_data():
@@ -302,11 +428,23 @@ def roles_data():
     return _ROLES_CACHE
 
 
-def run_accept(commands, cwd=None, timeout=None, verbose=False):
-    deadline = (time.monotonic() + timeout) if timeout else None
-    passed, failed = 0, []
-    for command in commands:
-        left = max(deadline - time.monotonic(), 1) if deadline is not None else None
+def _run_accept(commands, cwd=None, timeout=None, verbose=False):
+    deadline = time.monotonic() + timeout if timeout is not None else None
+    passed = 0
+    failed = []
+    skipped = []
+    timed_out = []
+    execution_errors = []
+    results = []
+
+    for index, command in enumerate(commands):
+        left = deadline - time.monotonic() if deadline is not None else None
+        if left is not None and left <= 0:
+            skipped.append(command)
+            results.append({"index": index + 1, "status": "skipped", "command": command})
+            if verbose:
+                print(f"[SKIP] {command} — acceptance deadline expired")
+            continue
         try:
             done = subprocess.run(
                 ["bash", "-c", command],
@@ -316,28 +454,80 @@ def run_accept(commands, cwd=None, timeout=None, verbose=False):
                 stderr=subprocess.STDOUT,
                 timeout=left,
             )
-            ok = done.returncode == 0
-            out = done.stdout
-        except (OSError, subprocess.TimeoutExpired):
-            ok, out = False, "timed out"
+            out = done.stdout or ""
+            if done.returncode == 0:
+                status = "passed"
+                passed += 1
+            else:
+                status = "failed"
+                failed.append(command)
+        except subprocess.TimeoutExpired as exc:
+            status = "timed_out"
+            timed_out.append(command)
+            out = (exc.stdout or "") if isinstance(exc.stdout, str) else "timed out"
+            if not isinstance(out, str):
+                out = "timed out"
+        except OSError as exc:
+            status = "failed"
+            failed.append(command)
+            execution_errors.append(command)
+            out = f"execution error: {exc}"
+
+        results.append({"index": index + 1, "status": status, "command": command})
         if verbose:
             last = next((line for line in reversed(out.splitlines()) if line.strip()), "")
-            print(f"[{'PASS' if ok else 'FAIL'}] {command}" + (f" — {last}" if last else ""))
-        if ok:
-            passed += 1
-        else:
-            failed.append(command)
-    return passed, failed
+            suffix = ""
+            if status == "timed_out":
+                suffix = " — timed out"
+            elif status == "failed" and command in execution_errors:
+                suffix = " — execution error"
+            elif last:
+                suffix = f" — {last}"
+            print(f"[{'PASS' if status == 'passed' else 'FAIL'}] {command}{suffix}")
+
+    acceptance = {"passed": passed, "total": len(commands), "results": results} if commands else None
+    return passed, failed, skipped, timed_out, execution_errors, acceptance
+
+
+def run_accept(commands, cwd=None, timeout=None, verbose=False):
+    """Compatibility tuple: failed, timed out, and skipped are summarized separately."""
+    passed, failed, skipped, _timed_out, _execution_errors, _acceptance = _run_accept(
+        commands, cwd=cwd, timeout=timeout, verbose=verbose
+    )
+    return passed, failed, skipped
+
+
+def check_accept_result():
+    """Run the spec's accept[] where the child runs and return text plus structure."""
+    try:
+        commands = json.loads(os.environ.get("ASK_ACCEPT") or "[]")
+    except (ValueError, TypeError):
+        return "", None
+    if not isinstance(commands, list) or not commands:
+        return "", None
+    passed, failed, skipped, timed_out, execution_errors, acceptance = _run_accept(
+        commands,
+        cwd=os.environ.get("ASK_BASE") or None,
+        timeout=CHECK_SECONDS,
+    )
+    summary = f"CHECKS {passed}/{len(commands)}"
+    if failed:
+        non_execution = [command for command in failed if command not in execution_errors]
+        if non_execution:
+            summary += f" (failed: {'; '.join(non_execution)[:200]})"
+        if execution_errors:
+            summary += f" (execution error: {'; '.join(execution_errors)[:200]})"
+    if timed_out:
+        summary += f" (timed out: {'; '.join(timed_out)[:200]})"
+    if skipped:
+        summary += f" (not run: {len(skipped)}; deadline expired: {'; '.join(skipped)[:200]})"
+    return summary + "\n" + scope_note(), acceptance
 
 
 def check_accept():
-    """Run the spec's accept[] where the child runs (so inside its sandbox)."""
-    commands = json.loads(os.environ.get("ASK_ACCEPT") or "[]")
-    if not commands:
-        return ""
-    passed, failed = run_accept(commands, cwd=os.environ.get("ASK_BASE") or None, timeout=CHECK_SECONDS)
-    summary = f"CHECKS {passed}/{len(commands)}" + (f" (failed: {'; '.join(failed)[:200]})" if failed else "") + "\n"
-    return summary + scope_note()
+    """Run the spec's accept[] and preserve the existing text-only CLI contract."""
+    text, _acceptance = check_accept_result()
+    return text
 
 
 def reported_marker(name):
@@ -379,12 +569,19 @@ def report(text):
     outbox = os.environ.get("ASK_OUTBOX")
     if outbox:  # sandboxed: no Herdr socket; agent-sandbox forwards this
         t0 = time.monotonic()
-        text = check_accept() + text
+        accept_out, acceptance = check_accept_result()
         accept_s = round(time.monotonic() - t0, 1) if os.environ.get("ASK_ACCEPT") else None
+        text = accept_out + (text.strip() or "finished")
+        payload = {"text": text}
+        if accept_s is not None:
+            payload["accept_s"] = accept_s
+        if acceptance is not None:
+            payload["acceptance"] = acceptance
         draft = Path(outbox) / f".report-{secrets.token_hex(4)}"
-        draft.write_text(json.dumps({"text": text, "accept_s": accept_s}))
+        draft.write_text(json.dumps(payload))
         draft.rename(Path(outbox) / f"{draft.name[1:]}.json")
         return
+
     own = terminal(me())
     if not own or own.get("labels", {}).get("ask") != "1" or not own.get("parent"):
         die("this terminal is not a delegated child")
@@ -396,19 +593,42 @@ def report(text):
         if own["labels"].get("keep") != "1":
             close_later(own["address"])
         return
-    t0 = time.monotonic()
-    accept_out = check_accept()
-    accept_s = round(time.monotonic() - t0, 1) if os.environ.get("ASK_ACCEPT") else None
-    if accept_s is None and os.environ.get("ASK_ACCEPT_S"):  # measured inside the sandbox
-        accept_s = float(os.environ["ASK_ACCEPT_S"])
+
+    acceptance = None
+    accept_out = ""
+    raw_acceptance = os.environ.get("ASK_ACCEPTANCE")
+    if raw_acceptance:
+        try:
+            acceptance = normalize_acceptance(json.loads(raw_acceptance))
+        except (ValueError, TypeError):
+            acceptance = None
+    if acceptance is not None:
+        # The sandbox relay already ran these checks.  Never execute commands here.
+        accept_s = None
+        try:
+            if os.environ.get("ASK_ACCEPT_S"):
+                accept_s = float(os.environ["ASK_ACCEPT_S"])
+        except (TypeError, ValueError):
+            accept_s = None
+    else:
+        t0 = time.monotonic()
+        accept_out, acceptance = check_accept_result()
+        accept_s = round(time.monotonic() - t0, 1) if os.environ.get("ASK_ACCEPT") else None
+        if accept_s is None and os.environ.get("ASK_ACCEPT_S"):
+            try:
+                accept_s = float(os.environ["ASK_ACCEPT_S"])
+            except (TypeError, ValueError):
+                accept_s = None
     text = accept_out + (text.strip() or "finished")
     found = re.match(r"CHECKS (\d+)/(\d+)", text)
     checks = {"checks": [int(found[1]), int(found[2])]} if found else {}
+
+    saved_path = None
     lines = text.splitlines()
     if len(text) > REPORT_CHARS or len(lines) > REPORT_MAX_LINES:
-        path = save_handoff_report(name, text)
+        saved_path = save_handoff_report(name, text)
         preview = "\n".join(lines[:5])[:300]
-        message = f"{preview}… (full report: {path})"
+        message = f"{preview}… (full report: {saved_path})"
     else:
         message = text
     parent_info = terminal(own["parent"])
@@ -417,17 +637,19 @@ def report(text):
         sent = run(HC, "send", own["parent"], f"REPORT({name}): {message}")
         delivered = sent.returncode == 0
     if not delivered:
-        path = save_handoff_report(name, text)
-        print(f"ask: parent unreachable; report saved to {path}. Do not retry; stop now.")
+        saved_path = save_handoff_report(name, text)
+        print(f"ask: parent unreachable; report saved to {saved_path}. Do not retry; stop now.")
     try:
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(str(int(time.time())))
     except OSError:
         pass
+
     labels = own.get("labels", {})
     provider = quota_row(labels.get("agent", ""), labels.get("model", ""))
     refresh_quota()
     scope = re.search(r"^SCOPE: outside files\[\]: (.*)$", text, re.MULTILINE)
+    rid = trusted_run_id(labels)
     extra = {
         k: v
         for k, v in {
@@ -437,7 +659,10 @@ def report(text):
             "quota_age_s": quota_age(),
             "pool": provider,
             "delivered": delivered,
+            "report_path": str(saved_path) if saved_path is not None else None,
             "scope_out": len(scope[1].split(", ")) if scope else (0 if "SCOPE ok" in text else None),
+            "run_id": rid,
+            "acceptance": acceptance,
         }.items()
         if v is not None
     }
@@ -447,6 +672,8 @@ def report(text):
         log("grade", os.environ["ASK_REVIEWS"], verdict[2].strip(), grade=verdict[1].lower(), by=name)
     if own["labels"].get("keep") != "1":
         close_later(own["address"])
+    if not delivered:
+        raise SystemExit(3)
 
 
 def quota():
@@ -540,43 +767,61 @@ def agent_argv(agent, model, effort, task):
     return argv + [task]
 
 
-def command_exists(command):
-    """Does accept[] item start with something bash could run (not an English sentence)?"""
-    words = command.split()
-    while words and re.fullmatch(r"[A-Za-z_]\w*=\S*", words[0]):
-        words.pop(0)
-    if not words or not words[0][0].isalnum() and words[0][0] not in "./~_":
-        return True  # starts with ( { [ ! or only assignments: leave it to bash
-    return "/" in words[0] or run("bash", "-c", 'type -t "$0"', words[0]).returncode == 0
-
-
-def load_spec(path):
+def load_spec(path, directory="."):
+    invalid = f"invalid spec '{path}'"
     try:
         spec = json.loads(Path(path).read_text())
-        assert isinstance(spec, dict)
-    except (OSError, ValueError, AssertionError):
-        die(f"invalid spec '{path}': not a JSON object (agents/task.schema.json)")
-    problems = []
-    if not isinstance(spec.get("goal"), str) or not spec["goal"].strip():
-        problems.append("goal must be a non-empty string")
-    for key in ("context", "files", "accept", "criteria"):
+    except (OSError, ValueError):
+        die(f"{invalid}: not a JSON object (agents/task.schema.json)")
+    if not isinstance(spec, dict):
+        die(f"{invalid}: not a JSON object (agents/task.schema.json)")
+
+    strings = ("goal", "workspace", "sudo_reason")
+    arrays = ("context", "files", "accept", "criteria")
+    booleans = ("autoallow", "needs_sudo")
+    choices = {
+        "out_of_scope": ("prompt", "deny"),
+        "effort": ("none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"),
+    }
+
+    def nonblank(value):
+        return isinstance(value, str) and bool(value.strip()) and "\0" not in value
+
+    known = {*strings, *arrays, *booleans, *choices, "report_max_lines"}
+    problems = [f"unknown field: {key}" for key in sorted(spec.keys() - known)]
+    for key in strings:
+        if (key == "goal" or key in spec) and not nonblank(spec.get(key)):
+            problems.append(f"{key} must be a non-empty string")
+    for key in booleans:
+        if key in spec and not isinstance(spec[key], bool):
+            problems.append(f"{key} must be a boolean")
+    for key, options in choices.items():
+        if key in spec and spec[key] not in options:
+            problems.append(f"{key} must be one of: {', '.join(options)}")
+    if "report_max_lines" in spec:
+        value = spec["report_max_lines"]
+        if type(value) is not int or value < 1:
+            problems.append("report_max_lines must be a positive integer")
+
+    for key in arrays:
+        if key not in spec and key != "accept":
+            continue
         value = spec.get(key)
-        if value is not None and not (isinstance(value, list) and all(isinstance(c, str) and c for c in value)):
+        if key == "accept" and (value is None or value == []):
+            problems.append("accept needs at least one shell command")
+        elif not isinstance(value, list) or not all(nonblank(c) for c in value):
             problems.append(f"{key} must be an array of non-empty strings (not a single string)")
-    accept = spec.get("accept")
-    if not accept:
-        problems.append("accept needs at least one shell command")
-    elif isinstance(accept, list) and all(isinstance(c, str) for c in accept):
-        for command in accept:
-            if run("bash", "-n", "-c", command).returncode or not command_exists(command):
-                problems.append(
-                    f"accept[] is run with bash -c; this is not a command: {command[:70]!r} (prose goes in goal/criteria)"
-                )
+        elif key == "files" and any(c.splitlines() != [c] for c in value):
+            problems.append("files entries must be single-line paths or globs")
+        elif key == "accept":
+            for command in value:
+                if run("bash", "-n", "-c", command).returncode:
+                    problems.append(f"accept[] has invalid Bash syntax: {command[:70]!r} (prose goes in goal/criteria)")
     if problems:
-        die(f"invalid spec '{path}':\n  - " + "\n  - ".join(problems))
+        die(f"{invalid}:\n  - " + "\n  - ".join(problems))
     wanted = spec.get("workspace")
-    if wanted and project_key(wanted) != project_key():
-        die(f"spec is for project '{wanted}' but this is '{project_root()}'")
+    if wanted and project_key(wanted) != project_key(directory):
+        die(f"spec is for project '{wanted}' but this is '{project_root(directory)}'")
     return spec
 
 
@@ -644,8 +889,10 @@ def spawn(target, args, effort, sudo, keep, sandbox):
         effort = "low"
     effort = effort or roles.get(role, {}).get("effort", "")
     root = project_root()
-    slug = re.sub(r"[^a-z0-9-]+", "-", f"{role}-{Path(root).name}".lower())[:27].strip("-")
-    name = f"{slug}-{secrets.token_hex(2)}"
+    run_id = secrets.token_hex(16)
+    # Keep the external name shape and 32-character size target, adding more entropy.
+    slug = re.sub(r"[^a-z0-9-]+", "-", f"{role}-{Path(root).name}".lower())[:23].strip("-")
+    name = f"{slug}-{secrets.token_hex(4)}"
     text = spec_task(spec) if spec else " ".join(args)
     summary = " ".join((spec["goal"] if spec else text).split())[:120]
     task = text
@@ -674,10 +921,11 @@ def spawn(target, args, effort, sudo, keep, sandbox):
         "ASK_OUT_OF_SCOPE": out_of_scope,
         "ASK_ACCEPT": json.dumps((spec or {}).get("accept", [])),
         "ASK_NAME": name,
+        "ASK_RUN_ID": run_id,
         "ASK_REVIEWS": REVIEW_OF,
     }
-    if spec:  # files already dirty now are not the child's doing
-        context["ASK_BASELINE"] = json.dumps(sorted(dirty_paths(root)))
+    if spec:
+        context["ASK_BASELINE"] = json.dumps(scope_snapshot(root, context["ASK_BASE"], spec.get("files", [])))
     # A CC Switch account-pinned terminal exports CLAUDE_CONFIG_DIR; keep it so
     # Claude children run under that account. The value is a path, not a credential.
     # hc shows argv to anyone listing terminals, so secrets are never forwarded.
@@ -717,6 +965,9 @@ def spawn(target, args, effort, sudo, keep, sandbox):
         "model": model,
         "effort": effort,
         "project": project_key(),
+        "project_id": project_key(),
+        "run_id": run_id,
+        "worktree": str(Path(root).resolve()),
         "task": summary,
         "keep": "1" if keep else "0",
         "where": f"{Path(root).name} / {role}",
@@ -746,11 +997,18 @@ def spawn(target, args, effort, sudo, keep, sandbox):
         if child:
             run("herdr-app", "do", "terminal.keep", "--terminal", child["address"], "--place", "tab")
     start_quota = quota_snapshot(quota_row(agent, model))
+    project_id = project_key()
     extra = {
         "pool": quota_row(agent, model),
         "routed": routed,
         "effort": effort,
+        "run_id": run_id,
+        "project_id": project_id,
         "project": Path(root).name,
+        "worktree": str(Path(root).resolve()),
+        "cwd": str(Path(os.getcwd()).resolve()),
+        "parent": own,
+        "task": summary,
         "spec_files": len((spec or {}).get("files", [])),
         "accept_n": len((spec or {}).get("accept", [])),
         "quota_age_s": quota_age(),
@@ -800,9 +1058,11 @@ def pending():
 
 
 def verify(path, directory):
-    commands = load_spec(path)["accept"]
+    commands = load_spec(path, directory)["accept"]
     t0 = time.monotonic()
-    passed, failed_cmds = run_accept(commands, cwd=directory, verbose=True)
+    passed, failed_cmds, skipped, timed_out, _execution_errors, acceptance = _run_accept(
+        commands, cwd=directory, verbose=True
+    )
     log(
         "verify",
         Path(path).stem,
@@ -810,9 +1070,11 @@ def verify(path, directory):
         passed=passed,
         total=len(commands),
         duration_s=round(time.monotonic() - t0, 1),
-        failed=failed_cmds,
+        failed=failed_cmds + skipped,
+        acceptance=acceptance,
+        timed_out=timed_out,
     )
-    return int(bool(failed_cmds))
+    return int(bool(failed_cmds or skipped or timed_out))
 
 
 def main(argv):

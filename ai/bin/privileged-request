@@ -36,10 +36,8 @@ check)
   linux*)
     if use_pkexec; then
       echo 'Linux: Polkit dialog available'
-    elif [ -x "$REPO_DIR/arch_server/sudo-queue/sudo-queue" ]; then
-      echo 'Linux: headless Telegram approval queue available'
     else
-      echo 'Linux: no Polkit dialog or approval queue available'; exit 1
+      echo 'Linux: no Polkit dialog available'; exit 1
     fi
     ;;
   *)
@@ -76,11 +74,7 @@ linux*)
   if use_pkexec; then
     pkexec /bin/bash "$tmp"
   else
-    queue="$REPO_DIR/arch_server/sudo-queue/sudo-queue"
-    [ -x "$queue" ] || {
-      echo 'privileged-request: Polkit and sudo-queue are unavailable' >&2; exit 1
-    }
-    "$queue" add "$reason" <"$tmp"
+    echo 'privileged-request: Polkit dialog unavailable (headless or no display)' >&2; exit 1
   fi
   ;;
 *)

@@ -19,7 +19,7 @@ function gate(payload, event = "pre") {
   });
 }
 
-export const AgentGatePlugin = async ({ directory }) => {
+export const AgentGatePlugin = async ({ client, directory }) => {
   return {
     "tool.execute.before": async (input, output) => {
       const name = String(input?.tool ?? "");
@@ -42,8 +42,25 @@ export const AgentGatePlugin = async ({ directory }) => {
       }
     },
     event: async ({ event }) => {
-      if (event?.type === "session.idle") {
-        await gate({ last_assistant_message: "finished" }, "stop");
+      if (event?.type !== "session.idle" || !process.env.ASK_PARENT) return;
+      const path = { id: event.properties.sessionID };
+      const { data: session } = await client.session.get({ path, throwOnError: true });
+      if (session.parentID) return;
+
+      const { data: messages } = await client.session.messages({ path, query: { limit: 10 }, throwOnError: true });
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const { info, parts } = messages[i];
+        if (info.role === "user") break;
+        if (info.role !== "assistant" || info.error || !info.time.completed) continue;
+        const text = parts
+          .filter((part) => part.type === "text" && !part.synthetic && !part.ignored)
+          .map((part) => part.text)
+          .join("\n")
+          .trim();
+        if (text) {
+          await gate({ last_assistant_message: text }, "stop");
+          break;
+        }
       }
     },
   };
