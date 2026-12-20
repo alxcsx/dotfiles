@@ -18,6 +18,18 @@ if ask_yn "Configure the OpenSSH server (install openssh, enable and start sshd)
   systemd_enable sshd
 fi
 
+systemd_enable systemd-resolved
+if [ "$(readlink -f /etc/resolv.conf)" != "/run/systemd/resolve/stub-resolv.conf" ]; then
+  step "Point /etc/resolv.conf to systemd-resolved stub" \
+    sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+  step --run-if 'systemctl is-active --quiet tailscaled' \
+    "Restart tailscaled for systemd-resolved DNS" \
+    sudo systemctl restart tailscaled
+  step --run-if 'systemctl is-active --quiet NetworkManager' \
+    "Restart NetworkManager for systemd-resolved DNS" \
+    sudo systemctl restart NetworkManager
+fi
+
 link_dir_content "$MODULE_DIR/hypr" "$CONFIG_DIR/hypr"
 link_dir_content "$MODULE_DIR/noctalia" "$CONFIG_DIR/noctalia"
 link_dir_content "$MODULE_DIR/satty" "$CONFIG_DIR/satty"
@@ -45,6 +57,7 @@ link_file -m "Link noctalia-sync" \
 link_dir_content "$MODULE_DIR/noctalia-state/systemd" "$CONFIG_DIR/systemd/user"
 
 link_dir_content "$MODULE_DIR/environment.d" "$CONFIG_DIR/environment.d"
+link_file -m "Link XCompose" "$MODULE_DIR/XCompose" "$HOME/.XCompose"
 
 VIDEO_MIMES=(
   video/mp4

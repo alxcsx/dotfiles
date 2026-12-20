@@ -1,0 +1,6 @@
+# Override dead_acute + c/C -> ç/Ç for GTK/Electron/XWayland apps (e.g. Discord)
+# that ignore LC_CTYPE=pt_BR.UTF-8 and fall back to en_US Compose (ć).
+include "%L"
+
+<dead_acute> <C> : "Ç" Ccedilla
+<dead_acute> <c> : "ç" ccedilla

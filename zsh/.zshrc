@@ -51,3 +51,6 @@ unset _f
 # --- SPECIAL MODULES
 # changes that aren't tracked in git
 [ -f "$ZDOTDIR/.zshrc.local" ] && source "$ZDOTDIR/.zshrc.local"
+
+# opencode
+export PATH=/home/alexcs/.opencode/bin:$PATH

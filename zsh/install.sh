@@ -55,3 +55,26 @@ step -b \
   sudo chsh -s "$ZSH_PATH" "${SUDO_USER:-$USER}"
 
 export SHELL="$ZSH_PATH"
+
+has_ssh_key=0
+for key in "$HOME/.ssh"/id_*.pub; do
+  if [ -f "$key" ]; then
+    has_ssh_key=1
+    break
+  fi
+done
+
+if [ "$has_ssh_key" -eq 0 ] && ask_yn "No SSH key found in ~/.ssh. Create an ed25519 SSH key?" y; then
+  ssh_passphrase=""
+  if [ "${DOT_DRY_RUN:-0}" != "1" ] && [ -t 0 ]; then
+    printf '%b%s ' "${BLUE}[?]${NC}" "SSH key passphrase (leave empty for none):" >&2
+    read -r -s ssh_passphrase
+    printf '\n' >&2
+  fi
+  step "Create ~/.ssh directory" bash -c 'mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"'
+  _create_ssh_key() {
+    ssh-keygen -q -t ed25519 -f "$HOME/.ssh/id_ed25519" -N "$ssh_passphrase"
+  }
+  step "Generate ed25519 SSH key" _create_ssh_key
+  unset ssh_passphrase
+fi
