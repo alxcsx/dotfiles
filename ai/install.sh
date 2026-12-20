@@ -94,6 +94,7 @@ link_files "$MODULE_DIR/herdr-app" "$HERDR_APP_DIR" \
   mods/agent-ext/{mod.json,main.js} \
   mods/agent-board/{mod.json,main.js} \
   mods/agents-strip/{mod.json,main.js} \
+  mods/machine-stats/{mod.json,main.js} \
   themes/gruber-darker.json layouts/agents.json
 step --skip-if 'merge_json --check "$MODULE_DIR/herdr-app/settings.json" "$HERDR_APP_DIR/settings.json"' \
   "Merge Herdr app settings" \
