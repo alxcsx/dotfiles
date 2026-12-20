@@ -1,6 +1,6 @@
 #!/bin/bash
-# name:		dev.requirements.sh
-# desc:		requirements for dev module
+# name:		emacs.requirements.sh
+# desc:		requirements for emacs module
 # author:	Alex Candido <github:alxcsx>
 
 if false; then

@@ -1,5 +1,5 @@
 [Unit]
-Description=Cloudflare dynamic DNS — keep the Minecraft A record pointed at this machine
+Description=Cloudflare dynamic DNS — keep the A record pointed at this machine
 Documentation=https://github.com/alxcsx/dotfiles/tree/main/arch_server/network
 After=network-online.target
 Wants=network-online.target

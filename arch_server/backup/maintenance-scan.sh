@@ -3,7 +3,7 @@
 #
 # WHY: the expensive part of a maintenance run on this box is the agent *looking* for
 # problems (every tool call re-sends a ~15k-token prompt). So the looking happens here,
-# once, in shell; the agent only triages what this prints and files kanban cards.
+# once, in shell.
 #
 # Every check below has caught a real problem on this box at least once. Nothing
 # speculative: no "consider tuning X" lines, only measured facts with a fix attached.
@@ -16,21 +16,8 @@ emit() { printf '%-4s %-20s %s\n' "$1" "$2" "$3"; }
 found=0
 f() { found=1; emit "$@"; }
 
-# --- 0. the rulebook has to fit in the prompt: Hermes truncates context files at 20000
-# chars and silently drops the tail (it had been hiding the Rules section for months).
-ac=$(wc -c < "$H/AGENTS.md" 2>/dev/null || echo 0)
-[ "${ac:-0}" -gt 19500 ] && f WARN agents-md-too-long "AGENTS.md is $ac chars; the prompt builder truncates at 20000 and drops the tail silently — trim it"
-
-# --- 1. fleet availability (services, model, disk, tailnet, board, cron staleness).
-# Silent when healthy; fleet-notify already paged you if it is not.
-out=$(timeout 120 python3 "$H/dotfiles/ai-assistant/hermes/fleet-check.py" 2>&1)
-[ -n "$out" ] && f FAIL fleet-check "$(tr '\n' ' ' <<<"$out" | cut -c1-400)"
-
-# --- 2. processes nobody owns: (a) listening sockets with no unit and no container
-# (same derivation `svc` uses), (b) anything still running in a session logind no
+# --- 2. processes nobody owns: anything still running in a session logind no
 # longer lists. Found 4 orphans holding 537 MB on 2026-11-07, all of them listeners.
-stray=$(svc 2>/dev/null | grep '^stray listeners' | sed 's/^stray listeners[^:]*: //')
-[ -n "$stray" ] && f WARN stray-listeners "hand-started, no unit/container: $stray"
 live=$(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}' | sort -u)
 orphs=""
 while read -r id; do
@@ -58,26 +45,24 @@ if [ "$dang" -gt 20 ] || [ "$buildah" -gt 0 ]; then
 fi
 
 # --- 5. backup age. A missing snapshot is only discovered when you need one.
-if [ -r "$H/.config/restic/password" ]; then
+BACKUP_CONF="${BACKUP_CONF:-$H/.config/restic/backup.conf}"
+[ -f "$BACKUP_CONF" ] && . "$BACKUP_CONF"
+if [ -r "$H/.config/restic/password" ] && [ -n "${RESTIC_REPOSITORY:-}" ]; then
   last=$(RESTIC_PASSWORD_FILE=$H/.config/restic/password timeout 90 \
-    restic -r rclone:remote:backup snapshots --latest 1 --json 2>/dev/null |
+    restic -r "$RESTIC_REPOSITORY" snapshots --latest 1 --json 2>/dev/null |
     python3 -c 'import json,sys; s=json.load(sys.stdin); print(max(x["time"] for x in s)[:19] if s else "none")' 2>/dev/null)
   if age=$(( ( $(date +%s) - $(date -d "${last:-1970-01-01}" +%s) ) / 3600 )); then
     [ "$age" -gt 36 ] && f FAIL backup-stale "newest restic snapshot is ${age} h old ($last); check journalctl --user -u backup"
   fi
 else
-  f WARN backup-unknown "no ~/.config/restic/password — cannot verify the backup age"
+  f WARN backup-unknown "no restic password or RESTIC_REPOSITORY — cannot verify the backup age"
 fi
 
-# --- 6. DDNS: a stale A record silently breaks the public Minecraft door.
+# --- 6. DDNS: a stale A record silently breaks every public hostname.
 real_ip=$(curl -4 -s -m 10 https://api.ipify.org 2>/dev/null)
 rec_ip=$(journalctl --user -u cloudflare-ddns -n 20 -o cat --no-pager 2>/dev/null | grep -oE '\-> [0-9.]+' | tail -1 | awk '{print $2}')
 [ -n "$real_ip" ] && [ -n "$rec_ip" ] && [ "$real_ip" != "$rec_ip" ] &&
   f WARN ddns-stale "public IP $real_ip but the A record says $rec_ip (journalctl --user -u cloudflare-ddns)"
-
-# --- 7. IPv6 blackholes some destinations; the Telegram gateway then stalls on every send.
-rewalks=$(journalctl --user -u hermes-gateway --since "-24h" -o cat --no-pager 2>/dev/null | grep -c "re-walking IPv4")
-[ "${rewalks:-0}" -gt 5 ] && f WARN ipv6-telegram "$rewalks IPv4 re-walks / 24 h in hermes-gateway: AAAA attempts hang on the Telegram path"
 
 # --- 8. failed system units, minus the three that fail because Secure Boot is off.
 sysfailed=$(systemctl --failed --no-legend --plain 2>/dev/null | grep -vE "pcrlogin|pcrproduct|tpm2-setup" | awk '{print $1}' | paste -sd' ')
@@ -93,32 +78,5 @@ disk=$(df --output=pcent / | tail -1 | tr -dc 0-9)
 sess=$(loginctl list-sessions --no-legend 2>/dev/null | wc -l)
 [ "$sess" -gt 8 ] && f INFO stale-sessions "$sess login sessions open; KillUserProcesses is unset, so anything started in them survives the terminal"
 
-# --- 11. app: deployed commit vs origin, and containers older than the image.
-REPO=$H/services/app
-if [ -d "$REPO/.git" ]; then
-  head=$(git -C "$REPO" rev-parse HEAD 2>/dev/null)
-  origin=$(git -C "$REPO" rev-parse origin/main 2>/dev/null)
-  [ -n "$origin" ] && [ "$head" != "$origin" ] &&
-    f WARN app-behind "checkout at ${head:0:7} but origin/main at ${origin:0:7} (app-cd.timer runs every 5 min — check its log)"
-  for n in 1 2 3 4; do
-    curl -fsS -m 3 -o /dev/null "http://127.0.0.1:4${n}05/health" || f WARN "app$n-down" "no /health on 127.0.0.1:4${n}05"
-  done
-fi
-
-# --- 12. kanban hygiene: cards parked past their usefulness.
-if csv=$(hermes kanban list --json 2>/dev/null); then
-  python3 - "$csv" <<'PY' 2>/dev/null
-import json,sys,time
-rows=json.loads(sys.argv[1]); rows=rows if isinstance(rows,list) else rows.get("tasks",[])
-now=time.time()
-for t in rows:
-    st,ts=t.get("status"),t.get("updated_at") or t.get("created_at") or 0
-    if ts>1e12: ts/=1000
-    age=(now-ts)/3600 if ts else 0
-    if st=="review" and age>6: print(f"WARN {'board-review-stuck':20} {t.get('id')} in review for {age:.0f} h (review_dispatch is off: the reviewer is you)")
-    elif st=="blocked" and age>24: print(f"INFO {'board-blocked':20} {t.get('id')} blocked {age:.0f} h: {(t.get('title') or '')[:60]}")
-PY
-elif true; then :; fi
-
-[ "$found" -eq 0 ] && echo "CLEAN — no findings: units, zram, container storage, backup, DDNS, telegram path, board all normal."
+[ "$found" -eq 0 ] && echo "CLEAN — no findings: units, zram, container storage, backup, DDNS all normal."
 exit 0

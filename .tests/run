@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+map_file="$root/.tests/map"
+map_tests=()
+map_globs=()
+
+usage() {
+  cat <<'EOF'
+Usage: .tests/run [--changed|--all|--list|test...]
+
+  --changed  run tests whose mapped paths changed in commits ahead of upstream (default)
+  --all      run every .tests/test-*.sh
+  --list     print each test and its mapped paths
+  test...    run the named tests (basename, .tests/name, or path)
+EOF
+}
+
+load_map() {
+  local line test globs
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    case "$line" in
+    \#*) continue ;;
+    esac
+    test="${line%%:*}"
+    globs="${line#*:}"
+    test="${test#"${test%%[![:space:]]*}"}"
+    test="${test%"${test##*[![:space:]]}"}"
+    globs="${globs#"${globs%%[![:space:]]*}"}"
+    globs="${globs%"${globs##*[![:space:]]}"}"
+    [ -n "$test" ] || continue
+    map_tests+=("$test")
+    map_globs+=("$globs")
+  done <"$map_file"
+}
+
+changed_files() {
+  local base
+  if git rev-parse --verify --quiet '@{u}' >/dev/null; then
+    base='@{u}'
+  elif git rev-parse --verify --quiet 'origin/main' >/dev/null; then
+    base='origin/main'
+  elif git rev-parse --verify --quiet 'HEAD~1' >/dev/null; then
+    base='HEAD~1'
+  else
+    git show --pretty= --name-only HEAD 2>/dev/null || true
+    return 0
+  fi
+  git diff --name-only "$base..HEAD"
+}
+
+run_tests() {
+  local failed=()
+  local test
+  for test in "$@"; do
+    printf 'run: %s\n' "$test"
+    if [ -x "$test" ]; then
+      if ! timeout 120 "$test"; then failed+=("$test"); fi
+    else
+      if ! timeout 120 bash "$test"; then failed+=("$test"); fi
+    fi
+  done
+  if [ "${#failed[@]}" -gt 0 ]; then
+    printf 'run: failed: %s\n' "${failed[*]}" >&2
+    return 1
+  fi
+}
+
+list_tests() {
+  local -A shown=()
+  local i test
+  {
+    for i in "${!map_tests[@]}"; do
+      test="${map_tests[$i]}"
+      printf '%s: %s\n' "$test" "${map_globs[$i]}"
+      shown["$test"]=1
+    done
+    for test in .tests/test-*.sh; do
+      [ -f "$test" ] || continue
+      if [ -z "${shown["$test"]:-}" ]; then
+        printf '%s:\n' "$test"
+      fi
+    done
+  } | sort
+}
+
+run_changed() {
+  local changed=()
+  local selected=()
+  local i test globs glob path matched
+  mapfile -t changed < <(changed_files)
+  [ "${#changed[@]}" -gt 0 ] || return 0
+  for i in "${!map_tests[@]}"; do
+    test="${map_tests[$i]}"
+    [ -f "$test" ] || continue
+    globs=()
+    read -r -a globs <<<"${map_globs[$i]}"
+    [ "${#globs[@]}" -gt 0 ] || continue
+    matched=0
+    for glob in "${globs[@]}"; do
+      for path in "${changed[@]}"; do
+        # shellcheck disable=SC2053
+        if [[ "$path" == $glob ]]; then
+          matched=1
+          break 2
+        fi
+      done
+    done
+    if [ "$matched" -eq 1 ]; then selected+=("$test"); fi
+  done
+  [ "${#selected[@]}" -gt 0 ] || return 0
+  run_tests "${selected[@]}"
+}
+
+run_all() {
+  local tests=()
+  local test
+  for test in .tests/test-*.sh; do
+    [ -f "$test" ] && tests+=("$test")
+  done
+  [ "${#tests[@]}" -gt 0 ] || return 0
+  run_tests "${tests[@]}"
+}
+
+resolve_test() {
+  local name="$1"
+  if [ -f "$name" ]; then
+    printf '%s\n' "$name"
+  elif [ -f ".tests/$name" ]; then
+    printf '%s\n' ".tests/$name"
+  elif [ -f ".tests/$name.sh" ]; then
+    printf '%s\n' ".tests/$name.sh"
+  else
+    printf 'run: unknown test: %s\n' "$name" >&2
+    return 1
+  fi
+}
+
+load_map
+
+if [ "${#map_tests[@]}" -ne "${#map_globs[@]}" ]; then
+  echo "run: malformed .tests/map" >&2
+  exit 2
+fi
+
+if [ "$#" -eq 0 ]; then
+  run_changed
+else
+  case "$1" in
+  --changed)
+    [ "$#" -eq 1 ] || {
+      usage >&2
+      exit 2
+    }
+    run_changed
+    ;;
+  --all)
+    [ "$#" -eq 1 ] || {
+      usage >&2
+      exit 2
+    }
+    run_all
+    ;;
+  --list)
+    [ "$#" -eq 1 ] || {
+      usage >&2
+      exit 2
+    }
+    list_tests
+    ;;
+  -h | --help)
+    usage
+    ;;
+  -*)
+    printf 'run: unknown option: %s\n' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+  *)
+    tests=()
+    for name in "$@"; do
+      tests+=("$(resolve_test "$name")")
+    done
+    run_tests "${tests[@]}"
+    ;;
+  esac
+fi

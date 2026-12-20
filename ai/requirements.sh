@@ -7,12 +7,11 @@ if false; then
   source "../dot.sh"
 fi
 
-# Node comes from the dev module (mise), and CLAUDE_CONFIG_DIR/COPILOT_HOME
-# from dev/shell/env.zsh — install the dev module first. node merges the agent
-# settings files; npx runs the MCP servers.
-assert [ -n "$(command -v npm)" ] -- \
-  "npm not found" \
-  "Install the dev module first (it provides mise + node + npm env)"
+use_mise
+export UV_PYTHON_PREFERENCE="${UV_PYTHON_PREFERENCE:-system}"
+
+# Node and uv come from the dev module (mise), activated on PATH by use_mise.
+# node merges the agent settings files; npx runs the MCP servers.
 
 # --- Claude Code and configuration managers ---
 require_pkgs \
@@ -26,21 +25,18 @@ require_pkgs \
 # older macOS and would compile rust + llvm from source.
 # difftastic and duckdb come straight from GitHub releases: mise's default
 # (aqua) entries don't match their current macOS arm64 asset names.
-mise_tool() { step "Install or update $2 (mise)" mise use --global "$2@latest"; }
-mise_tool ast-grep ast-grep
-mise_tool hyperfine hyperfine
-mise_tool yq yq
-mise_tool shfmt shfmt
-mise_tool difft github:Wilfred/difftastic
-mise_tool duckdb github:duckdb/duckdb
-mise_tool scc github:boyter/scc
+mise_install_step ast-grep latest
+mise_install_step hyperfine latest
+mise_install_step yq latest
+mise_install_step github:Wilfred/difftastic latest
+mise_install_step github:duckdb/duckdb latest
+mise_install_step github:boyter/scc latest
 
 for tool in pgcli sqlfluff check-jsonschema; do
-  step "Install or update $tool (uv)" uv tool install --upgrade "$tool"
+  uv_tool_step "$tool"
 done
 
 require_pkgs jq arch:bubblewrap arch:chromium
 
 # GDScript formatter/linter (gdformat, gdlint) for Godot 4 projects.
-step "Install or update gdformat (uv)" \
-  uv tool install --upgrade "gdtoolkit==4.*"
+uv_tool_step "gdtoolkit==4.*"

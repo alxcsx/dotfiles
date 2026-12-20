@@ -16,7 +16,7 @@
 # Restore a single file:
 #   SNAP=/mnt/btrfs/snapshots/home-<stamp>
 #   # mount the top level first: sudo mount -o subvolid=5 /dev/nvme0n1p2 /mnt/btrfs
-#   cp "$SNAP/alex/PLAN.md" /home/user/PLAN.md
+#   cp "$SNAP/alex/PLAN.md" "$HOME/PLAN.md"
 set -euo pipefail
 
 DEV=/dev/nvme0n1p2      # verify with: findmnt -no SOURCE /home

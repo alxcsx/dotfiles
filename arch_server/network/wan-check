@@ -10,9 +10,9 @@ It uses check-host.net's public probe nodes (several countries), so the answer i
 independent of this network.
 
 Usage:
-    wan-check                 # probe the public IP on 25565 (Minecraft)
+    wan-check                 # probe the public IP on 443
     wan-check 8443            # probe another port
-    wan-check 25565 1.2.3.4   # probe an explicit address
+    wan-check 443 1.2.3.4     # probe an explicit address
 
 Exit codes: 0 = at least one node connected; 1 = all nodes failed; 2 = usage error.
 """
@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 
 BASE = "https://check-host.net"
-PORTS = {"25565": "Minecraft", "443": "https", "80": "http"}
+PORTS = {"443": "https", "80": "http"}
 
 
 def get(url: str) -> dict:
@@ -56,7 +56,7 @@ def main() -> int:
     if args and args[0] in ("-h", "--help"):
         print(__doc__)
         return 2
-    port = args[0] if args else "25565"
+    port = args[0] if args else "443"
     ip = args[1] if len(args) > 1 else public_ipv4()
     if not port.isdigit() or not all(c.isdigit() or c == "." for c in ip):
         print("wan-check: port must be numeric and ip must be an IPv4 address")

@@ -20,8 +20,18 @@ usage() {
 }
 
 detect_host() {
-  local h="${HOSTNAME:-$(uname -n)}"
-  printf '%s' "${h%%.*}"
+  local h=""
+  if [ -n "${DOT_HOST:-}" ]; then
+    h="$DOT_HOST"
+  else
+    local state_file="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/host"
+    if [ -r "$state_file" ]; then
+      IFS= read -r h <"$state_file" || true
+    fi
+    [ -n "$h" ] || h=$(uname -n)
+  fi
+  h="${h%%.*}"
+  printf '%s' "$h" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]'
 }
 
 list_models() {
@@ -119,7 +129,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$mode" = "host" ]; then
-  host_manifest="$HOSTS_DIR/${host_name}.manifest"
+  host_manifest="$HOSTS_DIR/${host_name}/models.manifest"
   [ -f "$host_manifest" ] || { echo "local-ai-pull: no host manifest '$host_manifest'" >&2; exit 1; }
   if [ "$do_list" = 1 ]; then
     list_models "$host_manifest" 1

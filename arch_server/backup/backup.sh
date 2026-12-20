@@ -6,25 +6,18 @@
 # snapshots — deleting locally costs nothing until a snapshot expires, and the
 # repository is encrypted client-side so Drive never holds plaintext.
 #
-# WHAT IS AND IS NOT IN HERE
-#   included : the board, every session, all 8 profile configs, memories, skills,
-#              SOUL.md files, ~/.hermes/.env, dotfiles, the model preset.
-#              These are the things that cannot be reconstructed.
-#   excluded : *.gguf models (re-downloadable), the hermes-agent git checkout and
-#              ~/.hermes/tools (both re-installable). Cuts the job from ~3.6 GB
-#              to a few MB, which is what makes a daily run cheap.
+# WHAT IS BACKED UP is machine-local config, never committed (see backup/README.md):
+#   ~/.config/restic/backup.conf   RESTIC_REPOSITORY=rclone:<remote>:<folder> (required), BACKUP_TAG
+#   ~/.config/restic/paths         one path per line to include (default: ~/dotfiles)
+#   ~/.config/restic/excludes      restic --exclude-file patterns (optional)
 #
-# NOTE ON ~/.hermes/.env: it holds the Telegram bot token, which grants shell
-# access to this machine. It is included because a restore without it is not a
-# restore — but it is only safe because the restic repo is encrypted. Guard the
-# restic password accordingly.
 set -euo pipefail
 
 export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 
 # Machine-local overrides, read once. Put the destination here so it is set in one
 # place rather than passed on every invocation.
-#   RESTIC_REPOSITORY=rclone:remote:backup
+#   RESTIC_REPOSITORY=rclone:<remote>:<folder>
 BACKUP_CONF="${BACKUP_CONF:-$HOME/.config/restic/backup.conf}"
 # shellcheck source=/dev/null
 [ -f "$BACKUP_CONF" ] && . "$BACKUP_CONF"
@@ -34,7 +27,10 @@ BACKUP_CONF="${BACKUP_CONF:-$HOME/.config/restic/backup.conf}"
 # rclone creates the folders on first write, so nothing has to exist up front — but
 # `restic init` binds to the final path, so choose it BEFORE the first backup. Moving
 # the repo later means copying it, not editing this line.
-RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-rclone:remote:backup}"
+[ -n "${RESTIC_REPOSITORY:-}" ] || {
+  echo "RESTIC_REPOSITORY is not set; put it in $BACKUP_CONF" >&2
+  exit 2
+}
 export RESTIC_REPOSITORY
 export RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/restic/password}"
 
@@ -53,58 +49,21 @@ if ! restic snapshots >/dev/null 2>&1; then
   restic init
 fi
 
-# --files-from keeps the include list readable and adding a path a one-line diff.
-# services/ was added 2026-10-18: it holds the Minecraft world, the AuthMe account
-# database and the Quadlet-adjacent data. Without it a restore brings back
-# ~/.hermes and ~/dotfiles but not the game world or the container definitions.
-#
-# The three root-level docs were added the same day, after PLAN.md was truncated
-# by a bad script edit and turned out to have **no copy anywhere** — not here, not
-# in any snapshot, no btrfs snapshots on this machine. AGENTS.md sat outside the
-# backup list too, one careless write from the same fate.
+# Include list: one path per line, so adding a path is a one-line change.
+PATHS_FILE="${BACKUP_PATHS:-$HOME/.config/restic/paths}"
+EXCLUDES_FILE="${BACKUP_EXCLUDES:-$HOME/.config/restic/excludes}"
 INCLUDE=$(mktemp)
-cat >"$INCLUDE" <<EOF
-$HOME/.hermes
-$HOME/dotfiles
-$HOME/services
-$HOME/PLAN.md
-$HOME/AGENTS.md
-$HOME/README.md
-$HOME/.config/containers/systemd
-$HOME/.config/cloudflare-ddns
-$HOME/.config/egress-proxy
-$HOME/.config/llamacpp/models-preset.ini
-$HOME/.config/llama.cpp
-EOF
+trap 'rm -f "$INCLUDE"' EXIT
+if [ -f "$PATHS_FILE" ]; then
+  grep -vE '^[[:space:]]*(#|$)' "$PATHS_FILE" | sed "s|^~/|$HOME/|" >"$INCLUDE"
+else
+  echo "$HOME/dotfiles" >"$INCLUDE"
+fi
 
 echo "backing up…"
-# The minecraft server jar and plugin jars are deliberately NOT backed up: they
-# are re-fetched on start (VERSION=LATEST, MODRINTH_PROJECTS). Excluding them is
-# the difference between ~9 MB and ~90 MB per snapshot. Keep excludes as bare
-# lines inside this command — a comment in the middle of a backslash-continued
-# command silently terminates it (that bug shipped once and the excludes after
-# the comment never applied).
-restic backup \
-  --files-from "$INCLUDE" \
-  --exclude '*.gguf' \
-  --exclude '*.safetensors' \
-  --exclude "$HOME/.hermes/hermes-agent" \
-  --exclude "$HOME/.hermes/tools" \
-  --exclude "$HOME/.hermes/cache" \
-  --exclude "$HOME/.hermes/installs" \
-  --exclude "$HOME/.hermes/audio_cache" \
-  --exclude "$HOME/.hermes/image_cache" \
-  --exclude "$HOME/.hermes/backups" \
-  --exclude "$HOME/.hermes/kanban/workspaces" \
-  --exclude "$HOME/services/minecraft/data/libraries" \
-  --exclude "$HOME/services/minecraft/data/cache" \
-  --exclude "$HOME/services/minecraft/data/versions" \
-  --exclude "$HOME/services/minecraft/data/logs" \
-  --exclude "$HOME/services/minecraft/data/*.jar" \
-  --exclude "$HOME/services/minecraft/data/plugins/*.jar" \
-  --exclude "$HOME/services/minecraft/data/plugins/*/libs" \
-  --tag derby
-rm -f "$INCLUDE"
+args=(--files-from "$INCLUDE" --exclude '*.gguf' --exclude '*.safetensors' --tag "${BACKUP_TAG:-$(hostname -s)}")
+[ -f "$EXCLUDES_FILE" ] && args+=(--exclude-file "$EXCLUDES_FILE")
+restic backup "${args[@]}"
 
 # Retention. Without this the repository grows forever and Drive fills.
 #

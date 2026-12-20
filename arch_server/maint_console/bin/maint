@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# maint — cheap tty1 maintenance console: tmux session "maint" with
+# status (failed units, uptime, df + btop), files (yazi in $HOME), shell (login).
+set -euo pipefail
+
+SESSION=maint
+TMUX_CMD=(tmux -f /dev/null)
+
+status_once() {
+  printf '== failed user units ==\n'
+  systemctl --user --failed --no-pager 2>&1 || true
+  printf '\n'
+  uptime 2>&1 || true
+  printf '\n'
+  df -h 2>&1 || true
+}
+
+if [[ ${1:-} == --status ]]; then
+  status_once
+  exit 0
+fi
+
+if "${TMUX_CMD[@]}" has-session -t "=$SESSION" 2>/dev/null; then
+  exec "${TMUX_CMD[@]}" attach-session -t "=$SESSION"
+fi
+
+self=$(readlink -f "${BASH_SOURCE[0]}")
+printf -v status_cmd 'watch -n 30 -t %q' "$self --status"
+
+"${TMUX_CMD[@]}" new-session -d -s "$SESSION" -n status -c "$HOME" "$status_cmd"
+"${TMUX_CMD[@]}" set-environment -t "$SESSION" EDITOR micro
+"${TMUX_CMD[@]}" split-window -h -t "$SESSION:status" -c "$HOME" btop
+"${TMUX_CMD[@]}" new-window -t "$SESSION" -n files -c "$HOME" 'env EDITOR=micro yazi'
+"${TMUX_CMD[@]}" new-window -t "$SESSION" -n shell -c "$HOME"
+
+"${TMUX_CMD[@]}" set-option -g mouse on
+
+host=${HOSTNAME:-$(uname -n)}
+host=${host%%.*}
+status_left="#[bold]${host}#[default] load #(cut -d' ' -f1-3 /proc/loadavg)"
+if compgen -G '/sys/class/power_supply/BAT*' >/dev/null; then
+  status_left+=" bat #(head -n1 /sys/class/power_supply/BAT*/capacity 2>/dev/null)%"
+fi
+"${TMUX_CMD[@]}" set-option -t "$SESSION" status-left-length 80
+"${TMUX_CMD[@]}" set-option -t "$SESSION" status-left "$status_left"
+
+"${TMUX_CMD[@]}" bind-key -n F1 select-window -t "$SESSION:status"
+"${TMUX_CMD[@]}" bind-key -n F2 select-window -t "$SESSION:files"
+"${TMUX_CMD[@]}" bind-key -n F3 select-window -t "$SESSION:shell"
+
+"${TMUX_CMD[@]}" select-window -t "$SESSION:status"
+"${TMUX_CMD[@]}" select-pane -t "$SESSION:status.0"
+
+exec "${TMUX_CMD[@]}" attach-session -t "=$SESSION"

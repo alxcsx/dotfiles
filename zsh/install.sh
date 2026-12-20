@@ -8,7 +8,7 @@ if false; then
   source "../dot.sh"
 fi
 
-ZSH_DEST="${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
+ZSH_DEST="$DOT_CONFIG_DIR/zsh"
 XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
 XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 ZSH_SRC="$DOTFILES_DIR/zsh"
@@ -29,7 +29,7 @@ step \
     'export ZDOTDIR=\"\$XDG_CONFIG_HOME/zsh\"' | sudo tee -a '$ZSHENV_PATH' > /dev/null"
 
 ensure_btrfs_subvol "$XDG_CACHE_HOME"
-step "Create XDG directories" mkdir -p "$ZSH_DEST" "$XDG_CACHE_HOME/zsh" "$XDG_STATE_HOME/zsh"
+ensure_dir "$ZSH_DEST" "$XDG_CACHE_HOME/zsh" "$XDG_STATE_HOME/zsh"
 
 for file in .zshrc .zshenv .zprofile .zlogin .zlogout; do
   SOURCE="$ZSH_SRC/$file"
@@ -42,11 +42,8 @@ done
 
 link_file -m "Symlink Custom Modules Dir" "$ZSH_SRC/modules" "$MODULES_LINK"
 
-BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
-step "Create local bin and mount directories" mkdir -p "$BIN_DIR" "$HOME/mnt"
-step --skip-if '[ -x "$ZSH_SRC/bin/mntssh" ]' \
-  "Make mntssh executable" \
-  chmod +x "$ZSH_SRC/bin/mntssh"
+BIN_DIR="$DOT_BIN_DIR"
+ensure_dir "$BIN_DIR" "$HOME/mnt"
 link_file "$ZSH_SRC/bin/mntssh" "$BIN_DIR/mntssh"
 
 step -b \
@@ -71,10 +68,11 @@ if [ "$has_ssh_key" -eq 0 ] && ask_yn "No SSH key found in ~/.ssh. Create an ed2
     read -r -s ssh_passphrase
     printf '\n' >&2
   fi
-  step "Create ~/.ssh directory" bash -c 'mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"'
+  step --skip-if '[[ -d "$HOME/.ssh" ]] && [ "$(stat -c %a "$HOME/.ssh" 2>/dev/null || stat -f %Lp "$HOME/.ssh" 2>/dev/null)" = 700 ]' \
+    "Create ~/.ssh directory" bash -c 'mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"'
   _create_ssh_key() {
     ssh-keygen -q -t ed25519 -f "$HOME/.ssh/id_ed25519" -N "$ssh_passphrase"
   }
-  step "Generate ed25519 SSH key" _create_ssh_key
+  step --skip-if '[[ -f "$HOME/.ssh/id_ed25519" ]]' "Generate ed25519 SSH key" _create_ssh_key
   unset ssh_passphrase
 fi

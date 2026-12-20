@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily restic backup of the agent fleet
+Description=Daily restic backup 
 
 [Timer]
 # 04:00 — the model server is idle and nothing on the board is mid-task.

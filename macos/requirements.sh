@@ -7,9 +7,6 @@ if false; then
   source "../dot.sh"
 fi
 
-assert is_os macos -- \
-  "Not on MACOS" \
-  "This Module Only Works on Darwin Machines"
 
 step -I \
   --skip-if 'xcode-select -p >/dev/null 2>&1' \

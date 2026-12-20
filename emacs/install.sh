@@ -4,12 +4,18 @@ if false; then
   source "../dot.sh"
 fi
 
-command -v mise >/dev/null 2>&1 && eval "$(mise activate bash)"
+use_mise
 
-EMACS_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/emacs"
+# Match dev/shell/env.zsh install locations without relying on its exports leaking.
+export CARGO_HOME="${CARGO_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/cargo}"
+export RUSTUP_HOME="${RUSTUP_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/rustup}"
+export NPM_CONFIG_PREFIX="${NPM_CONFIG_PREFIX:-$HOME/.local}"
+
+EMACS_CONFIG_DIR="$DOT_CONFIG_DIR/emacs"
 
 # Cargo is provided by mise in your dev module
-step "Install Rust LSP Booster" \
+step --skip-if 'command -v emacs-lsp-booster >/dev/null 2>&1 || [ -x "${CARGO_HOME:-$HOME/.cargo}/bin/emacs-lsp-booster" ]' \
+  "Install Rust LSP Booster" \
   cargo install emacs-lsp-booster
 
 # Mermaid CLI (`mmdc`) for inline flowchart/diagram rendering in Emacs Markdown view mode
@@ -18,8 +24,7 @@ step --run-if 'command -v npm >/dev/null 2>&1' \
   "Install Mermaid CLI (mmdc)" \
   npm install -g @mermaid-js/mermaid-cli@latest
 
-step "Set Emacs config dir" \
-  mkdir -p "$EMACS_CONFIG_DIR"
+ensure_dir "$EMACS_CONFIG_DIR"
 
 step --run-if '[ -d "$HOME/.emacs.d" ] && [ ! -L "$HOME/.emacs.d" ]' -b \
   "Clear Existing ~/.emacs.d" \
@@ -28,21 +33,11 @@ step --run-if '[ -d "$HOME/.emacs.d" ] && [ ! -L "$HOME/.emacs.d" ]' -b \
 link_dir_content -b "$MODULE_DIR/config" "$EMACS_CONFIG_DIR"
 
 # Unity wrapper script
-BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
+BIN_DIR="$DOT_BIN_DIR"
 
-step "Set local bin dir" \
-  mkdir -p "$BIN_DIR"
-
-step --skip-if '[ -x "$MODULE_DIR/bin/unity-emacs" ]' \
-  "Make unity-emacs executable" \
-  chmod +x "$MODULE_DIR/bin/unity-emacs"
+ensure_dir "$BIN_DIR"
 
 link_file "$MODULE_DIR/bin/unity-emacs" "$BIN_DIR/unity-emacs"
-
-step --skip-if '[ -x "$MODULE_DIR/bin/notes-sync" ]' \
-  "Make notes-sync executable" \
-  chmod +x "$MODULE_DIR/bin/notes-sync"
-
 link_file "$MODULE_DIR/bin/notes-sync" "$BIN_DIR/notes-sync"
 
 _setup_gdrive_remote() {
@@ -68,7 +63,8 @@ _setup_gdrive_remote() {
 
 if command -v rclone >/dev/null 2>&1 && ! rclone listremotes 2>/dev/null | grep -qx 'gdrive:'; then
   if ask_yn "Configure Google Drive OAuth for ~/Notes sync (rclone gdrive:)?" y; then
-    step -I "Authenticate rclone Google Drive remote (gdrive:)" _setup_gdrive_remote
+    step -I --skip-if 'rclone listremotes 2>/dev/null | grep -qx "gdrive:"' \
+      "Authenticate rclone Google Drive remote (gdrive:)" _setup_gdrive_remote
     step -I --run-if 'rclone listremotes 2>/dev/null | grep -qx "gdrive:"' \
       "Initialize ~/Notes sync with Google Drive" \
       "$BIN_DIR/notes-sync" --resync
@@ -77,20 +73,16 @@ fi
 
 # Directory handler (Dired/Dirvish) - Linux FreeDesktop / XDG
 if [[ "$OS" == "linux" ]]; then
-  step --skip-if '[ -x "$MODULE_DIR/bin/emacs-dired" ]' \
-    "Make emacs-dired executable" \
-    chmod +x "$MODULE_DIR/bin/emacs-dired"
-
   link_file "$MODULE_DIR/bin/emacs-dired" "$BIN_DIR/emacs-dired"
 
   APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 
-  step "Set applications dir" \
-    mkdir -p "$APPS_DIR"
+  ensure_dir "$APPS_DIR"
 
   link_file "$MODULE_DIR/applications/emacs-dired.desktop" "$APPS_DIR/emacs-dired.desktop"
 
   step --run-if 'command -v update-desktop-database >/dev/null 2>&1' \
+    --skip-if '[[ -f "$APPS_DIR/mimeinfo.cache" ]] && grep -q "emacs-dired.desktop" "$APPS_DIR/mimeinfo.cache"' \
     "Update desktop database" \
     update-desktop-database "$APPS_DIR"
 

@@ -5,9 +5,9 @@ Why this runs here and not on the router: the F@st 5657 speaks the DynDNS
 protocol against a fixed provider list, and Cloudflare does not speak DynDNS —
 it only accepts authenticated API calls. So the updater lives on the box.
 
-Minecraft note: the record MUST be DNS-only (grey cloud). Cloudflare's proxy
-handles HTTP/HTTPS only, so a proxied record silently breaks game clients that
-connect on raw TCP 25565. This script refuses to mark the record proxied.
+Note: the record MUST be DNS-only (grey cloud). Cloudflare's proxy handles
+HTTP/HTTPS only, so a proxied record silently breaks raw TCP services.
+This script refuses to mark the record proxied.
 
 Config: ~/.config/cloudflare-ddns/env (sourced, keep it 600, never commit it)
     CF_API_TOKEN=...        # Zone:DNS:Edit, scoped to the one zone
@@ -176,7 +176,7 @@ def main() -> int:
             return 0
         if rec.get("proxied"):
             sys.exit(f"refusing: {record} is proxied (orange cloud). Cloudflare's "
-                     f"proxy does not carry raw TCP 25565 — set it to DNS-only.")
+                     f"proxy does not carry raw TCP — set it to DNS-only.")
         print(f"{'would update' if dry else 'updating'}: {record} {rec['content']} -> {ip}")
         if not dry:
             api("PATCH", f"/zones/{zone_id}/dns_records/{rec['id']}", token, {

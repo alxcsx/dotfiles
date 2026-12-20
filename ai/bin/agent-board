@@ -8,13 +8,14 @@ tasks        delegated children and what they were asked (hc labels)
 waiting      agents blocked on a person: questions and dialogs (hc status)
 permissions  agent-gate requests awaiting a decision
 history      recent delegations and reports (written by ask)
+runs         live and recent historical runs
 """
 
 import json
 import os
+import re
 import subprocess
 import sys
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -36,7 +37,7 @@ def output(*argv):
 def load(text, fallback):
     try:
         return json.loads(text)
-    except ValueError:
+    except (ValueError, TypeError):
         return fallback
 
 
@@ -45,18 +46,29 @@ def usage():
 
 
 def terminals():
-    listed = load(output(HC, "ls", "--json"), {}).get("terminals", [])
-    local = [t["address"] for t in listed if "/" not in t["address"]]
+    result = load(output(HC, "ls", "--json"), {})
+    listed = result.get("terminals", []) if isinstance(result, dict) else []
+    local = [
+        t["address"]
+        for t in listed
+        if isinstance(t, dict) and isinstance(t.get("address"), str) and "/" not in t["address"]
+    ]
     with ThreadPoolExecutor(max_workers=8) as pool:
         found = pool.map(lambda a: load(output(HC, "get", a, "--json"), None), local)
-    return [t for t in found if t]
+    return [t for t in found if isinstance(t, dict)]
 
 
 def task(t):
     labels = t.get("labels") or {}
+    agent = labels.get("agent", "")
+    model = labels.get("model", "")
+    if agent and model and ":" not in model:
+        model = f"{agent}:{model}"
+    elif not model:
+        model = agent
     return {
-        "address": t["address"], "name": t.get("name") or t["address"], "parent": t.get("parent"),
-        "role": labels.get("role", ""), "model": f"{labels.get('agent', '')}:{labels.get('model', '')}".rstrip(":"),
+        "address": t.get("address", ""), "name": t.get("name") or t.get("address", ""), "parent": t.get("parent"),
+        "role": labels.get("role", ""), "model": model,
         "where": labels.get("where", ""), "task": labels.get("task", ""),
         "state": (t.get("status") or {}).get("state") or t.get("state", ""), "since_ms": t.get("created_ms"),
     }  # fmt: skip
@@ -78,7 +90,10 @@ def permissions():
     for path in sorted((GATE / "requests").glob("*.req.json")):
         if path.with_name(path.name.replace(".req.json", ".decision.json")).exists():
             continue
-        request = load(path.read_text(), None)
+        try:
+            request = load(path.read_text(), None)
+        except (FileNotFoundError, OSError):
+            continue
         if request:
             found.append({
                 "id": request.get("id", ""), "tag": request.get("tag", ""), "worker": request.get("worker", ""),
@@ -87,25 +102,401 @@ def permissions():
     return found
 
 
-def history(limit=15):
+def journal():
+    """Read the append-only journal once; malformed and truncated records are skipped."""
+    entries = []
     try:
-        with HISTORY.open() as handle:
-            lines = deque(handle, maxlen=limit)
+        with HISTORY.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                entry = load(line, None)
+                if isinstance(entry, dict):
+                    entries.append(entry)
     except OSError:
-        return []
-    return [entry for entry in (load(line, None) for line in reversed(lines)) if entry]
+        pass
+    return entries
+
+
+def history(entries=None, limit=15):
+    if entries is None:
+        entries = journal()
+    return list(reversed(entries[-limit:])) if limit is not None else list(reversed(entries))
+
+
+def epoch(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = int(value)
+    if abs(value) >= 100000000000:
+        value //= 1000
+    return value
+
+
+def run_id(entry):
+    value = entry.get("run_id")
+    if value is None:
+        return None
+    value = str(value)
+    return value or None
+
+
+def entry_name(entry):
+    value = entry.get("name")
+    return str(value) if value else None
+
+
+def entry_at(entry):
+    return epoch(entry.get("at"))
+
+
+def latest_event(entries, kinds):
+    found = None
+    found_rank = None
+    for order, entry in enumerate(entries):
+        if entry.get("event") not in kinds:
+            continue
+        at = entry_at(entry)
+        rank = (at if at is not None else -1, order)
+        if found_rank is None or rank > found_rank:
+            found = entry
+            found_rank = rank
+    return found
+
+
+def acceptance_summary(report):
+    structured = report.get("acceptance")
+    if isinstance(structured, dict):
+        passed = structured.get("passed")
+        total = structured.get("total")
+        if (
+            isinstance(passed, int)
+            and not isinstance(passed, bool)
+            and isinstance(total, int)
+            and not isinstance(total, bool)
+        ):
+            results = structured.get("results")
+            normalized = []
+            if isinstance(results, list):
+                for result in results:
+                    if not isinstance(result, dict):
+                        continue
+                    normalized.append(
+                        {
+                            "index": result.get("index"),
+                            "status": result.get("status"),
+                            "command": result.get("command"),
+                        }
+                    )
+            return {"passed": passed, "total": total, "results": normalized}
+
+    checks = report.get("checks")
+    if isinstance(checks, (list, tuple)) and len(checks) >= 2:
+        passed, total = checks[0], checks[1]
+    elif isinstance(checks, dict):
+        passed, total = checks.get("passed"), checks.get("total")
+    else:
+        match = re.match(r"CHECKS\s+(\d+)\/(\d+)", str(report.get("text") or ""))
+        passed, total = (int(match.group(1)), int(match.group(2))) if match else (None, None)
+    if (
+        isinstance(passed, int)
+        and not isinstance(passed, bool)
+        and isinstance(total, int)
+        and not isinstance(total, bool)
+    ):
+        return {"passed": passed, "total": total, "results": []}
+    return None
+
+
+def merge_canonical(row, entry, fields):
+    for field in fields:
+        if entry.get(field) is not None and row.get(field) is None:
+            row[field] = entry[field]
+
+
+def new_run(rid=None, name=None):
+    return {
+        "id": rid if rid else (f"legacy:{name}" if name else "legacy:"),
+        "name": name,
+        "task": None,
+        "role": None,
+        "model": None,
+        "project": None,
+        "project_id": None,
+        "worktree": None,
+        "cwd": None,
+        "parent": None,
+        "address": None,
+        "state": "unknown",
+        "started_at": None,
+        "ended_at": None,
+        "acceptance": None,
+        "delivery": "unknown",
+        "report": None,
+        "_sort": -1,
+    }
+
+
+def apply_report(row, report):
+    if report:
+        row["report"] = report.get("text") if isinstance(report.get("text"), str) else None
+        delivered = report.get("delivered")
+        row["delivery"] = "sent" if delivered is True else ("saved" if delivered is False else "unknown")
+        row["acceptance"] = acceptance_summary(report)
+        if isinstance(report.get("report_path"), str):
+            row["report_path"] = report["report_path"]
+
+
+def modern_rows(entries):
+    rows = {}
+    fields = ("task", "role", "model", "project", "project_id", "worktree", "cwd", "parent")
+    for entry in entries:
+        rid = run_id(entry)
+        if not rid:
+            continue
+        row = rows.setdefault(rid, new_run(rid=rid))
+        name = entry_name(entry)
+        if name and row["name"] is None:
+            row["name"] = name
+        at = entry_at(entry)
+        if at is not None:
+            row["_sort"] = max(row["_sort"], at)
+        row.setdefault("_entries", []).append(entry)
+
+    for row in rows.values():
+        run_entries = row.pop("_entries")
+        start = latest_event(run_entries, ("start",))
+        report = latest_event(run_entries, ("report",))
+        end = latest_event(run_entries, ("done", "exit"))
+        grade = latest_event(run_entries, ("grade",))
+
+        starts = [entry for entry in run_entries if entry.get("event") == "start"]
+        if starts:
+            start_times = [entry_at(entry) for entry in starts if entry_at(entry) is not None]
+            row["started_at"] = min(start_times) if start_times else None
+            merge_canonical(row, start, fields)
+            if row["task"] is None:
+                row["task"] = start.get("text")
+            if isinstance(start.get("accept_n"), int) and not isinstance(start.get("accept_n"), bool):
+                row["_accept_n"] = start["accept_n"]
+
+        if report:
+            row["name"] = entry_name(report) or row["name"]
+            merge_canonical(row, report, fields)
+            apply_report(row, report)
+
+        if grade and isinstance(grade.get("grade"), str):
+            row["grade"] = grade["grade"]
+
+        if end:
+            row["ended_at"] = entry_at(end)
+            row["state"] = "closed" if end.get("event") == "done" else "exited"
+            if end.get("event") == "exit":
+                if "exit_code" in end:
+                    row["exit_code"] = end["exit_code"]
+                elif "code" in end:
+                    row["exit_code"] = end["code"]
+        elif report:
+            row["ended_at"] = entry_at(report)
+            row["state"] = "reported"
+
+        if report is None and "_accept_n" in row:
+            row["accept_n"] = row["_accept_n"]
+        row.pop("_accept_n", None)
+
+        for entry in run_entries:
+            at = entry_at(entry)
+            if at is not None:
+                row["_sort"] = max(row["_sort"], at)
+    return rows
+
+
+def legacy_match(entry, start):
+    evidence = 0
+    for field in ("project_id", "worktree", "cwd", "parent", "project", "task"):
+        if entry.get(field) is not None:
+            evidence += 1
+            if start.get(field) != entry[field]:
+                return False
+    return evidence > 0
+
+
+def legacy_rows(entries, excluded_names):
+    starts = {}
+    for entry in entries:
+        if run_id(entry):
+            continue
+        if entry.get("event") == "start":
+            name = entry_name(entry)
+            if name:
+                starts.setdefault(name, []).append(entry)
+
+    names = {}
+    for entry in entries:
+        if run_id(entry):
+            continue
+        name = entry_name(entry)
+        if name and name not in excluded_names:
+            names.setdefault(name, []).append(entry)
+
+    fields = ("task", "role", "model", "project", "project_id", "worktree", "cwd", "parent")
+    rows = {}
+    for name, grouped in names.items():
+        start_options = starts.get(name, [])
+        if len(start_options) == 1:
+            start = start_options[0]
+            relevant = grouped
+        elif len(start_options) > 1:
+            start = max(start_options, key=lambda entry: entry_at(entry) or -1)
+            relevant = []
+            for entry in grouped:
+                matches = [candidate for candidate in start_options if legacy_match(entry, candidate)]
+                if len(matches) == 1:
+                    relevant.append(entry)
+        else:
+            start = None
+            relevant = grouped
+
+        row = new_run(name=name)
+        if start:
+            row["started_at"] = entry_at(start)
+            merge_canonical(row, start, fields)
+            if row["task"] is None:
+                row["task"] = start.get("text")
+            if isinstance(start.get("accept_n"), int) and not isinstance(start.get("accept_n"), bool):
+                row["_accept_n"] = start["accept_n"]
+
+        report = latest_event(relevant, ("report",))
+        end = latest_event(relevant, ("done", "exit"))
+        grade = latest_event(relevant, ("grade",))
+
+        if report:
+            merge_canonical(row, report, fields)
+            apply_report(row, report)
+        if grade and isinstance(grade.get("grade"), str):
+            row["grade"] = grade["grade"]
+
+        if end:
+            row["ended_at"] = entry_at(end)
+            row["state"] = "closed" if end.get("event") == "done" else "exited"
+            if end.get("event") == "exit":
+                if "exit_code" in end:
+                    row["exit_code"] = end["exit_code"]
+                elif "code" in end:
+                    row["exit_code"] = end["code"]
+        elif report:
+            row["ended_at"] = entry_at(report)
+            row["state"] = "reported"
+
+        if report is None and "_accept_n" in row:
+            row["accept_n"] = row.pop("_accept_n")
+        elif "_accept_n" in row:
+            row.pop("_accept_n")
+
+        for entry in relevant + ([start] if start else []):
+            at = entry_at(entry)
+            if at is not None:
+                row["_sort"] = max(row["_sort"], at)
+        rows[name] = row
+    return rows
+
+
+def live_started_at(terminal):
+    for key in ("started_at", "created_at"):
+        converted = epoch(terminal.get(key))
+        if converted is not None:
+            return converted
+    value = terminal.get("created_ms")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value) // 1000
+
+
+def live_model(labels):
+    agent = labels.get("agent") or ""
+    model = labels.get("model") or ""
+    if agent and model and ":" not in model:
+        return f"{agent}:{model}"
+    return model or agent
+
+
+def runs(entries, live):
+    modern = modern_rows(entries)
+
+    live_ids = set()
+    live_names = set()
+    for terminal in live:
+        labels = terminal.get("labels") or {}
+        rid = labels.get("run_id")
+        if rid is not None:
+            live_ids.add(str(rid))
+        else:
+            name = terminal.get("name") or terminal.get("address")
+            if name:
+                live_names.add(name)
+
+    legacy = legacy_rows(entries, live_names)
+
+    live_result = []
+    for terminal in live:
+        labels = terminal.get("labels") or {}
+        rid = str(labels["run_id"]) if labels.get("run_id") is not None else None
+        name = terminal.get("name") or terminal.get("address") or ""
+        base = modern.get(rid) if rid else legacy.get(name)
+        if base:
+            row = dict(base)
+            row.pop("_sort", None)
+            row.pop("_accept_n", None)
+        else:
+            row = new_run(rid=rid, name=name)
+            row.pop("_sort", None)
+
+        row["id"] = rid if rid else f"legacy:{name}"
+        row["name"] = name
+        row["address"] = terminal.get("address") or None
+        row["state"] = (terminal.get("status") or {}).get("state") or terminal.get("state") or "unknown"
+        row["ended_at"] = None
+        if row["started_at"] is None:
+            row["started_at"] = live_started_at(terminal)
+
+        if labels.get("task") is not None:
+            row["task"] = labels["task"]
+        if labels.get("role") is not None:
+            row["role"] = labels["role"]
+        model = live_model(labels)
+        if model:
+            row["model"] = model
+        for field in ("project_id", "project", "worktree", "cwd", "parent"):
+            if labels.get(field) is not None:
+                row[field] = labels[field]
+        if terminal.get("parent") is not None:
+            row["parent"] = terminal["parent"]
+        live_result.append(row)
+
+    historical = []
+    for rid, row in modern.items():
+        if rid not in live_ids:
+            historical.append(row)
+    historical.extend(legacy.values())
+
+    historical.sort(key=lambda row: row.get("_sort", -1), reverse=True)
+    for row in historical:
+        row.pop("_sort", None)
+    return live_result + historical[:15]
 
 
 def snapshot():
     with ThreadPoolExecutor() as pool:
-        quota, live = pool.submit(usage), pool.submit(terminals)
-        live = live.result()
+        quota = pool.submit(usage)
+        live_future = pool.submit(terminals)
+        journal_future = pool.submit(journal)
+        live = live_future.result()
+        entries = journal_future.result()
         return {
             "usage": quota.result(),
             "tasks": [task(t) for t in live if (t.get("labels") or {}).get("ask") == "1"],
             "waiting": [w for w in map(waiting, live) if w],
             "permissions": permissions(),
-            "history": history(),
+            "history": history(entries),
+            "runs": runs(entries, live),
         }
 
 
@@ -121,6 +512,7 @@ def main(argv):
         print(f"  {row['name']:<8} {row['state']:<7} {row['note']}")
     for title, key, line in (
         ("tasks", "tasks", lambda t: f"{t['name']}  {t['model']}  {t['state']}  {t['task']}"),
+        ("runs", "runs", lambda r: f"{r['id']}  {r['name']}  {r['state']}  {(r.get('task') or '')[:100]}"),
         ("waiting on you", "waiting", lambda w: f"{w['name']}  [{w['kind']}]  {w['message'][:120]}"),
         ("permissions", "permissions", lambda p: f"{p['id']}  [{p['tag']}]  {p['detail'][:120]}"),
         ("recent", "history", lambda h: f"{h['event']:<6} {h['name']}  {' '.join(h['text'].split())[:100]}"),

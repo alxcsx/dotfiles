@@ -7,11 +7,14 @@ if false; then
   source "../dot.sh"
 fi
 
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
-BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
+use_mise
+
+CONFIG_DIR="$DOT_CONFIG_DIR"
+BIN_DIR="$DOT_BIN_DIR"
 OMP_HOME="$HOME/.omp/agent"
 OMP_BIN_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/omp/bin"
-CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$CONFIG_DIR/claude}"
+export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$CONFIG_DIR/claude}"
+CLAUDE_HOME="$CLAUDE_CONFIG_DIR"
 AGENTS_MD="$MODULE_DIR/agents/AGENTS.md"
 
 # Installers drop binaries here; make them resolvable in this shell too.
@@ -40,52 +43,27 @@ JS
 }
 
 ## - omp + Herdr cross-agent orchestration (omp, agy, claude over hc) --
-install_or_update_omp() {
-  if [ -x "$OMP_BIN_DIR/omp" ]; then
-    PATH="$OMP_BIN_DIR:$PATH" "$OMP_BIN_DIR/omp" update
-  else
-    PI_INSTALL_DIR="$OMP_BIN_DIR" run_remote_script "https://omp.sh/install"
-  fi
-}
-
-install_or_update_herdr() {
-  if command -v herdr >/dev/null 2>&1; then
-    herdr update
-  else
-    HERDR_INSTALL_DIR="$BIN_DIR" run_remote_script "https://herdr.dev/install.sh"
-  fi
-}
-
-install_or_update_hc() {
-  if command -v hc >/dev/null 2>&1; then
-    hc update
-  else
-    HC_INSTALL_DIR="$BIN_DIR" run_remote_script "https://releases.herdr.dev/core/install.sh"
-  fi
-}
-
-install_or_update_opencode() {
+_install_omp() { PI_INSTALL_DIR="$OMP_BIN_DIR" run_remote_script "https://omp.sh/install"; }
+_install_herdr() { HERDR_INSTALL_DIR="$BIN_DIR" run_remote_script "https://herdr.dev/install.sh"; }
+_install_hc() { HC_INSTALL_DIR="$BIN_DIR" run_remote_script "https://releases.herdr.dev/core/install.sh"; }
+_install_opencode() { run_remote_script "https://opencode.ai/install"; }
+_update_opencode() {
   local bin
   bin=$(command -v opencode || echo "$HOME/.opencode/bin/opencode")
-  if [ -x "$bin" ]; then
-    "$bin" upgrade || true
-  else
-    run_remote_script "https://opencode.ai/install"
-  fi
-  if [ -x "$HOME/.opencode/bin/opencode" ] && [ ! -e "$BIN_DIR/opencode" ]; then
-    ln -s "$HOME/.opencode/bin/opencode" "$BIN_DIR/opencode"
-  fi
+  "$bin" upgrade || true
 }
 
-install_herdr_app() {
-  run_remote_script "https://releases.herdr.dev/app/install.sh"
-}
-
-step "Install or update omp" install_or_update_omp
-step "Install or update opencode" install_or_update_opencode
-step "Install or update herdr TUI" install_or_update_herdr
-step "Install or update herdr-core (hc)" install_or_update_hc
-step "Install or update Herdr app (GUI)" install_herdr_app
+install_or_update "omp" '[ -x "$OMP_BIN_DIR/omp" ]' \
+  env PATH="$OMP_BIN_DIR:$PATH" "$OMP_BIN_DIR/omp" update -- _install_omp
+install_or_update "opencode" '[ -x "$(command -v opencode || echo "$HOME/.opencode/bin/opencode")" ]' \
+  _update_opencode -- _install_opencode
+if [ -x "$HOME/.opencode/bin/opencode" ] && [ ! -e "$BIN_DIR/opencode" ]; then
+  ln -s "$HOME/.opencode/bin/opencode" "$BIN_DIR/opencode"
+fi
+install_or_update "herdr TUI" 'command -v herdr >/dev/null 2>&1' herdr update -- _install_herdr
+install_or_update "herdr-core (hc)" 'command -v hc >/dev/null 2>&1' hc update -- _install_hc
+install_or_update "Herdr app (GUI)" 'command -v herdr-app >/dev/null 2>&1' \
+  run_remote_script https://releases.herdr.dev/app/install.sh -- https://releases.herdr.dev/app/install.sh
 
 HERDR_APP_DIR="${HERDR_APP_HOME:-$CONFIG_DIR/herdr-app}"
 
@@ -103,16 +81,6 @@ step --skip-if 'merge_json --check "$MODULE_DIR/herdr-app/keys.json" "$HERDR_APP
   "Merge Herdr app keybindings" \
   merge_json "$MODULE_DIR/herdr-app/keys.json" "$HERDR_APP_DIR/keys.json"
 
-step --skip-if '[ "$(git -C "$MODULE_DIR" config core.hooksPath)" = .githooks ]' \
-  "Enable repository git hooks (format, lint, tests)" \
-  git -C "$MODULE_DIR" config core.hooksPath .githooks
-
-# Strips AI co-author lines from every repository's commits. An existing global
-# hooksPath of the person's own is left alone.
-step --run-if '[ -z "$(git config --global core.hooksPath)" ]' \
-  "Install global git hooks (no AI co-authors)" \
-  git config --global core.hooksPath "$MODULE_DIR/git-hooks"
-
 link_files "$MODULE_DIR" "$OMP_HOME" mcp.json \
   omp/config.yml=config.yml omp/models.yml=models.yml \
   omp/extensions/agent-gate.ts=extensions/agent-gate.ts \
@@ -122,7 +90,7 @@ link_files "$MODULE_DIR" "$OMP_HOME" mcp.json \
 # via disabledExtensions in omp/config.yml).
 link_file -m "Link agent rules for omp" "$AGENTS_MD" "$OMP_HOME/AGENTS.md"
 
-step "Create Antigravity config directory" mkdir -p "$HOME/.gemini/config"
+ensure_dir "$HOME/.gemini/config"
 link_file -m "Link agent rules for agy" "$AGENTS_MD" "$HOME/.gemini/GEMINI.md"
 step --skip-if 'merge_json --check "$MODULE_DIR/agy/hooks.json" "$HOME/.gemini/config/hooks.json"' \
   "Merge Antigravity permission gate hook" \
@@ -131,7 +99,7 @@ step --skip-if 'merge_json --check "$MODULE_DIR/agy/settings.json" "$HOME/.gemin
   "Merge Antigravity CLI settings" \
   merge_json "$MODULE_DIR/agy/settings.json" "$HOME/.gemini/antigravity-cli/settings.json"
 
-step "Create Claude Code config directory" mkdir -p "$CLAUDE_HOME/agents"
+ensure_dir "$CLAUDE_HOME/agents"
 step --skip-if 'merge_json --check "$MODULE_DIR/claude/settings.json" "$CLAUDE_HOME/settings.json"' \
   "Merge Claude Code settings" \
   merge_json "$MODULE_DIR/claude/settings.json" "$CLAUDE_HOME/settings.json"
@@ -170,7 +138,7 @@ step --skip-if '[ -f "$CLAUDE_HOME/hooks/herdr-agent-state.sh" ]' \
   env CLAUDE_CONFIG_DIR="$CLAUDE_HOME" herdr integration install claude
 
 OPENCODE_HOME="$CONFIG_DIR/opencode"
-step "Create OpenCode config directory" mkdir -p "$OPENCODE_HOME/plugins"
+ensure_dir "$OPENCODE_HOME/plugins"
 link_file -m "Link agent rules for OpenCode" "$AGENTS_MD" "$OPENCODE_HOME/AGENTS.md"
 link_file -m "Link agent-gate plugin for OpenCode" "$MODULE_DIR/opencode/plugins/agent-gate.ts" "$OPENCODE_HOME/plugins/agent-gate.ts"
 step --skip-if '[ -f "$OPENCODE_HOME/plugins/herdr-agent-state.js" ]' \
@@ -180,7 +148,7 @@ step --skip-if '[ -f "$OPENCODE_HOME/plugins/herdr-agent-state.js" ]' \
 link_files "$MODULE_DIR/bin" "$BIN_DIR" omp omp-ui ask agent-gate agent-context agent-ext \
   agent-board agent-quota agent-analytics privileged-request mcp-chrome-devtools agents-index
 # Links into this module whose source was removed (Codex/Copilot configs, old helpers).
-remove_stale_links "$BIN_DIR"/{quota,codex-quota.py,orch} \
+remove_stale_links "$BIN_DIR"/{quota,codex-quota.py,orch,ask-gate-ui} \
   "${HERDR_APP_HOME:-$CONFIG_DIR/herdr-app}"/mods/agent-gate/{mod.json,main.js} \
   "${CODEX_HOME:-$HOME/.codex}"/{AGENTS.md,hooks.json,rules/internal.rules} \
   "${XDG_DATA_HOME:-$HOME/.local/share}/copilot"/{copilot-instructions.md,hooks/agent-gate.json}

@@ -28,21 +28,23 @@
       (file-name-nondirectory file))))
 
 (defun my/dashboard--insert-sync-status ()
-  "Insert the Notes sync indicator, with a sync button when one is needed."
+  "Insert the Notes sync indicator and actions."
   (when (bound-and-true-p my/notes-sync-status)
-    (let ((needed (bound-and-true-p my/notes-sync-needed)))
-      (insert "    "
-              (propertize my/notes-sync-status 'face (if needed 'warning 'shadow)))
-      (when needed
+    (insert "    "
+            (propertize my/notes-sync-status
+                        'face (if (bound-and-true-p my/notes-sync-needed) 'warning 'shadow)))
+    (dolist (action '(("[Sync now]" . my/notes-sync)
+                      ("[Force sync…]" . my/notes-sync-force)))
+      (let ((command (cdr action)))
         (insert "  ")
         (widget-create 'item
-          :tag "[Sync now]"
-          :action (lambda (&rest _) (call-interactively #'my/notes-sync))
+          :tag (car action)
+          :action (lambda (&rest _) (call-interactively command))
           :mouse-face 'highlight
           :button-prefix ""
           :button-suffix ""
-          :format "%[%t%]"))
-      (insert "\n"))))
+          :format "%[%t%]")))
+    (insert "\n")))
 
 (defun my/dashboard-insert-notes (list-size)
   "Insert a Notes section with up to LIST-SIZE recently modified notes."
