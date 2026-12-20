@@ -32,7 +32,6 @@ require_pkgs \
   adw-gtk-theme \
   dunst \
   networkmanager-l2tp \
-  networkmanager-strongswan \
   strongswan \
   aur:noctalia-git \
   aur:zen-browser-bin
