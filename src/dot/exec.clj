@@ -47,9 +47,9 @@
   "Run an install action, forwarding stderr to the step and returning the exit status."
   [{:keys [repo verbose]} cmd opts]
   (let [{:keys [exit err]} @(process (merge {:cmd cmd :dir repo :in ""
-                                            :out (if verbose :inherit :discard)
-                                            :err :string}
-                                           opts))]
+                                             :out (if verbose :inherit :discard)
+                                             :err :string}
+                                            opts))]
     (when (and (string? err) (seq err)) (binding [*out* *err*] (print err)))
     exit))
 
@@ -101,12 +101,13 @@
         path (str/join ":" (distinct (concat [(dirs :bin) (str mise-data "/shims") (str (dirs :home) "/.local/bin")]
                                              (str/split (base "PATH" "") #":" -1))))
         base (assoc base "PATH" path "UV_PYTHON_PREFERENCE" "system")
-        source (fs/absolutize (fs/path repo "dev" "shell" "env.zsh"))]
-    (if (and (not dry-run) (fs/regular-file? source))
-      (let [{:keys [exit out]} @(proc/process {:cmd ["/bin/bash" "-c" "source \"$1\" && exec /usr/bin/env -0" "bash" (str source)]
+        sources (mapv (comp str fs/absolutize) (sort (fs/glob repo "*/shell/env.zsh")))]
+    (if (and (not dry-run) (seq sources))
+      (let [script "for f; do source \"$f\" || exit; done; exec /usr/bin/env -0"
+            {:keys [exit out]} @(proc/process {:cmd (into ["/bin/bash" "-c" script "bash"] sources)
                                                :dir repo :env base :out :string :err :inherit})]
         (when-not (zero? exit)
-          (throw (ex-info (str "Could not load " source) {})))
+          (throw (ex-info (str "Could not load " (str/join " " sources)) {})))
         (merge base
                (into {} (comp (remove empty?) (map #(str/split % #"=" 2))
                               (remove (comp #{"PWD" "OLDPWD" "SHLVL" "_"} first)))

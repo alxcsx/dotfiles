@@ -28,12 +28,6 @@ export ERL_AFLAGS="-kernel shell_history enabled -kernel shell_history_file_byte
 export __GL_SHADER_DISK_CACHE_PATH="$XDG_CACHE_HOME/nv"
 export CUDA_CACHE_PATH="$XDG_CACHE_HOME/nv"
 
-# --- AI STUF
-export PI_CODING_AGENT_DIR="$XDG_CONFIG_HOME/pi"
-export CLAUDE_CONFIG_DIR="$XDG_CONFIG_HOME/claude"
-export OLLAMA_MODELS="$XDG_DATA_HOME/ollama/models"
-export HF_HOME="$XDG_DATA_HOME/huggingface"
-
 # --- MISC LANGUAGES
 export PYTHONUSERBASE="$XDG_DATA_HOME/python"
 export GOPATH="$XDG_DATA_HOME/go"

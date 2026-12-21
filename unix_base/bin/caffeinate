@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Keep the machine awake while a command runs (default: until interrupted).
+# Linux counterpart of macOS caffeinate; its -dimsu style flags are ignored.
+while (($#)); do
+  case $1 in
+    -[dDiImsu]*) shift ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+(($#)) || set -- sleep infinity
+
+# Exit rather than die on an interrupt so the blank timeout is always restored.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [[ -t 1 ]]; then
+  trap 'setterm --blank 1 2>/dev/null' EXIT
+  setterm --blank 0 2>/dev/null
+fi
+systemd-inhibit --what=idle:sleep:handle-lid-switch --why=caffeinate -- "$@"
