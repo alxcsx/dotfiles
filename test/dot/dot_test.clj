@@ -6,7 +6,7 @@
             [dot.main :as main]
             [dot.os :as os]))
 
-(declare repo make-env module! plan expected-plan expect-failure os-fixture!)
+(declare repo make-env module! raw-module! plan expected-plan expect-failure os-fixture!)
 
 (deftest hard-and-order-only-dependencies
   (fs/with-temp-dir [root {}]
@@ -36,8 +36,8 @@
   (fs/with-temp-dir [root {}]
     (let [tree (str (fs/path root "cycle"))
           env (make-env root {:repo-dir tree :host "testhost"})]
-      (module! tree "ai" {:depends [{:to "dev" :kind :hard}]})
-      (module! tree "dev" {:depends [{:to "ai" :kind :hard}]})
+      (module! tree "ai" {:needs ["dev"]})
+      (module! tree "dev" {:needs ["ai"]})
       (expect-failure env ["install" "ai"] "Dependency cycle"))))
 
 (deftest os-distro-constraints-and-conditional-edges
@@ -122,9 +122,16 @@
   (fs/create-dirs (fs/parent file))
   (spit file content))
 
-(defn- module! [repo module metadata]
+(defn- module! [repo module header]
   (put! (fs/file repo module "module.clj")
-        (str "(assoc " (pr-str metadata) " :requires (constantly []) :install (constantly []))")))
+        (str "(dot.module/defmodule " module " " (pr-str header) ")\n(install)")))
+
+(defn- raw-module! [repo module metadata]
+  (put! (fs/file repo module "module.clj")
+        (str "(dot.module/defmodule " module " {})\n"
+             "(dot.module/declare-header! "
+             (pr-str (assoc metadata :packages (or (:packages metadata) []))) ")\n"
+             "(install)")))
 
 (defn- make-env
   ([root] (make-env root {}))
@@ -159,13 +166,14 @@
     (is (str/includes? err message) (str "expected " (pr-str message) " in " (pr-str err)))))
 
 (defn- os-fixture! [tree]
-  (doseq [[module metadata] {"linux_only" {:os ["linux"]}
-                             "mac_only" {:os ["macos"]}
-                             "arch_only" {:os ["arch"]}
-                             "dep1" {}
-                             "soft_dep" {}
-                             "cond_hard" {:depends [{:to "dep1" :kind :hard :os "linux"}]}
-                             "mac_cond" {:depends [{:to "dep1" :kind :hard :os "macos"}]}
-                             "cond_soft" {:depends [{:to "soft_dep" :kind :order-only :os "linux"}]}
-                             "bad" {:depends [{:to "" :kind :hard :os "linux"}]}}]
-    (module! tree module metadata)))
+  (doseq [[module header] {"linux_only" {:os #{:linux}}
+                           "mac_only" {:os #{:macos}}
+                           "arch_only" {:os #{:arch}}
+                           "dep1" {}
+                           "soft_dep" {}}]
+    (module! tree module header))
+  (doseq [[module deps] {"cond_hard" [{:to "dep1" :kind :hard :os "linux"}]
+                         "mac_cond" [{:to "dep1" :kind :hard :os "macos"}]
+                         "cond_soft" [{:to "soft_dep" :kind :order-only :os "linux"}]
+                         "bad" [{:to "" :kind :hard :os "linux"}]}]
+    (raw-module! tree module {:depends deps})))

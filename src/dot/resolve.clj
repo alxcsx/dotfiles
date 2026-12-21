@@ -1,6 +1,7 @@
 (ns dot.resolve
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
+            [dot.module :as module]
             [dot.os :as os]
             [dot.state :as state]
             [malli.core :as m]))
@@ -25,16 +26,11 @@
 
 (def ^:private name-schema [:re #"(?U)\A[\p{Alnum}_][\p{Alnum}_.-]*\z"])
 
-(def ^:private edge-string-schema
-  [:re #"(?U)\A(?:[\p{Alnum}_][\p{Alnum}_.-]*:)?~?[\p{Alnum}_][\p{Alnum}_.-]*\z"])
-
 (def ^:private edge-schema
-  [:or
-   [:map
-    [:to name-schema]
-    [:kind [:enum :hard :order-only]]
-    [:os {:optional true} [:maybe name-schema]]]
-   edge-string-schema])
+  [:map
+   [:to name-schema]
+   [:kind [:enum :hard :order-only]]
+   [:os {:optional true} [:maybe name-schema]]])
 
 (defn- valid-name? [s]
   (boolean (m/validate name-schema s)))
@@ -55,26 +51,14 @@
   (fail (str "Invalid dependency entry in " module "/module.clj: " entry)))
 
 (defn- module-definition [env module source]
-  (let [manifest (load-file (str source))
+  (let [dir (str (fs/parent source))
+        manifest (module/load-module dir)
         constraints (:os manifest)]
-    (when-not (and (map? manifest) (fn? (:requires manifest)) (fn? (:install manifest)))
-      (fail (str "Invalid module contract: " source)))
     (doseq [constraint constraints]
       (when-not (valid-name? constraint) (invalid-entry module (str "@" constraint))))
     (when (and (seq constraints) (not (apply os/is-os env constraints)))
       (fail (str "Module " module " only works on " (str/join " or " constraints))))
-    (assoc manifest :module-dir (str (fs/parent source)))))
-
-(defn- parse-edge [module entry]
-  (if-not (m/validate edge-schema entry)
-    (invalid-entry module entry)
-    (if (map? entry)
-      entry
-      (let [[head tail] (str/split entry #":" 2)
-            [os dep] (if (nil? tail) [nil head] [head tail])
-            soft? (str/starts-with? dep "~")
-            to (if soft? (subs dep 1) dep)]
-        {:to to :kind (if soft? :order-only :hard) :os os}))))
+    (assoc manifest :module-dir dir)))
 
 (defn- discover [{:keys [repo no-deps] :as env} modules rows announce!]
   (let [initial (into {} (map (fn [m] [m (module-definition env m (module-source repo m nil))])) modules)]
@@ -83,7 +67,9 @@
         (let [[defs added deps]
               (reduce
                (fn [[defs added deps :as acc] entry]
-                 (let [{:keys [to kind os]} (parse-edge module entry)
+                 (let [{:keys [to kind os]} (if (m/validate edge-schema entry)
+                                              entry
+                                              (invalid-entry module entry))
                        known? (contains? defs to)
                        source (when-not known? (module-source repo to module))]
                    ;; Validate targets even for inactive OS edges and --no-deps.

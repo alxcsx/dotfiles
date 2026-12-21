@@ -4,12 +4,13 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dot.main :as main]
+            [dot.module :as module]
             [dot.os :as os]
             [dot.step :as step]))
 
 (def ^:private repo (str (fs/canonicalize ".")))
 (def ^:private ai-dir (str (fs/path repo "ai")))
-(def ^:private manifest (load-file (str (fs/path ai-dir "module.clj"))))
+(def ^:private manifest (module/load-module ai-dir))
 
 (declare make-env cli)
 
@@ -85,7 +86,7 @@
       (spit (str base-file) (json/generate-string {"model" "opus" "removeMe" nil "nested" {"b" 20 "c" 30} "arr" [1 2]}))
       (spit (str overlay-file) (json/generate-string {"model" "sonnet" "nested" {"c" nil "d" 40} "arr" [3]}))
 
-      (let [{:keys [desc skip-if fn]} (ai/merge-json-step ctx "Merge test settings" "claude/settings.json" dest)]
+      (let [{:keys [desc skip-if fn]} (ai/merge-json-step "Merge test settings" "claude/settings.json" dest)]
         (is (= "Merge test settings" desc))
         (is (false? (skip-if ctx)))
         (fn ctx)
@@ -99,7 +100,7 @@
       (testing "other host without overlay ignores janga overlay"
         (let [derby-ctx {:module-dir (str mod-dir) :host "derby"}
               derby-dest (fs/path root "dest" "derby.json")
-              {:keys [skip-if fn]} (ai/merge-json-step derby-ctx "Merge derby" "claude/settings.json" derby-dest)]
+              {:keys [skip-if fn]} (ai/merge-json-step "Merge derby" "claude/settings.json" derby-dest)]
           (is (false? (skip-if derby-ctx)))
           (fn derby-ctx)
           (is (= {"model" "opus" "nested" {"b" 20 "c" 30} "arr" [1 2]}
@@ -109,7 +110,7 @@
       (testing "no-op skip when destination already matches"
         (let [noop-dest (fs/path root "dest" "noop.json")
               _ (spit (str noop-dest) (json/generate-string {"model" "sonnet" "nested" {"b" 20 "d" 40} "arr" [3] "extra" 1}))
-              {:keys [skip-if]} (ai/merge-json-step ctx "Noop" "claude/settings.json" noop-dest)]
+              {:keys [skip-if]} (ai/merge-json-step "Noop" "claude/settings.json" noop-dest)]
           (is (true? (skip-if ctx))))))))
 
 (defn- make-env [root {:keys [os distro host]}]

@@ -4,16 +4,18 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dot.main :as main]
+            [dot.module :as module]
             [dot.os :as os]
             [dot.pkg :as pkg]
-            [dot.step :as step]))
+            [dot.step :as step]
+            [dot.systemd :as systemd]))
 
 (declare repo make-env cli modules)
 
 (deftest manifests-satisfy-contract
   (doseq [m modules]
     (testing m
-      (let [manifest (load-file (str (fs/path repo m "module.clj")))]
+      (let [manifest (module/load-module (str (fs/path repo m)))]
         (is (map? manifest))
         (is (vector? (:depends manifest)))
         (is (vector? (:os manifest)))
@@ -56,7 +58,7 @@
 
       (testing "darwin/macos dry-run macos/emacs-client"
         (let [ec-dir (str (fs/path repo "macos" "emacs-client"))
-              manifest (load-file (str (fs/path ec-dir "module.clj")))
+              manifest (module/load-module ec-dir)
               ctx (assoc mac-env :module "macos/emacs-client" :module-dir ec-dir :dry-run true)
               req (step/run-steps! :dry-run ctx ((:requires manifest) ctx))
               inst (step/run-steps! :dry-run ctx (:next-number req) ((:install manifest) ctx))]
@@ -67,7 +69,7 @@
 
 (deftest unix-base-restarts-services-only-when-resolv-newly-linked
   (fs/with-temp-dir [root {}]
-    (let [manifest (load-file (str (fs/path repo "unix_base" "module.clj")))
+    (let [manifest (module/load-module (str (fs/path repo "unix_base")))
           ctx (assoc (make-env root {:os "linux" :distro "arch" :host "janga"})
                      :module "unix_base"
                      :module-dir (str (fs/path repo "unix_base")))
@@ -80,7 +82,7 @@
               ran (atom [])]
           (with-redefs-fn
             {(ns-resolve 'unix-base 'stub-linked?) (fn [_] @linked?)
-             (ns-resolve 'unix-base 'service-active?) (fn [_ unit] (= unit "tailscaled"))
+             #'systemd/unit-active? (fn ([_ unit] (= unit "tailscaled")) ([_ _ unit] (= unit "tailscaled")))
              #'proc/process (fn [{:keys [cmd]}]
                               (swap! ran conj cmd)
                               (when (= ["sudo" "-n" "ln"] (take 3 cmd))
@@ -98,7 +100,7 @@
         (let [ran (atom [])]
           (with-redefs-fn
             {(ns-resolve 'unix-base 'stub-linked?) (constantly true)
-             (ns-resolve 'unix-base 'service-active?) (constantly true)
+             #'systemd/unit-active? (constantly true)
              #'proc/process (fn [{:keys [cmd]}]
                               (swap! ran conj cmd)
                               (delay {:exit 0 :out "" :err ""}))}
@@ -114,7 +116,7 @@
 (deftest starship-updates-even-when-the-binary-exists
   (fs/with-temp-dir [root {}]
     (let [ctx (assoc (make-env root {:distro "debian"}) :module "zsh")
-          manifest (load-file (str (fs/path repo "zsh" "module.clj")))
+          manifest (module/load-module (str (fs/path repo "zsh")))
           install (last ((:requires manifest) ctx))
           calls (atom [])]
       (with-redefs [fs/which (constantly "/usr/local/bin/starship")

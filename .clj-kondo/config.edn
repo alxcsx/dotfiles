@@ -1,5 +1,11 @@
-{:lint-as {babashka.fs/with-temp-dir clojure.core/let}
+{:hooks {:analyze-call {dot.module/defmodule hooks.dot.module/defmodule
+                        dot.module/step hooks.dot.module/step}}
+ :lint-as {babashka.fs/with-temp-dir clojure.core/let}
  ;; <module>/module.clj files all live in `module.clj`; the namespace is the module name,
  ;; and tests call into them through that name after `load-file`.
  :linters {:namespace-name-mismatch {:level :off}
-           :unresolved-namespace {:exclude [ai]}}}
+           :unresolved-namespace {:exclude [ai dot.module]}
+           ;; defmodule refers every verb; a module uses only some.
+           :unused-referred-var {:exclude {dot.module [requires install step sh sh-interactive ok? out which on os? ctx here host-file home config bin
+                                                       data cache state-home units mkdir link link-tree shell-links include
+                                                       packages mise uv run-now!]}}}}

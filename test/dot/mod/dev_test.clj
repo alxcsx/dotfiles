@@ -5,6 +5,7 @@
             [clojure.test :refer [deftest is testing]]
             [dot.exec :as exec]
             [dot.main :as main]
+            [dot.module :as module]
             [dot.os :as os]
             [dot.step :as step]
             [dot.ui :as ui]))
@@ -49,7 +50,9 @@
             mac-steps ((:requires dev-manifest) mac-ctx)]
         (is (str/includes? (:desc (first linux-steps)) "inotify-tools"))
         (is (not (str/includes? (:desc (first mac-steps)) "inotify-tools")))
-        (is (= "Install or update mise" (:desc (last linux-steps))))
+        (is (= (str "Install packages: git podman podman-compose direnv fd ripgrep openssl pkgconf xh "
+                    "bash-language-server wxwidgets libffi unixodbc inotify-tools")
+               (:desc (last linux-steps))))
         (is (zero? (:exit (dry-run! linux-ctx linux-steps))))
         (is (zero? (:exit (dry-run! mac-ctx mac-steps)))))
       (let [linux-ctx (make-ctx root "local-ai" :os-name "linux" :distro "arch")
@@ -178,8 +181,8 @@
           probes (atom [])
           steps [(find-step ((:install dev-manifest) ctx) "Link mise's current Elixir")]]
       (with-redefs [exec/probe (fn [cmd out]
-                                (swap! probes conj [cmd out])
-                                @result)]
+                                 (swap! probes conj [cmd out])
+                                 @result)]
         (is (zero? (:exit (dry-run! ctx steps))))
         (is (empty? @probes))
         (doseq [response [nil {:exit 1 :out (str target "\n")} {:exit 0 :out "\n"} {:exit 0 :out (str target "\n")}]]
@@ -238,13 +241,13 @@
                                      (is (= "nvidia-smi" (first cmd)))
                                      (delay {:exit 0 :out vram}))
                       ui/ask-input (fn [_ _ default]
-                                         (is (fs/directory? (fs/path config "models")))
-                                         (swap! prompts conj default)
-                                         "gpu-8gb")
+                                     (is (fs/directory? (fs/path config "models")))
+                                     (swap! prompts conj default)
+                                     "gpu-8gb")
                       ui/ask-yn (fn [_ prompt _]
-                                      (is (fs/regular-file? preset))
-                                      (swap! prompts conj prompt)
-                                      false)]
+                                  (is (fs/regular-file? preset))
+                                  (swap! prompts conj prompt)
+                                  false)]
           (let [steps ((:install local-ai-manifest) ctx)
                 selected [(first steps) (find-step steps "Configure llama.cpp preset")
                           (find-step steps "Download local AI models")]]
@@ -269,8 +272,8 @@
           steps [(find-step ((:install local-ai-manifest) ctx) "Configure llama.cpp preset")]]
       (spit preset original)
       (with-redefs [ui/ask-yn (fn [_ prompt _]
-                                    (is (str/includes? prompt "with janga"))
-                                    @accept?)]
+                                (is (str/includes? prompt "with janga"))
+                                @accept?)]
         (let [{:keys [exit err]} (run-local! ctx steps)]
           (is (zero? exit) err)
           (is (str/includes? err "-custom-preset=true"))
@@ -294,8 +297,8 @@
                                    (swap! calls conj cmd)
                                    (delay {:exit (if (some #{"is-enabled" "is-active"} cmd) 1 0)}))
                     ui/ask-yn (fn [_ prompt _]
-                                    (is (str/includes? prompt "Enable and start"))
-                                    @accept?)]
+                                (is (str/includes? prompt "Enable and start"))
+                                @accept?)]
         (let [steps [(find-step ((:install local-ai-manifest) ctx) "Enable llamacpp-daemon.service (user)")]
               enable ["systemctl" "--user" "enable" "--now" "llamacpp-daemon.service"]]
           (is (empty? @calls))
@@ -360,10 +363,10 @@
 (def ^:private repo (str (fs/canonicalize ".")))
 
 (def ^:private dev-manifest
-  (load-file (str (fs/path repo "dev" "module.clj"))))
+  (module/load-module (str (fs/path repo "dev"))))
 
 (def ^:private local-ai-manifest
-  (load-file (str (fs/path repo "local-ai" "module.clj"))))
+  (module/load-module (str (fs/path repo "local-ai"))))
 
 (defn- test-dirs [root]
   {:home (str (fs/path root "home"))
