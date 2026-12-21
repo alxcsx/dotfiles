@@ -51,6 +51,12 @@
         (link/link-file (fs/path module-dir "bin" "mntssh")
                         (fs/path (:bin dirs) "mntssh"))))
 
+(defn- caffeinate-steps [{:keys [dirs module-dir] :as ctx}]
+  ;; macOS ships its own caffeinate, which ~/.local/bin would shadow.
+  (when (os/is-os ctx "linux")
+    (link/link-file (fs/path module-dir "bin" "caffeinate")
+                    (fs/path (:bin dirs) "caffeinate"))))
+
 (defn- prewarm-step []
   {:desc "Warm Babashka Maven cache (malli)"
    :skip-if (fn [_]
@@ -81,4 +87,4 @@
                              {:desc "Restart NetworkManager for systemd-resolved DNS"
                               :run-if (fn [ctx] (and (not @linked-before?) (service-active? ctx "NetworkManager")))
                               :cmd ["sudo" "systemctl" "restart" "NetworkManager"]}]))]
-              (vec (concat [(prewarm-step)] linux (mntssh-steps ctx) [(ssh-key-step ctx)]))))}
+              (vec (concat [(prewarm-step)] linux (mntssh-steps ctx) (caffeinate-steps ctx) [(ssh-key-step ctx)]))))}

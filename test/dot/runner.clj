@@ -56,7 +56,7 @@
    'dot.ensure-dir-test ["src/dot/link.clj" "src/dot/step.clj"]
    'dot.isolation-test ["src/dot/main.clj" "src/dot/step.clj" "src/dot/state.clj"]
    'dot.foundation-test ["src/dot/**" "dot" "bb.edn" "hosts/**" "test/dot/fixtures/**"]
-   'dot.exec-test ["src/dot/exec.clj" "src/dot/main.clj" "src/dot/step.clj" "dev/shell/env.zsh"]
+   'dot.exec-test ["src/dot/exec.clj" "src/dot/main.clj" "src/dot/step.clj" "*/shell/env.zsh"]
    'dot.step-test ["src/dot/step.clj" "src/dot/ui.clj"]
    'dot.link-test ["src/dot/link.clj"]
    'dot.pkg-test ["src/dot/pkg.clj"]

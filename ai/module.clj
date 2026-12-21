@@ -113,7 +113,8 @@
    "agent-board" "agent-quota" "agent-analytics" "privileged-request"
    "mcp-chrome-devtools" "agents-index"])
 
-{:depends [{:to "dev" :kind :hard}]
+{:depends [{:to "dev" :kind :hard}
+           {:to "zsh" :kind :order-only}]
  :os []
  :requires (fn [ctx]
              (vec
@@ -251,6 +252,7 @@
                 [{:desc "Install Herdr OpenCode integration"
                   :skip-if (fn [_] (fs/regular-file? (fs/path opencode-home "plugins" "herdr-agent-state.js")))
                   :cmd ["herdr" "integration" "install" "opencode"]}]
+                (link/link-shell-module ctx "ai" module-dir)
 
                 (apply link/link-files (fs/path module-dir "bin") bin bin-scripts)
 

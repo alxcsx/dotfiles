@@ -21,35 +21,3 @@ alias -- -='cd -'
 
 
 alias vim='nvim'
-
-if [[ "$OSTYPE" == linux* ]]; then
-  caffeinate() {
-    while (( $# )); do
-      case "$1" in
-        -[dDiImsu]*) shift ;;
-        --) shift; break ;;
-        *) break ;;
-      esac
-    done
-    (( $# )) || set -- sleep infinity
-    # Turn an interrupt into a return so non-interactive Zsh also runs always.
-    setopt localoptions localtraps
-    trap 'return 130' INT
-    {
-      [[ -t 1 ]] && setterm --blank 0 2>/dev/null
-      systemd-inhibit --what=idle:sleep:handle-lid-switch --why=caffeinate -- "$@"
-    } always {
-      [[ -t 1 ]] && setterm --blank 1 2>/dev/null
-      :
-    }
-  }
-fi
-
-# herdr
-if (( $+commands[herdr] )); then
-  alias h='herdr'
-  alias hs='herdr status'
-  alias hm='herdr machine'
-  alias hw='herdr worktree'
-  source <(herdr completion zsh)
-fi

@@ -15,7 +15,7 @@
 
 (deftest manifest-satisfies-contract
   (is (map? manifest))
-  (is (= [{:to "dev" :kind :hard}] (:depends manifest)))
+  (is (= [{:to "dev" :kind :hard} {:to "zsh" :kind :order-only}] (:depends manifest)))
   (is (= [] (:os manifest)))
   (is (fn? (:requires manifest)))
   (is (fn? (:install manifest))))
