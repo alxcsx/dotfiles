@@ -1,10 +1,10 @@
-{:paths ["src" "test" "ai/src" "ai/test" "arch_server/test" "local-ai/src" "local-ai/test" "zsh/src" "zsh/test"]
+{:paths ["src" "test" "ai/src" "ai/test" "arch_server/test" "local-ai/src" "local-ai/test" "unix_base/src" "unix_base/test"]
  :deps {metosin/malli {:mvn/version "0.16.4"}}
  :tasks
  {:requires ([babashka.fs :as fs]
              [dot.runner :as runner])
   :init (do (def clj-dirs (mapv str (filter fs/directory? (map fs/path ["src" "test" "ai/src" "ai/test" "arch_server/test"
-                                                                       "local-ai/src" "local-ai/test" "zsh/src" "zsh/test"]))))
+                                                                        "local-ai/src" "local-ai/test" "unix_base/src" "unix_base/test"]))))
             (def clj-roots (into clj-dirs (map str (fs/glob "." "*/module.clj")))))
   test {:doc "Run all clojure.test suites"
         :task (runner/-main "--all")}
