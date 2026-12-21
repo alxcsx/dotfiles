@@ -70,7 +70,11 @@
     (let [manifest (load-file (str (fs/path repo "unix_base" "module.clj")))
           ctx (assoc (make-env root {:os "linux" :distro "arch" :host "janga"})
                      :module "unix_base"
-                     :module-dir (str (fs/path repo "unix_base")))]
+                     :module-dir (str (fs/path repo "unix_base")))
+          ssh-dir (fs/path (get-in ctx [:dirs :home]) ".ssh")]
+      ;; an existing key skips the interactive SSH key prompt
+      (fs/create-dirs ssh-dir)
+      (spit (str (fs/path ssh-dir "id_test.pub")) "")
       (testing "restarts active services after linking /etc/resolv.conf"
         (let [linked? (atom false)
               ran (atom [])]
