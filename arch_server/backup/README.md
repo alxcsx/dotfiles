@@ -10,11 +10,18 @@ Optional backup, local snapshot, and hygiene-scan tools for Linux servers.
 
 ## Configuration (machine-local, not committed)
 
-- `~/.config/restic/backup.conf`: `RESTIC_REPOSITORY=rclone:<remote>:<folder>` (required), optional `BACKUP_TAG`
+- `~/.config/restic/backup.conf`: trusted shell config with `RESTIC_REPOSITORY=rclone:<remote>:<folder>` (required), optional `BACKUP_TAG`. Use `export` for extra Restic or rclone environment variables.
 - `~/.config/restic/password`: the repository passphrase
 - `~/.config/restic/paths`: one path per line to back up (default: `~/dotfiles`); `~/` is expanded
 - `~/.config/restic/excludes`: optional restic `--exclude-file` patterns
 
 ## Usage
 
-Links scripts into `~/.local/bin/` and units into `~/.config/systemd/user/` when selected during `./dot.sh install arch_server`. Enable timers explicitly after configuring your Restic repository and credentials.
+`./dot install arch_server` links the selected scripts into `~/.local/bin/` and the Restic units into `~/.config/systemd/user/`.
+After configuring Restic, run `backup.sh` manually or enable the daily timer with
+`systemctl --user enable --now backup.timer`. Use `maintenance-scan.sh` for the weekly check.
+
+The btrfs timer requires root to mount the top-level subvolume. Verify the device in
+`btrfs-snapshot.sh`, then install it as `/usr/local/bin/btrfs-snapshot` and install
+`btrfs-snapshot.{service,timer}` in `/etc/systemd/system/`. Reload systemd and enable
+`btrfs-snapshot.timer` as a system timer.

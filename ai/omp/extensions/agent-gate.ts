@@ -1,41 +1,8 @@
 // Send omp tool calls through the shared permission policy (bin/agent-gate).
 // A tool_call handler that throws blocks the call, so failures fail closed.
 // @ts-nocheck
-import { spawn } from "node:child_process";
 import { resolve as resolvePath } from "node:path";
-
-const AGENT_URI_RE = /^agent:\/\/[A-Za-z0-9._:/-]+$/;
-function isValidAgentUri(p) {
-  return AGENT_URI_RE.test(p) && !p.includes("..");
-}
-
-function gate(payload, event = "pre") {
-  return new Promise((resolve, reject) => {
-    const child = spawn("agent-gate", ["--client", "omp", "--event", event], {
-      stdio: ["pipe", "pipe", "inherit"],
-    });
-    let out = "";
-    child.stdout.on("data", d => (out += d));
-    child.on("error", reject);
-    child.on("close", code => {
-      if (code !== 0) return reject(new Error(`agent-gate exited ${code}`));
-      resolve(out.trim() ? JSON.parse(out).hookSpecificOutput : undefined);
-    });
-    child.stdin.end(JSON.stringify(payload));
-  });
-}
-
-// File targets of a write/edit call: explicit path, or hashline/patch headers.
-function targets(input) {
-  const found = new Set();
-  for (const key of ["path", "file_path"]) if (typeof input[key] === "string") found.add(input[key]);
-  for (const value of Object.values(input)) {
-    if (typeof value !== "string") continue;
-    for (const m of value.matchAll(/^\[([^\]\n#]+)#[0-9A-Fa-f]+\]/gm)) found.add(m[1]);
-    for (const m of value.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)) found.add(m[1]);
-  }
-  return [...found];
-}
+import { callGate } from "../../lib/agent-cli.ts";
 
 export default function (pi) {
   pi.on("tool_call", async (event, ctx) => {
@@ -67,7 +34,7 @@ export default function (pi) {
       calls = [{ tool_name: name, tool_input: input }];
     }
     for (const call of calls) {
-      const decision = await gate({ ...call, cwd });
+      const decision = await callGate("omp", { ...call, cwd });
       if (decision?.permissionDecision === "deny") {
         let reason = decision.permissionDecisionReason ?? "Blocked by agent-gate";
         const specFiles = (process.env.ASK_SPEC_FILES ?? "").split("\n").filter(Boolean);
@@ -82,6 +49,23 @@ export default function (pi) {
   pi.on("session_stop", async event => {
     const content = event.last_assistant_message?.content;
     const text = Array.isArray(content) ? content.filter(b => b.type === "text").map(b => b.text).join("\n") : content;
-    await gate({ last_assistant_message: text || "finished" }, "stop");
+    await callGate("omp", { last_assistant_message: text || "finished" }, "stop");
   });
+}
+
+// File targets of a write/edit call: explicit path, or hashline/patch headers.
+function targets(input) {
+  const found = new Set();
+  for (const key of ["path", "file_path"]) if (typeof input[key] === "string") found.add(input[key]);
+  for (const value of Object.values(input)) {
+    if (typeof value !== "string") continue;
+    for (const m of value.matchAll(/^\[([^\]\n#]+)#[0-9A-Fa-f]+\]/gm)) found.add(m[1]);
+    for (const m of value.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)) found.add(m[1]);
+  }
+  return [...found];
+}
+
+const AGENT_URI_RE = /^agent:\/\/[A-Za-z0-9._:/-]+$/;
+function isValidAgentUri(p) {
+  return AGENT_URI_RE.test(p) && !p.includes("..");
 }

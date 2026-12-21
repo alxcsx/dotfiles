@@ -1,0 +1,226 @@
+(ns agent.gate.shell
+  "Shell parsing and shell boundary checks for the permission gate."
+  (:require [agent.proc :as proc]
+            [agent.scope :as scope]
+            [agent.state :as state]
+            [agent.text :as text]
+            [agent.value :as value]
+            [babashka.fs :as fs]
+            [clojure.string :as str])
+  (:import [java.io IOException]))
+
+(declare pathlib-text expand-home dirname join-raw other-project strip-safe-quotes
+         trusted-call? ast-lit has-cmd-subst? run-timed trusted-ast? safe-internal-command?)
+
+(def ^:private heredoc-re #"(?U)<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*$")
+(def ^:private unsafe-shell-re #"[;&|`<>]|\$\(")
+(def ^:private first-line-unsafe-re #"[;&|`>]|\$\(|<\(")
+(def ^:private sudo-re #"(?U)(^|[;&|(`\s])([^\s;&|]*/)?sudo(\s|$)")
+(def ^:private rm-root-re #"(?U)rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(/|/\*|~|\$HOME)(\s|$)")
+(def ^:private hc-control-re
+  (re-pattern (str "(?dU)(^|[;&|(`{\\s])([^\\s;&|]*/)?hc\\s+("
+                   "(send|keys|interrupt|kill|rm|label)(\\s|$)"
+                   "|run\\s.*--(outlive-parent|no-parent))")))
+(def ^:private git-hook-bypass-re #"(?U)(^|[;&|(`{\s])git\s[^;&|]*((commit|push)[^;&|]*--no-verify|core\.hooksPath)")
+(def ^:private ext-toggle-re
+  (re-pattern (str "(?U)(^|[;&|(`{\\s])([^\\s;&|]*/)?("
+                   "agent-ext\\s+(enable|disable)"
+                   "|(claude|agy|omp)\\s+(plugin|mcp)\\s+(enable|disable|install|uninstall|add|remove)"
+                   ")(\\s|$)")))
+(def ^:private worker-forbidden-re
+  (re-pattern (str "(?U)(^|[;&|(`{])\\s*"
+                   "((env|command|exec|nohup|time|xargs|timeout\\s+\\S+|[A-Za-z_]\\w*=\\S*)\\s+)*"
+                   "([^\\s;&|]*/)?"
+                   "(ask\\s|hc\\s+(send|keys|run|exec|file|kill|rm|interrupt|label|put|attach|server|machine|connect))")))
+(def ^:private cd-gitc-re #"(?U)(?:^|[;&|(])\s*(?:cd|pushd|git\s+-C)\s+([^\s;&|)]+)")
+(def ^:private path-token-re #"^(?:/|~/|\$HOME/|\$\{HOME\}/|\.\./)")
+(def ^:private git-write-re
+  (re-pattern (str "(?U)(^|[;&|(`\\s])git(\\s+-[Cc]\\s+\\S+|\\s+--\\S+)*\\s+("
+                   "push|reset\\s+--hard|clean\\s+-[a-zA-Z]*f|branch\\s+-D|checkout\\s+--\\s+\\."
+                   ")")))
+(def ^:private rm-rec-re #"(?U)(^|[;&|(`\s])rm\s+-[a-zA-Z]*r")
+(def ^:private net-cmd-re #"(?U)(^|[;&|(`\s])(curl|wget|ssh|scp|rsync)\s")
+
+(defn deny [reason] ["deny" reason 0])
+(defn allow [reason] ["allow" reason 0])
+
+(defn home [env] (pathlib-text (state/home env)))
+
+(defn basename [s] (subs s (inc (or (str/last-index-of s "/") -1))))
+
+(defn real-path [p] (str (fs/real-path p)))
+
+(defn canon [env raw cwd]
+  ;; Resolve the leaf symlink (even dangling) and the longest existing directory.
+  ;; Keep missing suffixes verbatim: normalizing them could erase a /../ guard.
+  (let [path (expand-home env raw)
+        path (if (str/starts-with? path "/") path (join-raw cwd path))
+        leaf (loop [p path, hops 0]
+               (if (and (< hops 10) (not (str/ends-with? p "/")) (fs/sym-link? p))
+                 (let [link (str (fs/read-link p))]
+                   (recur (if (str/starts-with? link "/") link (join-raw (dirname p) link)) (inc hops)))
+                 p))]
+    (loop [p leaf, suffix ()]
+      (if (or (empty? p) (= "/" p) (fs/directory? p))
+        (let [root (str/replace (try (real-path (if (empty? p) "/" p))
+                                     (catch IOException _ "/")) #"/+$" "")]
+          (if (seq suffix) (str root "/" (str/join "/" suffix)) (if (empty? root) "/" root)))
+        (let [base (basename p)]
+          (recur (dirname p) (if (or (empty? base) (= "." base)) suffix (conj suffix base))))))))
+
+(defn other-project-denial [env target resolved workspace]
+  (when-let [repo (other-project env resolved workspace)]
+    (deny (str "Project boundary: '" target "' belongs to another project (" repo ")."))))
+
+(defn shell-project-boundary [env cmd cwd workspace]
+  (or (some (fn [[_ raw]]
+              (let [target (str/replace raw #"^[\"']+|[\"']+$" "")]
+                (when (and (not= target "-") (not (scope/within (canon env target cwd) workspace)))
+                  (deny (str "Project boundary: '" target "' is outside '" workspace "'.")))))
+            (re-seq cd-gitc-re cmd))
+      (some (fn [target]
+              (when (re-find path-token-re target)
+                (other-project-denial env target (canon env target cwd) workspace)))
+            (str/split cmd #"(?U)[\s\"'=<>;|&()]+"))))
+
+(defn hard-boundary [env cmd parent]
+  (if (safe-internal-command? env cmd parent)
+    (allow "Trusted internal tool.")
+    (cond
+      (re-find sudo-re cmd)
+      (deny "Never run sudo directly. Declare sudo need at task start and use: privileged-request run \"reason and rollback\"")
+      (re-find rm-root-re cmd)
+      (deny "Catastrophic recursive delete of root or home is blocked.")
+      :else
+      (let [stripped (strip-safe-quotes cmd)]
+        (cond
+          (and (seq (env "HC_TERMINAL_ID")) (re-find hc-control-re stripped))
+          (deny "Use ask: --to <child>, --reply, --done <child>. Direct terminal control is blocked.")
+          (re-find git-hook-bypass-re stripped) (deny "Agents do not skip or redirect git hooks.")
+          (re-find ext-toggle-re stripped)
+          (deny "Only the person toggles skills, plugins and MCP servers (Herdr: ctrl-shift-e)."))))))
+
+(defn worker-boundary [env cmd]
+  (cond
+    (re-find worker-forbidden-re (strip-safe-quotes cmd))
+    (deny "Delegated workers cannot approve requests, start agents or drive other terminals. Only: ask --reply '<report>'.")
+    (or (str/includes? cmd "state/agent-gate")
+        (str/includes? cmd (pathlib-text (or (value/present (env "AGENT_GATE_DIR"))
+                                             (join-raw (state/state-home env) "agent-gate")))))
+    (deny "Delegated workers cannot touch the permission gate state.")))
+
+(defn shell-review-tag [cmd]
+  (cond (re-find git-write-re cmd) "git-write"
+        (re-find rm-rec-re cmd) "recursive-rm"
+        (re-find net-cmd-re cmd) "network-cmd"))
+
+(defn- dirname [s]
+  (let [dir (subs s 0 (inc (or (str/last-index-of s "/") -1)))]
+    (if (re-matches #"/+" dir) dir (str/replace dir #"/+$" ""))))
+
+(defn- join-raw [dir rel] (str dir (when-not (or (empty? dir) (str/ends-with? dir "/")) "/") rel))
+
+(defn- pathlib-text [path]
+  (let [root (cond (re-find #"^//(?:[^/]|$)" path) "//" (str/starts-with? path "/") "/" :else "")
+        parts (remove #{"" "."} (str/split path #"/+"))]
+    (or (not-empty (str root (str/join "/" parts))) ".")))
+
+(defn- expand-home [env raw]
+  (or (some (fn [prefix]
+              (when (or (= raw prefix) (str/starts-with? raw (str prefix "/")))
+                (str (home env) (subs raw (count prefix)))))
+            ["~" "$HOME" "${HOME}"])
+      raw))
+
+(defn- strip-safe-quotes [^String raw]
+  ;; Quoted data is ignored, but substitutions in double quotes remain visible.
+  (let [out (StringBuilder.)
+        n (count raw)]
+    (loop [i 0, quote nil, escaped? false]
+      (if (= i n)
+        (str out)
+        (let [c (.charAt raw i)]
+          (cond
+            (= quote \') (recur (inc i) (when-not (= c \') quote) false)
+            escaped? (recur (inc i) quote false)
+            (= c \\) (recur (inc i) quote true)
+            (= quote \") (cond
+                           (= c \") (recur (inc i) nil false)
+                           (= c \`) (do (.append out c) (recur (inc i) quote false))
+                           (and (= c \$) (< (inc i) n) (= \( (.charAt raw (inc i))))
+                           (do (.append out "$(") (recur (+ i 2) quote false))
+                           :else (recur (inc i) quote false))
+            (or (= c \') (= c \")) (recur (inc i) c false)
+            :else (do (.append out c) (recur (inc i) nil false))))))))
+
+(defn- trusted-call? [env binary sub parent]
+  (let [binary (cond
+                 (or (str/starts-with? binary (join-raw (home env) ".local/bin/"))
+                     (str/starts-with? binary (str (state/tool-bin-dir) "/"))) (basename binary)
+                 (not (str/includes? binary "/")) binary)]
+    (case binary
+      ("agent-quota" "agents-index" "privileged-request") true
+      "ask" (case sub
+              ("--pending" "--ls") true
+              "--reply" (seq parent)
+              "--verify" false
+              (not (seq parent)))
+      "hc" (case sub
+             ("ls" "get") true
+             ("read" "wait" "events" "templates") (not (seq parent))
+             false)
+      false)))
+
+(defn- ast-lit [node]
+  (case (get node "Type")
+    ("Lit" "SglQuoted") (or (get node "Value") "")
+    "DblQuoted" (apply str (map ast-lit (get node "Parts")))
+    "?"))
+
+(defn- has-cmd-subst? [ast]
+  (some #(and (map? %) (#{"CmdSubst" "ProcSubst"} (get % "Type")))
+        (tree-seq #(or (map? %) (sequential? %)) #(if (map? %) (vals %) %) ast)))
+
+(defn- run-timed [env in argv]
+  (try
+    (let [result (proc/run-capture {:env env :in in :err :discard :cmd argv} 5000)]
+      (when (zero? (:exit result)) (:out result)))
+    (catch Exception _ nil)))
+
+(defn- trusted-ast? [env ast parent]
+  (let [[stmt & more] (get ast "Stmts")
+        cmd (get stmt "Cmd")]
+    (when (and stmt (not (seq more)) (= "CallExpr" (get cmd "Type"))
+               (not (true? (get stmt "Background"))) (not (seq (get cmd "Assigns")))
+               (not (has-cmd-subst? ast)))
+      (let [[binary sub] (map #(apply str (map ast-lit (get % "Parts"))) (get cmd "Args"))
+            binary (or binary "")
+            redirs (get stmt "Redirs")]
+        (if (empty? redirs)
+          (trusted-call? env binary (or sub "") parent)
+          (and (trusted-call? env binary "" parent) (= "privileged-request" (basename binary))
+               (= 1 (count redirs)) (some? (get (first redirs) "Hdoc"))))))))
+
+(defn- safe-internal-command? [env cmd parent]
+  (if-let [shfmt (fs/which "shfmt" {:paths (str/split (get env "PATH" "") #":")})]
+    (when-let [out (run-timed env (str cmd "\n") [(str shfmt) "--tojson"])]
+      (trusted-ast? env (state/parse-json out nil) parent))
+    (let [stripped (strip-safe-quotes cmd)]
+      (if-let [nl (str/index-of stripped "\n")]
+        (let [line (subs stripped 0 nl)]
+          (when (and (not (re-find first-line-unsafe-re line))
+                    (= "privileged-request" (some-> (first (text/split-whitespace line)) basename)))
+            (when-let [[_ delimiter] (re-find heredoc-re (first (str/split cmd #"\n" 2)))]
+              (let [body (rest (text/split-lines-or-empty cmd))
+                    tail (drop-while #(not= delimiter %) body)]
+                (and (seq tail) (every? #(not (seq (text/split-whitespace %))) (rest tail)))))))
+        (when-not (re-find unsafe-shell-re stripped)
+          (let [[binary sub] (text/split-whitespace stripped)]
+            (trusted-call? env (or binary "") (or sub "") parent)))))))
+
+(defn- other-project [env path workspace]
+  (let [home (canon env (home env) (str (fs/cwd)))]
+    (when (and (scope/within path home) (not (scope/within path workspace))
+               (not (str/starts-with? (subs path (min (count path) (inc (count home)))) ".")))
+      (proc/git-root env (loop [p path]
+                           (if (or (empty? p) (= "/" p) (fs/directory? p)) p (recur (dirname p))))))))

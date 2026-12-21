@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 
 # Machine-local overrides, read once. Put the destination here so it is set in one
 # place rather than passed on every invocation.
@@ -55,13 +55,15 @@ EXCLUDES_FILE="${BACKUP_EXCLUDES:-$HOME/.config/restic/excludes}"
 INCLUDE=$(mktemp)
 trap 'rm -f "$INCLUDE"' EXIT
 if [ -f "$PATHS_FILE" ]; then
-  grep -vE '^[[:space:]]*(#|$)' "$PATHS_FILE" | sed "s|^~/|$HOME/|" >"$INCLUDE"
+  awk '!/^[[:space:]]*(#|$)/ {if ($0 ~ /^~\//) $0=ENVIRON["HOME"] substr($0,2); print}' \
+    <"$PATHS_FILE" >"$INCLUDE"
 else
   echo "$HOME/dotfiles" >"$INCLUDE"
 fi
 
 echo "backing up…"
-args=(--files-from "$INCLUDE" --exclude '*.gguf' --exclude '*.safetensors' --tag "${BACKUP_TAG:-$(hostname -s)}")
+host=${HOSTNAME:-$(uname -n)}
+args=(--files-from "$INCLUDE" --exclude '*.gguf' --exclude '*.safetensors' --tag "${BACKUP_TAG:-${host%%.*}}")
 [ -f "$EXCLUDES_FILE" ] && args+=(--exclude-file "$EXCLUDES_FILE")
 restic backup "${args[@]}"
 

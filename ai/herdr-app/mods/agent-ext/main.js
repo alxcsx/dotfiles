@@ -33,11 +33,6 @@ const CLIP = {
   status: 200,
 };
 
-function clip(text, size) {
-  const flat = (text ?? "").replace(/\s+/g, " ").trim();
-  return flat.length > size ? `${flat.slice(0, size - 1)}…` : flat;
-}
-
 export default class AgentExt extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
@@ -302,4 +297,9 @@ export default class AgentExt extends View {
       .child(this.list(shown, t))
       .when(Boolean(this.status), (element) => element.child(this.statusFooter(t)));
   }
+}
+
+function clip(text, size) {
+  const flat = (text ?? "").replace(/\s+/g, " ").trim();
+  return flat.length > size ? `${flat.slice(0, size - 1)}…` : flat;
 }

@@ -6,9 +6,10 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+Environment=PATH=/usr/bin:/bin
 # Config is read by the script from ~/.config/cloudflare-ddns/env (chmod 600,
 # machine-local, never committed). No EnvironmentFile here on purpose — one
 # source of truth for the config.
-ExecStart=/usr/bin/python3 %h/.local/bin/cloudflare-ddns.py
-# A DDNS run is two API calls; anything slower than 2 minutes is a hung network.
+ExecStart=%h/.local/bin/cloudflare-ddns
+# Bound IP discovery and the Cloudflare lookups/write.
 TimeoutStartSec=120

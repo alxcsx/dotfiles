@@ -1,0 +1,125 @@
+(ns agent.ask-test
+  (:require [agent.ask :as ask]
+            [agent.spec :as spec]
+            [agent.state :as state]
+            [babashka.fs :as fs]
+            [babashka.process :as proc]
+            [cheshire.core :as json]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is]]))
+
+(declare read-text write-text! isolated-env)
+
+(deftest help-through-symlink
+  (fs/with-temp-dir [root {}]
+    (let [target (fs/real-path "ai/bin/ask")
+          link (fs/create-sym-link (fs/path root "ask") target)
+          {:keys [exit out err]} @(proc/process {:cmd [(str link) "--help"]
+                                                 :dir (str root)
+                                                 :env {"PATH" (System/getenv "PATH") "HOME" (str root)}
+                                                 :out :string :err :string})]
+      (is (zero? exit) err)
+      (is (str/includes? out "ask --verify")))))
+
+(deftest delayed-close-runs-in-a-new-session
+  (when (= "Linux" (System/getProperty "os.name"))
+    (fs/with-temp-dir [root {}]
+      (let [hc (fs/path root "hc")
+            env (assoc (isolated-env root) "PATH" (System/getenv "PATH"))
+            ctx (ask/context env {:cwd (str root) :hc (str hc)})]
+        (write-text! hc (str "#!/bin/sh\nprintf '%s\n' \"$@\" > close-args\n"
+                             "ps -o sid= -p \"$$\" > close-session\n"))
+        (fs/set-posix-file-permissions hc "rwx------")
+        (let [p (#'ask/close-later ctx "worker")
+              result (deref p 8000 ::timeout)]
+          (if (= result ::timeout)
+            (do
+              (proc/destroy-tree p {:force true})
+              (is false "Delayed close timed out"))
+            (do
+              (is (= 0 (:exit result)))
+              (is (= "kill\nworker\n" (read-text (fs/path root "close-args"))))
+              (is (= (str (.pid ^Process (:proc p)))
+                     (str/trim (read-text (fs/path root "close-session"))))))))))))
+
+(deftest stale-run-reaper
+  (fs/with-temp-dir [root {}]
+    (let [env (isolated-env root)
+          now 20000
+          ctx (ask/context env {:cwd (str root) :now-fn (constantly now)})
+          run-id "stale-run-0123456789"
+          terminals {"recent" {"status_ms" (* 1000 (- now 1799))}
+                     "stale" {"status_ms" (* 1000 (- now 1800)) "turn" 3 "labels" {"run_id" run-id}}
+                     "kept-label" {"status_ms" 1000 "labels" {"keep" "1"}}
+                     "kept-core" {"status_ms" 1000 "keep" true}
+                     "unknown" {"status_ms" nil}
+                     "bad-status" {"status_ms" "1000"}
+                     "resumed" {"status_ms" 1000 "status" {"state" "working"}}}
+          killed (atom [])]
+      (doseq [name (conj (keys terminals) "gone")]
+        (if (= "stale" name)
+          (spec/log ctx "start" name "delegated" "at" 1 "run_id" run-id)
+          (spec/log ctx "start" name "delegated" "at" 1)))
+      (with-redefs [spec/run (fn [_ [hc command address & more] & _opts]
+                               (when-not (= hc (:hc ctx))
+                                 (throw (AssertionError. (str "Unexpected executable: " hc))))
+                               {:exit 0 :out (json/generate-string
+                                              (case [command (into [address] more)]
+                                                ["ls" ["--all" "--json" "--label" "ask=1"]]
+                                                {"terminals" (mapv (fn [name] {"name" name "address" name "state" "idle"})
+                                                                   (keys terminals))}
+                                                (case command
+                                                  "get" (merge {"status" {"state" "idle"}} (get terminals address))
+                                                  "kill" (do (swap! killed conj address) {})
+                                                  (throw (AssertionError. (str "Unexpected HC command: " command))))))})]
+        (ask/reap-stale-runs ctx)
+        (ask/reap-stale-runs ctx))
+      (is (= ["stale"] @killed))
+      (let [events (map json/parse-string (str/split-lines (read-text (state/history-path env))))
+            reaped (remove #(= "start" (get % "event")) events)]
+        (is (= #{{"at" now "event" "done" "name" "stale" "text" "auto-reaped"
+                  "reason" "auto_reaped" "turns" 3 "run_id" run-id}
+                 {"at" now "event" "exit" "name" "gone" "text" "reaped (terminal gone)"
+                  "reason" "terminal_gone"}}
+               (set reaped)))
+        (is (= 2 (count reaped)))))))
+
+(deftest permission-ipc
+  (fs/with-temp-dir [root {}]
+    (let [env {"HOME" (str root)
+               "AGENT_GATE_DIR" (str (fs/path root "gate"))
+               "HC_TERMINAL_ID" "own"}
+          ctx (ask/context env {:cwd (str root)})
+          dir (state/gate-requests-dir env)]
+      (fs/create-dirs dir)
+      (state/write-json! (str (fs/path dir "req-1.req.json"))
+                         {"id" "req-1" "tag" "write" "worker" "w1" "parent" "own" "command" "rm"})
+      (state/write-json! (str (fs/path dir "req-2.req.json"))
+                         {"id" "req-2" "tag" "shell" "worker" "w2" "parent" "other" "path" "/etc"})
+      (let [out (with-out-str (is (= 0 (ask/pending ctx))))]
+        (is (str/includes? out "req-1"))
+        (is (not (str/includes? out "req-2"))))
+      (is (= "allow req-1 (fine)\n"
+             (with-out-str (is (= 0 (ask/decide ctx "allow" "req-1" "fine"))))))
+      (is (= {"decision" "allow" "reason" "fine"}
+             (state/read-json (str (fs/path dir "req-1.decision.json")))))
+      (is (= "no pending permission requests\n"
+             (with-out-str (is (= 0 (ask/pending ctx)))))))))
+
+(defn- read-text [path]
+  (slurp (str path) :encoding "UTF-8"))
+
+(defn- write-text! [path content]
+  (fs/create-dirs (fs/parent path))
+  (spit (str path) content :encoding "UTF-8"))
+
+(defn- isolated-env [root]
+  (let [tools (fs/create-dirs (fs/path root "tools"))]
+    (doseq [tool ["bash" "git"]]
+      (fs/create-sym-link (fs/path tools tool) (fs/absolutize (fs/which tool))))
+    {"PATH" (str tools)
+     "HOME" (str (fs/create-dirs (fs/path root "home")))
+     "XDG_STATE_HOME" (str (fs/path root "state"))
+     "GIT_CONFIG_NOSYSTEM" "1"
+     "LC_ALL" "C.UTF-8"
+     "AGENT_GATE_HC" (str (fs/path root "no-hc"))}))

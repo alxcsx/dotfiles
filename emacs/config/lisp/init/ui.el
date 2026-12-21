@@ -4,6 +4,7 @@
 ;;;   Optimized for performance and stability
 ;;; Code:
 
+(require 'init/modeline)
 
 ;; General Settings
 (setq-default fill-column 80
@@ -67,14 +68,31 @@
       color
     fallback))
 
+(defconst my/ui--theme-palettes
+  '((vscode-dark-plus
+     (divider-bg . "#2d2d2d")
+     (mode-line . ((background . "#252526") (foreground . "#cccccc")))
+     (mode-line-active . ((background . "#252526") (foreground . "#cccccc")))
+     (mode-line-inactive . ((background . "#1e1e1e") (foreground . "#858585")))
+     (eldoc-box-body-bg . "#252526")
+     (eldoc-box-border-bg . "#454545"))
+    (gruber-darker
+     (divider-bg . "#282828")
+     (mode-line . ((background . "#282828") (foreground . "#ffffff")))
+     (mode-line-active . ((background . "#282828") (foreground . "#ffffff")))
+     (mode-line-inactive . ((background . "#181818") (foreground . "#52494e")))
+     (eldoc-box-body-bg . "#202020")
+     (eldoc-box-border-bg . "#453d41")))
+  "Per-theme face colors used by `my/ui-refresh-theme-faces'.")
+
 (defun my/ui-refresh-theme-faces ()
   (let* ((default-bg (my/ui--safe-color (face-background 'default nil 'default) "#181818"))
          (mode-line-bg (my/ui--safe-color (face-background 'mode-line nil 'default)))
          (mode-line-active-bg (my/ui--safe-color (face-background 'mode-line-active nil 'default)))
-         (divider-bg (cond
-                      ((custom-theme-enabled-p 'vscode-dark-plus) "#2d2d2d")
-                      ((custom-theme-enabled-p 'gruber-darker) "#282828")
-                      (t (or mode-line-active-bg mode-line-bg default-bg)))))
+         (theme (seq-find #'custom-theme-enabled-p (mapcar #'car my/ui--theme-palettes)))
+         (palette (alist-get theme my/ui--theme-palettes))
+         (divider-bg (or (alist-get 'divider-bg palette)
+                         mode-line-active-bg mode-line-bg default-bg)))
     ;; Frame background.
     (setq default-frame-alist (cons
                                (cons 'background-color default-bg)
@@ -92,18 +110,14 @@
                             :overline nil
                             :underline nil)))
 
-      (cond
-       ((custom-theme-enabled-p 'vscode-dark-plus)
-        (set-face-attribute 'mode-line nil :background "#252526" :foreground "#cccccc")
-        (set-face-attribute 'mode-line-active nil :background "#252526" :foreground "#cccccc")
-        (set-face-attribute 'mode-line-inactive nil :background "#1e1e1e" :foreground "#858585"))
-       ((custom-theme-enabled-p 'gruber-darker)
-        (set-face-attribute 'mode-line nil :background "#282828" :foreground "#ffffff")
-        (set-face-attribute 'mode-line-active nil :background "#282828" :foreground "#ffffff")
-        (set-face-attribute 'mode-line-inactive nil :background "#181818" :foreground "#52494e"))
-       (t
-        (when (and (facep 'mode-line-active) mode-line-bg)
-          (set-face-background 'mode-line-active mode-line-bg))))
+    (if palette
+        (dolist (face '(mode-line mode-line-active mode-line-inactive))
+          (let ((spec (alist-get face palette)))
+            (set-face-attribute face nil
+                                :background (alist-get 'background spec)
+                                :foreground (alist-get 'foreground spec))))
+      (when (and (facep 'mode-line-active) mode-line-bg)
+        (set-face-background 'mode-line-active mode-line-bg)))
 
     ;; Fringe matches editor background so gutter blends cleanly.
     (when (facep 'fringe)
@@ -123,17 +137,11 @@
     ;; Eldoc-box childframe faces.
     (when (facep 'eldoc-box-body)
       (set-face-attribute 'eldoc-box-body nil
-                          :background (cond
-                                       ((custom-theme-enabled-p 'vscode-dark-plus) "#252526")
-                                       ((custom-theme-enabled-p 'gruber-darker) "#202020")
-                                       (t (or mode-line-active-bg mode-line-bg default-bg)))
+                          :background (or (alist-get 'eldoc-box-body-bg palette) divider-bg)
                           :foreground (my/ui--safe-color (face-foreground 'default nil 'default) "#e4e4ef")))
     (when (facep 'eldoc-box-border)
       (set-face-attribute 'eldoc-box-border nil
-                          :background (cond
-                                       ((custom-theme-enabled-p 'vscode-dark-plus) "#454545")
-                                       ((custom-theme-enabled-p 'gruber-darker) "#453d41")
-                                       (t divider-bg))))))
+                          :background (or (alist-get 'eldoc-box-border-bg palette) divider-bg)))))
 
 
 (add-hook 'enable-theme-functions (lambda (_theme) (my/ui-refresh-theme-faces)))
@@ -149,17 +157,6 @@
 
 (defvar my/theme-secondary 'vscode-dark-plus
   "Secondary color theme.")
-
-(defun my/toggle-theme ()
-  "Toggle between `my/theme-primary' and `my/theme-secondary'."
-  (interactive)
-  (let* ((active (car custom-enabled-themes))
-         (next (if (eq active my/theme-primary)
-                   my/theme-secondary
-                 my/theme-primary)))
-    (mapc #'disable-theme custom-enabled-themes)
-    (load-theme next t)
-    (message "Switched to theme: %s" next)))
 
 (keymap-global-set "C-c T" #'my/toggle-theme)
 
@@ -201,36 +198,6 @@
 (set-display-table-slot standard-display-table 'wrap
                         (make-glyph-code ?↩ 'my/ui-faded-face))
 
-;; Buffer & Window Interaction
-(defvar my/ui-buffer-name-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map [mode-line down-mouse-1] #'my/ui-open-buffer-list)
-    map)
-  "Keymap for the mode-line buffer name.")
-
-(defvar my/ui--window-indicator-active nil)
-(defvar my/ui--window-indicator-inactive nil)
-
-(defun my/ui-window-indicator ()
-  "Return a cached circle indicating if the window is active."
-  (if (mode-line-window-selected-p)
-      (or my/ui--window-indicator-active
-          (let ((icon (ignore-errors (nerd-icons-faicon "nf-fa-circle"))))
-            (setq my/ui--window-indicator-active
-                  (propertize (concat (or icon "◉") " ") 'face 'font-lock-keyword-face))))
-    (or my/ui--window-indicator-inactive
-        (let ((icon (ignore-errors (nerd-icons-faicon "nf-fa-circle_o"))))
-          (setq my/ui--window-indicator-inactive
-                (propertize (concat (or icon "○") " ") 'face 'shadow))))))
-
-(defun my/ui-open-buffer-list (event)
-  "Open a buffer list from the mode line."
-  (interactive "e")
-  (select-window (posn-window (event-start event)))
-  (if (fboundp 'consult-buffer)
-      (call-interactively #'consult-buffer)
-    (call-interactively #'list-buffers)))
-
 ;; Uniquify Buffer Names
 (use-package uniquify
   :ensure nil
@@ -239,80 +206,6 @@
   (uniquify-separator "/")
   (uniquify-after-kill-buffer-p t)
   (uniquify-ignore-buffers-re "^\\*"))
-
-;; Mode Line Configuration
-(defvar-local my/modeline-project-name nil
-  "Cached project name for the mode-line.")
-
-(defun my/modeline-update-project-name ()
-  "Cache the current buffer's project name for the mode-line."
-  (setq my/modeline-project-name
-        (when-let* ((proj (and (not (file-remote-p default-directory))
-                               (fboundp 'project-current)
-                               (project-current))))
-          (project-name proj))))
-
-(add-hook 'find-file-hook #'my/modeline-update-project-name)
-(add-hook 'dired-mode-hook #'my/modeline-update-project-name)
-
-(defvar my/modeline-left
-  `(" "
-    (:eval (my/ui-window-indicator))
-    " "
-    (:eval (when my/modeline-project-name
-             (propertize (concat my/modeline-project-name " / ")
-                         'face 'my/ui-faded-face)))
-    (:eval (propertize (buffer-name)
-                       'face (if (mode-line-window-selected-p) 'bold 'shadow)
-                       'help-echo "Click to open buffer list"
-                       'mouse-face 'highlight
-                       'local-map my/ui-buffer-name-map))
-    "  "
-    (:eval (propertize (cond (buffer-read-only " RO ")
-                             ((buffer-modified-p) " ** ")
-                             (t " RW "))
-                       'face 'my/ui-faded-face))
-    "  "
-    (:eval (propertize (format " %s " (format-mode-line mode-name))
-                       'face 'my/ui-pill-face))
-    "   "
-    (:eval (if (use-region-p)
-               (let* ((beg (region-beginning))
-                      (end (region-end))
-                      (chars (- end beg))
-                      (lines (if (< chars 100000)
-                                 (count-lines beg end)
-                               "+")))
-                 (propertize (format "%s:%d" lines chars) 'face 'font-lock-keyword-face))
-             (propertize "%l:%c" 'face 'my/ui-faded-face)))))
-
-(defvar my/modeline--git-icon nil)
-
-(defun my/modeline-git-icon ()
-  "Return cached git branch icon for the mode-line."
-  (or my/modeline--git-icon
-      (setq my/modeline--git-icon
-            (propertize (concat (or (and (fboundp 'nerd-icons-octicon)
-                                         (ignore-errors (nerd-icons-octicon "nf-oct-git_branch")))
-                                    "")
-                                " ")
-                        'face 'my/ui-faded-face))))
-
-(defvar my/modeline-right
-  `(" "
-    (:eval (when defining-kbd-macro
-             (propertize "⏺ REC  " 'face '(:inherit warning :weight bold))))
-    (:eval (when (and vc-mode (stringp vc-mode))
-             (let ((branch (replace-regexp-in-string "^[ -]*[A-Za-z]+[-:]" "" (substring-no-properties vc-mode))))
-               (concat (my/modeline-git-icon)
-                       (propertize branch 'face 'my/ui-faded-face)))))
-    " "))
-
-(setq-default mode-line-format
-              `("%e"
-                ,@my/modeline-left
-                mode-line-format-right-align
-                ,@my/modeline-right))
 
 ;;  Line Numbers
 (setq-default display-line-numbers-type t)
@@ -344,6 +237,17 @@
 (keymap-global-set "M-o" #'other-window)
 (keymap-global-set "C-c w" #'window-layout-transpose)
 (keymap-global-set "C-c f" #'tear-off-window)
+
+(defun my/toggle-theme ()
+  "Toggle between `my/theme-primary' and `my/theme-secondary'."
+  (interactive)
+  (let* ((active (car custom-enabled-themes))
+         (next (if (eq active my/theme-primary)
+                   my/theme-secondary
+                 my/theme-primary)))
+    (mapc #'disable-theme custom-enabled-themes)
+    (load-theme next t)
+    (message "Switched to theme: %s" next)))
 
 (provide 'init/ui)
 ;;; ui.el ends here

@@ -2,7 +2,7 @@
 
 Wildcard static site hosting on derby: drop a built site into a folder and it is
 public at `https://<folder>.<domain>/`. Two user Quadlets (symlinked from this
-directory by `./dot.sh install arch_server`, which asks first):
+directory by `./dot install arch_server`, which asks first):
 
 | Quadlet | Container | Listens on | Role |
 |---|---|---|---|
@@ -14,7 +14,7 @@ services backup.
 
 ## Configuration
 
-The domain is machine-local and not committed. `./dot.sh install arch_server`
+The domain is machine-local and not committed. `./dot install arch_server`
 asks for it and writes `~/.config/static-sites/env` (mode 600):
 
 ```sh

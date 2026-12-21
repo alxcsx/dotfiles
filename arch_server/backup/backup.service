@@ -6,7 +6,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=/usr/bin:/bin
 
 # Failures show up as a failed unit (`systemctl --user --failed`, the maint console).
 ExecStart=%h/.local/bin/backup.sh

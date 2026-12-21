@@ -5,7 +5,7 @@ Overview of machines managed by this repository (hardware, modules, and local AI
 ## `janga` (Primary Desktop — Arch Linux / Hyprland)
 
 - **Hardware:** AMD Ryzen 9 5900XT (16c/32t), 62 GiB RAM, NVIDIA GeForce RTX 4070 Ti SUPER (16 GB VRAM)
-- **Installed `dot.sh` modules:** [hosts/janga/modules](hosts/janga/modules)
+- **Configured modules:** [hosts/janga/modules](hosts/janga/modules)
 - **Host overrides:** [arch_desktop/hosts/janga/](arch_desktop/hosts/janga/)
 - **Local AI (`local-ai`):** `gpu-16gb` profile / [local-ai/hosts/janga/models.manifest](local-ai/hosts/janga/models.manifest) / [preset.ini](local-ai/hosts/janga/preset.ini)
   - `local-code`: `qwen4-35b-a3b.gguf` (~35 GiB, `Q4_K_M`, MoE offloaded via `n-cpu-moe=34`)
@@ -13,7 +13,7 @@ Overview of machines managed by this repository (hardware, modules, and local AI
   - `local-fast`: `qwen3-8b.gguf` (~4.9 GiB, `Q4_K_M`)
 - **Quick check:**
   ```bash
-  ./dot.sh status
+  ./dot status
   local-ai-pull --host janga --list
   agent-quota
   systemctl --user status llamacpp-daemon.service
@@ -22,12 +22,12 @@ Overview of machines managed by this repository (hardware, modules, and local AI
 ## `derby` (Server — Arch Linux)
 
 - **Operational profile:** server running `llamacpp-daemon`; thermally constrained under sustained load
-- **Installed `dot.sh` modules:** [hosts/derby/modules](hosts/derby/modules)
+- **Configured modules:** [hosts/derby/modules](hosts/derby/modules)
 - **Maintenance console (`arch_server/maint_console`):** tty1 tmux session with failed units/uptime/df status + btop, yazi, and a login shell (F1-F3).
-- **Local AI (`local-ai`):** [local-ai/hosts/derby/models.manifest](local-ai/hosts/derby/models.manifest)
+- **Local AI:** [local-ai/hosts/derby/models.manifest](local-ai/hosts/derby/models.manifest)
 - **Quick check:**
   ```bash
-  ./dot.sh status
+  ./dot status
   local-ai-pull --host derby --list
   systemctl --user status llamacpp-daemon.service
   ```

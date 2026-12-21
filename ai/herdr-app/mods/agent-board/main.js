@@ -35,103 +35,6 @@ const USAGE_SIZES = {
   progressHeight: 8,
 };
 
-// Backend provider keys stay unchanged; only their labels are presentation-specific.
-
-const PROVIDER_NAMES = {
-  omp: "OpenCode GO",
-  codex: "Codex",
-  copilot: "Copilot",
-  agy: "AGY-Gemini",
-  "agy-3p": "AGY-Claude",
-  claude: "Claude",
-  llamacpp: "Llama.Cpp",
-};
-
-function providerDisplayName(row) {
-  const mappedName = PROVIDER_NAMES[row.name];
-  return typeof mappedName === "string"
-    ? mappedName
-    : row.display_name ?? row.name;
-}
-
-const clip = (text, size) => {
-  const flat = (text ?? "").replace(/\s+/g, " ").trim();
-  return flat.length > size ? `${flat.slice(0, size - 1)}…` : flat;
-};
-
-function shown(node, id) {
-  return !!node && !node.hidden && (node.id === id || !!node.children?.some((child) => shown(child, id)));
-}
-
-function relativeTime(at, now) {
-  if (!Number.isFinite(at) || at <= 0) return "";
-  const seconds = Math.max(0, Math.floor(now - at));
-  if (seconds < 60) return "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86400)}d ago`;
-}
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function resetText(window, now) {
-  if (!window.resets_in) return "";
-  if (window.reset_epoch - now <= 86400) return window.resets_in;
-  const date = new Date(window.reset_epoch * 1000);
-  const hour = String(date.getHours()).padStart(2, "0");
-  const minute = String(date.getMinutes()).padStart(2, "0");
-  return `${window.resets_in} · ${MONTHS[date.getMonth()]} ${date.getDate()}, ${hour}:${minute}`;
-}
-
-function epochText(at) {
-  if (!Number.isFinite(at) || at <= 0) return "";
-  const date = new Date(at * 1000);
-  const pad = (value) => String(value).padStart(2, "0");
-  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
-function durationText(started, ended) {
-  if (!Number.isFinite(started) || started <= 0) return "";
-  const finish = Number.isFinite(ended) && ended > 0 ? ended : Date.now() / 1000;
-  const seconds = Math.max(0, Math.floor(finish - started));
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  return `${hours}h ${minutes}m`;
-}
-
-function readableRunState(run) {
-  const state = String(run?.state ?? "").toLowerCase();
-  const names = {
-    working: "Working", running: "Running", blocked: "Waiting",
-    reported: "Reported", closed: "Closed", exited: "Exited", unknown: "Unknown",
-  };
-  if (names[state]) return names[state];
-  return state ? state.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Unknown";
-}
-
-function isLiveRun(run) {
-  return Boolean(run?.address);
-}
-
-function deliveryText(delivery) {
-  if (delivery === "sent") return "Sent";
-  if (delivery === "saved") return "Saved";
-  if (delivery === "unknown") return "Unknown";
-  return "Unknown";
-}
-
-function uniqueRuns(runs) {
-  const seen = new Set();
-  return (runs ?? []).filter((run) => {
-    const key = run?.id ? `id:${run.id}` : `snapshot:${run?.name}:${run?.started_at}:${run?.task}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
 export default class AgentBoard extends View {
   init(_props, cx) {
     const p = props();
@@ -557,14 +460,9 @@ export default class AgentBoard extends View {
     const live = uniqueRuns(runs).sort((a, b) => (b.started_at ?? 0) - (a.started_at ?? 0));
     if (!live.length) return [div().text_color(t.dim).child("No task runs.")];
 
-    const groups = new Map();
-    for (const runItem of live) {
-      const project = runItem.project || runItem.project_id || "Unknown project";
-      const worktree = runItem.worktree || "Unknown worktree";
-      const key = `${project}\u0000${worktree}`;
-      if (!groups.has(key)) groups.set(key, { project, worktree, runs: [] });
-      groups.get(key).runs.push(runItem);
-    }
+    const project = (item) => item.project || item.project_id || "Unknown project";
+    const worktree = (item) => item.worktree || "Unknown worktree";
+    const groups = Map.groupBy(live, (item) => `${project(item)}\u0000${worktree(item)}`);
 
     const nodes = [];
     for (const group of groups.values()) {
@@ -575,8 +473,8 @@ export default class AgentBoard extends View {
         .child(div()
           .text_size(SIZES.pillText)
           .text_color(t.dim)
-          .child(`${group.project} · ${group.worktree}`)));
-      for (const runItem of group.runs) {
+          .child(`${project(group[0])} · ${worktree(group[0])}`)));
+      for (const runItem of group) {
         const liveRun = isLiveRun(runItem);
         const stateColor = liveRun ? (runItem.state === "blocked" ? t.blocked : t.working)
           : (runItem.state === "reported" ? t.done : runItem.state === "exited" ? t.accent : t.muted);
@@ -705,6 +603,26 @@ export default class AgentBoard extends View {
       .child(div().flex_1().min_w(0).whitespace_normal().text_color(theme().foreground).child(String(value)));
   }
 
+  dialog(id, t, { header, body, onClose, headerGap = 8, bodyGap = 0 }) {
+    return v_flex()
+      .id(id)
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        if (e.key !== "escape") return;
+        onClose();
+        cx.stop_propagation();
+      })
+      .size_full()
+      .min_h(0)
+      .rounded(SIZES.boardRadius)
+      .bg(t.popover)
+      .text_size(13)
+      .child(h_flex().flex_none().px(14).py(8).gap(headerGap).items_center()
+        .border_b(1).border_color(t.border).children(header))
+      .child(v_flex().id(`${id}-text`).flex_1().min_h(0).p(14).gap(bodyGap)
+        .overflow_y_scrollbar().children(body));
+  }
+
   renderRunDetail() {
     const t = theme();
     const item = this.run;
@@ -731,7 +649,10 @@ export default class AgentBoard extends View {
     const summaryOnly = historical && !item.report && !item.report_path && !acceptance
       && item.grade == null && item.exit_code == null;
 
-    const fields = [
+    const historyNotice = summaryOnly ? "Historical summary only; detailed telemetry is absent."
+      : historical && !acceptance ? "Detailed acceptance telemetry is absent." : "";
+    const body = [
+      historyNotice ? div().text_size(11).text_color(t.dim).child(historyNotice) : null,
       this.detailRow("State", readableRunState(item)),
       this.detailRow("Task", item.task),
       this.detailRow("Role", item.role),
@@ -747,113 +668,51 @@ export default class AgentBoard extends View {
       this.detailRow("Grade", item.grade),
       this.detailRow("Exit code", item.exit_code),
       this.detailRow("Report path", item.report_path),
+      ...acceptanceRows,
     ];
 
     const reportText = typeof item.report === "string" && item.report.trim()
       ? item.report
       : (historical ? "No report recorded." : "Report pending or unavailable.");
 
-    const closeAction = this.button("close-run-detail", "Close", false,
-      () => closeOverlay(props()?.overlay));
-    const reportPanel = v_flex()
+    body.push(v_flex()
       .gap(4)
       .child(div().font_semibold().text_size(12).text_color(t.muted).child("Report"))
-      .child(div().w_full().whitespace_normal().text_color(t.foreground).child(reportText));
+      .child(div().w_full().whitespace_normal().text_color(t.foreground).child(reportText)));
 
-    const actions = [];
+    const header = [div().flex_1().min_w(0).font_semibold().truncate().child(item.name || item.task || "Run details")];
+    const onClose = () => closeOverlay(props()?.overlay);
     if (live) {
-      actions.push(this.button(`detail-open-${item.address}`, "Open", false,
+      header.push(this.button(`detail-open-${item.address}`, "Open", false,
         () => {
-          closeOverlay(props()?.overlay);
+          onClose();
           run("agent.focus", { terminal: item.address });
         }));
-      actions.push(this.button(`detail-peek-${item.address}`, "Peek", false,
+      header.push(this.button(`detail-peek-${item.address}`, "Peek", false,
         () => {
-          closeOverlay(props()?.overlay);
+          onClose();
           run("terminal.peek", { terminal: item.address });
         }));
-      actions.push(this.button(`detail-stop-${item.address}`, "Stop", false,
+      header.push(this.button(`detail-stop-${item.address}`, "Stop", false,
         () => run("terminal.kill", { terminal: item.address })));
     }
+    header.push(this.button("close-run-detail", "Close", false, onClose));
 
-    return v_flex()
-      .id("agent-board-run-detail")
-      .track_focus(this.handle)
-      .on_key_down((e, cx) => {
-        if (e.key !== "escape") return;
-        closeOverlay(props()?.overlay);
-        cx.stop_propagation();
-      })
-      .size_full()
-      .min_h(0)
-      .rounded(SIZES.boardRadius)
-      .bg(t.popover)
-      .text_size(13)
-      .child(h_flex()
-        .flex_none()
-        .px(14)
-        .py(8)
-        .gap(8)
-        .items_center()
-        .border_b(1)
-        .border_color(t.border)
-        .child(div().flex_1().min_w(0).font_semibold().truncate().child(item.name || item.task || "Run details"))
-        .children(actions)
-        .child(closeAction))
-      .child(v_flex()
-        .id("agent-board-run-detail-text")
-        .flex_1()
-        .min_h(0)
-        .p(14)
-        .gap(10)
-        .overflow_y_scrollbar()
-        .when(summaryOnly, (el) => el.child(div().text_size(11).text_color(t.dim).child("Historical summary only; detailed telemetry is absent.")))
-        .when(historical && !summaryOnly && !acceptance, (el) => el.child(div().text_size(11).text_color(t.dim).child("Detailed acceptance telemetry is absent.")))
-        .children(fields.filter(Boolean))
-        .children(acceptanceRows.filter(Boolean))
-        .child(reportPanel));
+    return this.dialog("agent-board-run-detail", t, { header, body: body.filter(Boolean), onClose, bodyGap: 10 });
   }
 
   renderEntry() {
     const t = theme();
-    return v_flex()
-      .id("agent-board-entry")
-      .track_focus(this.handle)
-      .on_key_down((e, cx) => {
-        if (e.key !== "escape") return;
-        this.dismiss();
-        cx.stop_propagation();
-      })
-      .size_full()
-      .min_h(0)
-      .rounded(SIZES.boardRadius)
-      .bg(t.popover)
-      .text_size(13)
-      .child(h_flex()
-        .flex_none()
-        .px(14)
-        .py(8)
-        .gap(12)
-        .items_center()
-        .border_b(1)
-        .border_color(t.border)
-        .child(div()
-          .flex_1()
-          .min_w(0)
-          .child(this.eventHeader(this.entry, Date.now() / 1000, t)))
-        .child(this.button("close-entry", "Close", false, () => this.dismiss())))
-      .child(v_flex()
-        .id("agent-board-entry-text")
-        .flex_1()
-        .min_h(0)
-        .p(14)
-        .overflow_y_scrollbar()
-        .child(div()
-          .flex_none()
-          .w_full()
-          .whitespace_normal()
-          .text_color(t.foreground)
-          .child(this.entry.text)));
+    const onClose = () => this.dismiss();
+    return this.dialog("agent-board-entry", t, {
+      header: [
+        div().flex_1().min_w(0).child(this.eventHeader(this.entry, Date.now() / 1000, t)),
+        this.button("close-entry", "Close", false, onClose),
+      ],
+      body: [div().flex_none().w_full().whitespace_normal().text_color(t.foreground).child(this.entry.text)],
+      onClose,
+      headerGap: 12,
+    });
   }
 
   boardHeader(t) {
@@ -990,4 +849,88 @@ export default class AgentBoard extends View {
       .when(Boolean(this.loadError), (el) => el.child(this.boardError(this.loadError)))
       .child(this.boardSections(this.data, now));
   }
+}
+
+// Backend provider keys stay unchanged; only their labels are presentation-specific.
+
+const PROVIDER_NAMES = {
+  omp: "OpenCode GO",
+  codex: "Codex",
+  copilot: "Copilot",
+  agy: "AGY-Gemini",
+  "agy-3p": "AGY-Claude",
+  claude: "Claude",
+  llamacpp: "Llama.Cpp",
+};
+
+const providerDisplayName = (row) =>
+  (Object.hasOwn(PROVIDER_NAMES, row.name) ? PROVIDER_NAMES[row.name] : undefined) ?? row.display_name ?? row.name;
+
+const clip = (text, size) => {
+  const flat = (text ?? "").replace(/\s+/g, " ").trim();
+  return flat.length > size ? `${flat.slice(0, size - 1)}…` : flat;
+};
+
+function shown(node, id) {
+  return !!node && !node.hidden && (node.id === id || !!node.children?.some((child) => shown(child, id)));
+}
+
+function relativeTime(at, now) {
+  if (!Number.isFinite(at) || at <= 0) return "";
+  const seconds = Math.max(0, Math.floor(now - at));
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function resetText(window, now) {
+  if (!window.resets_in) return "";
+  if (window.reset_epoch - now <= 86400) return window.resets_in;
+  const date = new Date(window.reset_epoch * 1000);
+  const hour = String(date.getHours()).padStart(2, "0");
+  const minute = String(date.getMinutes()).padStart(2, "0");
+  return `${window.resets_in} · ${MONTHS[date.getMonth()]} ${date.getDate()}, ${hour}:${minute}`;
+}
+
+function epochText(at) {
+  if (!Number.isFinite(at) || at <= 0) return "";
+  const date = new Date(at * 1000);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function durationText(started, ended) {
+  if (!Number.isFinite(started) || started <= 0) return "";
+  const finish = Number.isFinite(ended) && ended > 0 ? ended : Date.now() / 1000;
+  const seconds = Math.max(0, Math.floor(finish - started));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return `${hours}h ${minutes}m`;
+}
+
+function readableRunState(run) {
+  const state = String(run?.state ?? "").toLowerCase();
+  if (state === "blocked") return "Waiting";
+  return state ? state.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Unknown";
+}
+
+function isLiveRun(run) {
+  return Boolean(run?.address);
+}
+
+const deliveryText = (delivery) => delivery === "sent" ? "Sent" : delivery === "saved" ? "Saved" : "Unknown";
+
+function uniqueRuns(runs) {
+  const seen = new Set();
+  return (runs ?? []).filter((run) => {
+    const key = run?.id ? `id:${run.id}` : `snapshot:${run?.name}:${run?.started_at}:${run?.task}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }

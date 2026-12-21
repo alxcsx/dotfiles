@@ -37,7 +37,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$DEST"
-stamp=$(date +%Y-%m-%d_%H%M)
+printf -v stamp '%(%Y-%m-%d_%H%M)T' -1
 snap="$DEST/home-$stamp"
 
 if [ -e "$snap" ]; then
@@ -49,6 +49,15 @@ btrfs subvolume snapshot -r "$TOP/@home" "$snap" >/dev/null
 echo "created $snap"
 
 # Retention. Snapshots share blocks, so age is the only thing worth bounding.
-while IFS= read -r -d '' old; do
-  btrfs subvolume delete "$old" >/dev/null && echo "pruned $old"
-done < <(find "$DEST" -maxdepth 1 -type d -name 'home-*' -mtime "+$KEEP_DAYS" -print0)
+find "$DEST" -mindepth 1 -maxdepth 1 -type d -name 'home-*' -mtime "+$KEEP_DAYS" \
+  -exec sh -c '
+    rc=0
+    for old do
+      if btrfs subvolume delete "$old" >/dev/null; then
+        printf "pruned %s\n" "$old"
+      else
+        rc=1
+      fi
+    done
+    exit "$rc"
+  ' sh {} +

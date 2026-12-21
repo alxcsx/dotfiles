@@ -9,17 +9,6 @@
   (dolist (marker '("*.slnx" "*.sln" "Assets" "ProjectSettings/ProjectVersion.txt"))
     (add-to-list 'project-vc-extra-root-markers marker)))
 
-(defun my/dotnet-unity-project-p (&optional dir)
-  "Check whether the current buffer or DIR is inside a Unity project."
-  (let* ((dir (or dir default-directory))
-         (proj (project-current nil dir))
-         (root (and proj (project-root proj))))
-    (if root
-        (or (file-exists-p (expand-file-name "Assets" root))
-            (file-exists-p (expand-file-name "ProjectSettings/ProjectVersion.txt" root)))
-      (or (locate-dominating-file dir "Assets")
-          (locate-dominating-file dir "ProjectSettings/ProjectVersion.txt")))))
-
 ;; Hide Unity .meta files in Dired / Dirvish
 (with-eval-after-load 'dired
   (require 'dired-x)
@@ -47,18 +36,9 @@
                 (cons ".meta" completion-ignored-extensions))))
 (add-hook 'find-file-hook #'my/unity-ignore-meta-in-completion)
 
-
-(defun my/csharp-lsp-contact (&optional _interactive _project)
-  "Determine the LSP contact for C# files, configuring OmniSharp or falling back to csharp-ls."
-  (let ((omnisharp-bin (or (executable-find "omnisharp")
-                           (executable-find "OmniSharp"))))
-    (cond
-     (omnisharp-bin
-      (list omnisharp-bin "-lsp" "-s" "."))
-     (t '("csharp-ls")))))
-
 (add-to-list 'treesit-language-source-alist
              '(c-sharp "https://github.com/tree-sitter/tree-sitter-c-sharp"))
+
 
 (defun my/dotnet-ensure-treesit ()
   "Ensure tree-sitter c-sharp grammar is installed and activate csharp-ts-mode."
@@ -117,6 +97,26 @@
   (with-eval-after-load 'eglot
     (add-to-list 'eglot-server-programs
                  '(fsharp-mode . ("fsautocomplete" "--adaptive-lsp-server-enabled")))))
+
+(defun my/dotnet-unity-project-p (&optional dir)
+  "Check whether the current buffer or DIR is inside a Unity project."
+  (let* ((dir (or dir default-directory))
+         (proj (project-current nil dir))
+         (root (and proj (project-root proj))))
+    (if root
+        (or (file-exists-p (expand-file-name "Assets" root))
+            (file-exists-p (expand-file-name "ProjectSettings/ProjectVersion.txt" root)))
+      (or (locate-dominating-file dir "Assets")
+          (locate-dominating-file dir "ProjectSettings/ProjectVersion.txt")))))
+
+(defun my/csharp-lsp-contact (&optional _interactive _project)
+  "Determine the LSP contact for C# files, configuring OmniSharp or falling back to csharp-ls."
+  (let ((omnisharp-bin (or (executable-find "omnisharp")
+                           (executable-find "OmniSharp"))))
+    (cond
+     (omnisharp-bin
+      (list omnisharp-bin "-lsp" "-s" "."))
+     (t '("csharp-ls")))))
 
 (provide 'lang/dotnet)
 ;;; dotnet.el ends here

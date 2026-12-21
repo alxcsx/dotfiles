@@ -1,0 +1,39 @@
+{:paths ["src" "test" "ai/src" "ai/test" "arch_server/test" "local-ai/src" "local-ai/test" "zsh/src" "zsh/test"]
+ :deps {metosin/malli {:mvn/version "0.16.4"}}
+ :tasks
+ {:requires ([babashka.fs :as fs]
+             [dot.runner :as runner])
+  :init (do (def clj-dirs (mapv str (filter fs/directory? (map fs/path ["src" "test" "ai/src" "ai/test" "arch_server/test"
+                                                                       "local-ai/src" "local-ai/test" "zsh/src" "zsh/test"]))))
+            (def clj-roots (into clj-dirs (map str (fs/glob "." "*/module.clj")))))
+  test {:doc "Run all clojure.test suites"
+        :task (runner/-main "--all")}
+  test:changed {:doc "Run suites whose mapped paths changed"
+                :task (runner/-main "--changed")}
+  test:list {:doc "List suites and their mapped path globs"
+             :task (runner/-main "--list")}
+  test:deno {:doc "Run Deno tests in modules that have them; skip if Deno is unavailable"
+             :task (when-let [deno (fs/which "deno")]
+                     (doseq [manifest (sort (fs/glob "." "*/module.clj"))
+                             :let [dir (fs/parent manifest)
+                                   tests (sort (fs/glob dir "**.test.ts"))]
+                             :when (seq tests)]
+                       (let [flags (when (= "local-ai" (str (fs/file-name dir)))
+                                     ["--allow-net=127.0.0.1" "--allow-run=deno"])]
+                         (apply shell {:dir (str dir)} (str (fs/absolutize deno)) "test" "--no-prompt"
+                                (concat flags (map (fn [test] (str (fs/relativize dir test))) tests))))))}
+  lint {:doc "Lint with clj-kondo if installed"
+        :task (when (fs/which "clj-kondo")
+                (apply shell "clj-kondo" "--cache" "false" "--lint" clj-roots))}
+  fmt {:doc "Format Clojure sources with cljfmt (standard rules)"
+       :task (apply shell "cljfmt" "fix" clj-roots)}
+  fmt:check {:doc "Check formatting with cljfmt"
+             :task (apply shell "cljfmt" "check" clj-roots)}
+  fmt:width {:doc "Fail when a Clojure line exceeds 140 columns"
+             :task (let [files (concat (mapcat (fn [d] (fs/glob d "**.clj")) clj-dirs) (fs/glob "." "*/module.clj"))
+                         long (for [f files
+                                    [n line] (map-indexed vector (fs/read-all-lines f))
+                                    :when (> (count line) 140)]
+                                (str f ":" (inc n) " (" (count line) " cols)"))]
+                     (run! println long)
+                     (when (seq long) (System/exit 1)))}}}

@@ -1,0 +1,5 @@
+{:lint-as {babashka.fs/with-temp-dir clojure.core/let}
+ ;; <module>/module.clj files all live in `module.clj`; the namespace is the module name,
+ ;; and tests call into them through that name after `load-file`.
+ :linters {:namespace-name-mismatch {:level :off}
+           :unresolved-namespace {:exclude [ai]}}}

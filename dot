@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+CDPATH= cd -P "$(dirname "$0")"
+
+if ! command -v bb >/dev/null 2>&1; then
+  if [ "${DOT_NO_BOOTSTRAP:-0}" = 1 ]; then
+    printf '%s\n' '[!] Babashka (bb) not found on PATH; bootstrap disabled.' >&2
+    exit 1
+  fi
+  for arg do
+    if [ "$arg" = --plan ]; then
+      printf '%s\n' '[!] Babashka (bb) not found on PATH; --plan requires it to be installed.' >&2
+      exit 1
+    fi
+  done
+
+  if ! command -v mise >/dev/null 2>&1; then
+    printf '%s\n' '[!] Install Babashka (bb) or mise and put it on PATH.' >&2
+    exit 1
+  fi
+  mise install babashka@latest >&2
+  exec mise exec babashka@latest -- bb -m dot.main "$@"
+fi
+
+exec bb -m dot.main "$@"

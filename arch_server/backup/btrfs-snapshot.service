@@ -5,6 +5,7 @@ ConditionPathIsMountPoint=/home
 
 [Service]
 Type=oneshot
+Environment=PATH=/usr/bin:/bin
 ExecStart=/usr/local/bin/btrfs-snapshot
 Nice=10
 IOSchedulingClass=idle

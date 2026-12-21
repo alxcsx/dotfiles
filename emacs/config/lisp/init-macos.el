@@ -20,14 +20,17 @@
 (setq mac-option-modifier 'meta)
 (setq mac-control-modifier 'control)
 
+(advice-add 'server--on-display-p :around #'my/server--on-display-p)
+
+(add-hook 'server-after-make-frame-hook #'my/macos-focus-emacs)
+(add-hook 'server-switch-hook #'my/macos-focus-emacs)
+
 ;; Fix macOS Nextstep display matching in server.el so emacsclient -r reuses existing GUI frames
 (defun my/server--on-display-p (orig-fn frame display)
   "Fix display matching on macOS Nextstep GUI so emacsclient -r reuses frames."
   (or (funcall orig-fn frame display)
       (and (equal display "ns")
            (eq (framep frame) 'ns))))
-
-(advice-add 'server--on-display-p :around #'my/server--on-display-p)
 
 ;; Raise and focus Emacs on macOS when emacsclient creates or switches to a frame
 (defun my/macos-focus-emacs (&optional frame)
@@ -36,9 +39,6 @@
     (when (eq (framep f) 'ns)
       (select-frame-set-input-focus f)
       (x-focus-frame f))))
-
-(add-hook 'server-after-make-frame-hook #'my/macos-focus-emacs)
-(add-hook 'server-switch-hook #'my/macos-focus-emacs)
 
 (provide 'init-macos)
 ;;; init-macos.el ends here

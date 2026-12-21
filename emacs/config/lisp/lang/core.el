@@ -44,25 +44,6 @@
                       :height 0.85
                       :slant 'italic))
 
-(defun my/eldoc-box-position-right-corner (width height)
-  "Position `eldoc-box' in the upper-right or lower-right corner based on cursor Y."
-  (pcase-let* ((`(,_offset-l ,offset-r ,offset-t) eldoc-box-offset)
-               (frame (selected-frame))
-               (frame-w (frame-inner-width frame))
-               (frame-h (frame-inner-height frame))
-               (minibuffer-h (window-pixel-height (minibuffer-window frame)))
-               (usable-h (- frame-h minibuffer-h))
-               (x (max offset-t (- frame-w width offset-r)))
-               (cursor-y (or (when-let* ((pos (posn-at-point))
-                                         (xy (posn-x-y pos)))
-                               (+ (nth 1 (window-inside-pixel-edges))
-                                  (cdr xy)))
-                             0))
-               (y (if (< cursor-y (/ usable-h 2))
-                      (max offset-t (- usable-h height offset-t))
-                    offset-t)))
-    (cons x y)))
-
 (use-package eldoc-box
   :hook (eglot-managed-mode . eldoc-box-hover-mode)
   :bind (("C-c l h" . eldoc-box-help-at-point))
@@ -76,11 +57,6 @@
     (my/ui-refresh-theme-faces)))
 
 (setq-default eglot-workspace-configuration '())
-
-(defun my/eglot-merge-workspace-config (key val)
-  "Incrementally merge KEY and VAL into `eglot-workspace-configuration`."
-  (setq-default eglot-workspace-configuration
-                (plist-put (default-value 'eglot-workspace-configuration) key val)))
 
 ;; improve performance by converting JSON payloads into native bytecote (uses a rust service in the background)
 (use-package eglot-booster
@@ -111,6 +87,30 @@
   (:map hs-minor-mode-map
         ("C-c TAB" . hs-toggle-hiding)
         ("<backtab>" . hs-toggle-hiding)))
+
+(defun my/eldoc-box-position-right-corner (width height)
+  "Position `eldoc-box' in the upper-right or lower-right corner based on cursor Y."
+  (pcase-let* ((`(,_offset-l ,offset-r ,offset-t) eldoc-box-offset)
+               (frame (selected-frame))
+               (frame-w (frame-inner-width frame))
+               (frame-h (frame-inner-height frame))
+               (minibuffer-h (window-pixel-height (minibuffer-window frame)))
+               (usable-h (- frame-h minibuffer-h))
+               (x (max offset-t (- frame-w width offset-r)))
+               (cursor-y (or (when-let* ((pos (posn-at-point))
+                                         (xy (posn-x-y pos)))
+                               (+ (nth 1 (window-inside-pixel-edges))
+                                  (cdr xy)))
+                             0))
+               (y (if (< cursor-y (/ usable-h 2))
+                      (max offset-t (- usable-h height offset-t))
+                    offset-t)))
+    (cons x y)))
+
+(defun my/eglot-merge-workspace-config (key val)
+  "Incrementally merge KEY and VAL into `eglot-workspace-configuration`."
+  (setq-default eglot-workspace-configuration
+                (plist-put (default-value 'eglot-workspace-configuration) key val)))
 
 
 (provide 'lang/core)

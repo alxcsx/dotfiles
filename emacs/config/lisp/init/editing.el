@@ -81,6 +81,12 @@
 
 (add-hook 'prog-mode-hook #'subword-mode)
 
+(keymap-global-set "C-<left>"  #'my/backward-token)
+(keymap-global-set "C-<right>" #'my/forward-token)
+
+;; Bind it to Ctrl+Backspace
+(keymap-global-set "C-<backspace>" #'my/backward-delete-token)
+
 (defun my/forward-token ()
   "Move forward by token based on syntax classes."
   (interactive "^")
@@ -106,18 +112,12 @@
        ((memq syntax '(?\( ?\))) (backward-char 1))
        (t (backward-char 1))))))
 
-(keymap-global-set "C-<left>"  #'my/backward-token)
-(keymap-global-set "C-<right>" #'my/forward-token)
-
 (defun my/backward-delete-token ()
   "Delete the previous token without adding it to the 'kill-ring'."
   (interactive)
   (let ((end (point)))
     (my/backward-token)
     (delete-region (point) end)))
-
-;; Bind it to Ctrl+Backspace
-(keymap-global-set "C-<backspace>" #'my/backward-delete-token)
 
 
 (provide 'init/editing)

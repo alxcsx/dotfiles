@@ -26,6 +26,73 @@ const TYPE = {
   header: 11,
 };
 
+export default class AgentsStrip extends View {
+  // The strip stays alive in this layout, so it watches for permission requests.
+  init(_props, cx) {
+    this.seen = null;
+    this.tasks = new Map();
+    this.polling = false;
+    this.lastAgentsSig = null;
+    if (checking()) return;
+    cx.timer.every(10000, (cx) => this.poll(cx));
+    this.poll(cx);
+  }
+
+  poll(cx) {
+    if (this.polling) return;
+    this.polling = true;
+    cx.spawn(async (cx) => {
+      try {
+        const result = await exec("agent-board", ["--json"], { timeout: 90000 });
+        if (result.code === 0) {
+          const { tasks, permissions } = JSON.parse(result.stdout);
+          this.tasks = new Map(tasks.map((task) => [task.address, task]));
+          this.announce(permissions);
+          cx.notify();
+        }
+      } catch (error) {
+        console.log(String(error));
+      }
+      this.polling = false;
+    });
+  }
+
+  announce(permissions) {
+    for (const permission of permissions.filter((item) => !this.seen?.includes(item.id))) {
+      notify({
+        title: `Permission: ${permission.tag}`,
+        body: permission.detail.slice(0, 120),
+        level: "warning",
+      });
+    }
+    this.seen = permissions.map((permission) => permission.id);
+  }
+
+  render(cx) {
+    const t = theme();
+    const list = agents();
+    if (!checking()) {
+      const sig = list.map((a) => `${a.address}:${a.status}:${a.seq}`).join(",");
+      if (this.lastAgentsSig !== null && this.lastAgentsSig !== sig) this.poll(cx);
+      this.lastAgentsSig = sig;
+    }
+    const groups = Object.groupBy(list, (agent) => agent.status);
+    const columns = COLUMNS.map(([status, label]) =>
+      column(status, label, groups[status] ?? [], this.tasks, t)
+    );
+
+    return h_flex()
+      .size_full()
+      .min_w(0)
+      .overflow_hidden()
+      .items_stretch()
+      .p(LAYOUT.inset)
+      .gap(LAYOUT.columnGap)
+      .bg(t.background)
+      .children(columns);
+  }
+}
+
 function readable(text, agent) {
   const name = text?.trim();
   return name && name !== agent.address && !/^(?:[^/\s]+\/)*t\d+$/i.test(name) ? name : "";
@@ -57,37 +124,41 @@ function agentLabel(agent, task) {
     || (/^\d+$/.test(agent.tab_name) ? "" : readable(agent.tab_name, agent));
 }
 
+const OMP_PROVIDERS = new Map([["openai-codex", "Codex"], ["github-copilot", "Copilot"]]);
+const AGY_CLAUDE = new Set(["agy-3p", "opus", "sonnet", "gpt-oss"]);
+const PROGRAM_LABELS = [
+  [/^(?:llamacpp|llama[.-]cpp)$/, "Llama.Cpp"],
+  [/^(?:codex|openai[- ]codex)$/, "Codex"],
+  [/^(?:copilot|github[- ]copilot)$/, "Copilot"],
+  [/^opencode(?:[- ]go)?$/, "OpenCode GO"],
+  [/^(?:agy-3p|agy[- ]claude)$/, "AGY-Claude"],
+  [/^(?:agy(?:[- ]gemini)?|antigravity(?:[- ]cli)?)$/, "AGY-Gemini"],
+  [/^claude(?:[- ]code)?$/, "Claude"],
+  [/^omp$/, "OpenCode GO"],
+];
+
 // Task models are `agent:provider/model`; generic omp falls back to its default pool.
 function providerLabel(agent, task) {
-  const [harness, routedModel = ""] = (task?.model ?? "").trim().toLowerCase().split(":", 2);
+  const model = (task?.model ?? "").trim().toLowerCase();
+  const sep = model.indexOf(":");
+  const harness = sep === -1 ? model : model.slice(0, sep);
+  const routedModel = sep === -1 ? "" : model.slice(sep + 1);
   const provider = routedModel.split("/", 1)[0];
 
   if (harness === "omp") {
-    if (/^(llamacpp$|llama\.cpp$|local-)/.test(provider)) return "Llama.Cpp";
-    if (provider === "openai-codex") return "Codex";
-    if (provider === "github-copilot") return "Copilot";
-    return "OpenCode GO";
+    if (/^(?:llamacpp$|llama\.cpp$|local-)/.test(provider)) return "Llama.Cpp";
+    return OMP_PROVIDERS.get(provider) ?? "OpenCode GO";
   }
   if (harness === "agy") {
-    const agyClaude = ["agy-3p", "opus", "sonnet", "gpt-oss"].includes(provider)
-      || routedModel.startsWith("claude-");
-    return agyClaude ? "AGY-Claude" : "AGY-Gemini";
+    return AGY_CLAUDE.has(provider) || routedModel.startsWith("claude-") ? "AGY-Claude" : "AGY-Gemini";
   }
   if (harness === "claude") return "Claude";
 
-  const programKey = (agent.program?.key ?? "").trim().toLowerCase();
-  const programName = (agent.program?.name ?? "").trim().toLowerCase();
-  const isProgram = (...names) => names.includes(programKey) || names.includes(programName);
-  if (isProgram("llamacpp", "llama.cpp", "llama-cpp")) return "Llama.Cpp";
-  if (isProgram("codex", "openai-codex", "openai codex")) return "Codex";
-  if (isProgram("copilot", "github-copilot", "github copilot")) return "Copilot";
-  if (isProgram("opencode", "opencode-go", "opencode go")) return "OpenCode GO";
-  if (isProgram("agy-3p", "agy-claude", "agy claude")) return "AGY-Claude";
-  if (isProgram("agy", "agy-gemini", "agy gemini", "antigravity", "antigravity-cli", "antigravity cli")) {
-    return "AGY-Gemini";
+  const key = (agent.program?.key ?? "").trim().toLowerCase();
+  const name = (agent.program?.name ?? "").trim().toLowerCase();
+  for (const [pattern, label] of PROGRAM_LABELS) {
+    if (pattern.test(key) || pattern.test(name)) return label;
   }
-  if (isProgram("claude", "claude-code", "claude code")) return "Claude";
-  if (programKey === "omp" || programName === "omp") return "OpenCode GO";
   return readable(agent.program?.name, agent) || "Agent";
 }
 
@@ -216,77 +287,4 @@ function column(status, label, group, tasks, t) {
     .child(statusHeader(status, label, group.length, t, onCloseAll))
     .children(visible.map((agent) => card(agent, tasks.get(agent.address), t)))
     .when(hiddenCount > 0, (element) => element.child(moreAgents(hiddenCount, t)));
-}
-
-function groupAgents(list) {
-  const groups = { blocked: [], working: [], done: [], idle: [] };
-  for (const agent of list) groups[agent.status]?.push(agent);
-  return groups;
-}
-
-export default class AgentsStrip extends View {
-  // The strip stays alive in this layout, so it watches for permission requests.
-  init(_props, cx) {
-    this.seen = null;
-    this.tasks = new Map();
-    this.polling = false;
-    this.lastAgentsSig = null;
-    if (checking()) return;
-    cx.timer.every(10000, (cx) => this.poll(cx));
-    this.poll(cx);
-  }
-
-  poll(cx) {
-    if (this.polling) return;
-    this.polling = true;
-    cx.spawn(async (cx) => {
-      try {
-        const result = await exec("agent-board", ["--json"], { timeout: 90000 });
-        if (result.code === 0) {
-          const { tasks, permissions } = JSON.parse(result.stdout);
-          this.tasks = new Map(tasks.map((task) => [task.address, task]));
-          this.announce(permissions);
-          cx.notify();
-        }
-      } catch (error) {
-        console.log(String(error));
-      }
-      this.polling = false;
-    });
-  }
-
-  announce(permissions) {
-    for (const permission of permissions.filter((item) => !this.seen?.includes(item.id))) {
-      notify({
-        title: `Permission: ${permission.tag}`,
-        body: permission.detail.slice(0, 120),
-        level: "warning",
-      });
-    }
-    this.seen = permissions.map((permission) => permission.id);
-  }
-
-  render(cx) {
-    const t = theme();
-    const list = agents();
-    if (!checking()) {
-      const sig = list.map((a) => `${a.address}:${a.status}:${a.seq}`).join(",");
-      if (this.lastAgentsSig !== null && this.lastAgentsSig !== sig) this.poll(cx);
-      this.lastAgentsSig = sig;
-    }
-    const groups = groupAgents(list);
-    const columns = COLUMNS.map(([status, label]) =>
-      column(status, label, groups[status], this.tasks, t)
-    );
-
-    return h_flex()
-      .size_full()
-      .min_w(0)
-      .overflow_hidden()
-      .items_stretch()
-      .p(LAYOUT.inset)
-      .gap(LAYOUT.columnGap)
-      .bg(t.background)
-      .children(columns);
-  }
 }

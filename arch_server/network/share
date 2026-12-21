@@ -11,10 +11,12 @@ mkdir -p "$DROP"
 
 case "${1:-}" in
   -l|--list)
-    [ -n "$(ls -A "$DROP")" ] && ls -l --time-style=+%F\ %H:%M "$DROP" | tail -n +2 || echo "(empty)"
+    # Render a directory listing for humans; only strip the total line.
+    # shellcheck disable=SC2012
+    [ -n "$(ls -A "$DROP")" ] && ls -lA --time-style=+%F\ %H:%M "$DROP" | tail -n +2 || echo "(empty)"
     exit 0 ;;
   -c|--clean)
-    find "$DROP" -maxdepth 1 -type l -! -exec test -e {} \; -print -delete
+    find "$DROP" -maxdepth 1 -type l ! -exec test -e {} \; -print -delete
     exit 0 ;;
   ""| -h|--help)
     sed -n '2,6p' "$0" | sed 's/^# \?//'; exit 0 ;;
@@ -24,10 +26,10 @@ esac
 
 for src in "$@"; do
   if [ ! -f "$src" ]; then echo "share: not a file: $src" >&2; exit 1; fi
-  abs=$(realpath "$src")
-  name=$(basename "$abs")
-  ln -sfn "$abs" "$DROP/$name"
+  abs=$(realpath -- "$src")
+  name=$(basename -- "$abs")
+  ln -sfnT -- "$abs" "$DROP/$name"
   # URL-encode so spaces and accents survive the copy/paste into a phone
-  enc=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$name")
+  enc=$(jq -nr --arg name "$name" '$name | @uri')
   printf '%s\n%s/%s\n' "$abs" "$BASE" "$enc"
 done

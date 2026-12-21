@@ -53,19 +53,13 @@
   :config
   (super-save-mode 1))
 
-(defun my/save-all-buffers ()
-  "Save all modified file-visiting buffers without prompting."
-  (interactive)
-  (save-some-buffers t)
-  (message "Saved all modified buffers"))
-
 (keymap-global-set "C-x S" #'my/save-all-buffers)
-
 
 ;; disable network lock-files
 (setq create-lockfiles nil
       ring-bell-function 'ignore
       confirm-kill-processes nil)
+
 
 ;; Restore normal GC thresholds after startup
 (add-hook 'emacs-startup-hook
@@ -124,13 +118,13 @@
   :config
   (trust-manager-mode 1))
 
-
 ;; Auto-kill old buffers
 (use-package midnight
   :ensure nil
   :config
   (midnight-mode 1)
   (setq clean-buffer-list-delay-general 3))
+
 
 ;; System clipboard integration (supports GUI and terminal/emacs -nw)
 (setq select-enable-clipboard t
@@ -143,6 +137,12 @@
 ;; Performance
 (setq inhibit-compacting-font-caches t)
 (global-so-long-mode 1)
+
+(defun my/save-all-buffers ()
+  "Save all modified file-visiting buffers without prompting."
+  (interactive)
+  (save-some-buffers t)
+  (message "Saved all modified buffers"))
 
 
 (provide 'init/core)
