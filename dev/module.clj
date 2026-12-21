@@ -15,19 +15,10 @@
          macos-podman-step)
 
 (defn- requires-steps [ctx]
-  (cond-> (pkg/require-pkgs ctx
-                            "git" "podman" "podman-compose" "direnv" "fd" "ripgrep"
-                            "openssl" "pkgconf" "xh" "bash-language-server"
-                            "wxwidgets" "libffi" "unixodbc" "linux:inotify-tools")
-    ;; The pacman package updates with the system; otherwise self-update or bootstrap.
-    (not (pkg/pkg-installed? ctx "mise"))
-    (conj (pkg/install-or-update ctx
-                                 {:label "mise"
-                                  :installed? (fn [_] (boolean (exec/which "mise")))
-                                  :update-cmd ["mise" "self-update" "-y"]
-                                  :install-cmd ["https://mise.run"]
-                                  :extra-env {"MISE_INSTALL_PATH" (str (fs/path (get-in ctx [:dirs :bin]) "mise"))}
-                                  :remote-script? true}))))
+  (pkg/require-pkgs ctx
+                    "git" "podman" "podman-compose" "direnv" "fd" "ripgrep"
+                    "openssl" "pkgconf" "xh" "bash-language-server"
+                    "wxwidgets" "libffi" "unixodbc" "linux:inotify-tools"))
 
 (defn- install-steps [{:keys [module-dir] :as ctx}]
   (vec
