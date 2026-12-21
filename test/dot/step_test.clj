@@ -1,0 +1,68 @@
+(ns dot.step-test
+  (:require [babashka.fs :as fs]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is]]
+            [dot.step :as step]))
+
+(declare run)
+
+(deftest plan-and-dry-run
+  (fs/with-temp-dir [root {}]
+    (let [ctx {:module "fixture" :repo (str root) :os "linux"}
+          file (fs/file root "dry marker")
+          forbidden (fn [_] (spit file "unexpected"))
+          plan (run :plan ctx [{:desc "Must not probe" :skip-if forbidden :fn forbidden}])
+          dry (run :dry-run ctx [{:desc "Skip when satisfied" :skip-if #(= "fixture" (:module %))
+                                  :run-if forbidden :fn forbidden}
+                                 {:desc "Run when enabled" :run-if (constantly false) :fn forbidden}
+                                 {:desc "Preview command" :cmd ["touch" (str file)] :backup true}
+                                 {:desc "Preview function" :fn forbidden}])]
+      (is (= [{:desc "Must not probe" :status :planned}] (:results plan)))
+      (is (= "" (:err plan)))
+      (is (= [:skipped :noop :dry-run :dry-run] (mapv :status (:results dry))))
+      (is (str/includes? (:err dry) "\t[SKIP] [fixture:1] Skipping step \"Skip when satisfied\". Condition already met."))
+      (is (str/includes? (:err dry) "\t[NOOP] Skipping step \"Run when enabled\". Condition to run not met."))
+      (is (str/includes? (:err dry) (str "\t[DRY-RUN] Would execute: touch " file "\n\t[DRY-RUN] Would backup target.")))
+      (is (not (fs/exists? file))))))
+
+(deftest halt-and-continue
+  (fs/with-temp-dir [root {}]
+    (let [ctx {:module "fixture" :repo (str root) :os "linux"}
+          marker (fs/file root "run marker")
+          steps [{:desc "Fail command" :cmd ["/bin/sh" "-c" "echo fixture-error >&2; exit 7"]}
+                 {:desc "Touch marker" :cmd ["touch" "run marker"]}]
+          halted (run :run ctx steps)]
+      (is (= 1 (:exit halted)))
+      (is (not (fs/exists? marker)))
+      (is (str/includes? (:err halted) "\t\tfixture-error"))
+      (let [continued (run :run (assoc ctx :halt? false) steps)]
+        (is (= 1 (:exit continued)))
+        (is (fs/regular-file? marker))
+        (is (str/includes? (:err continued) "[OK] [fixture:2] Success"))))))
+
+(deftest command-backups
+  (fs/with-temp-dir [root {}]
+    (let [target (fs/file root "target")
+          state-dir (str (fs/path root "state"))
+          backup (str state-dir "/backups" (fs/real-path root) "/target")
+          ctx {:module "fixture" :repo (str root) :state-dir state-dir}
+          steps [{:desc "Replace contents" :cmd ["/bin/sh" "-c" "echo new > \"$1\"" "sh" "target"]
+                  :backup true}]]
+      (spit target "old\n")
+      (is (zero? (:exit (run :dry-run ctx steps))))
+      (is (= "old\n" (slurp target)))
+      (is (not (fs/exists? backup)))
+      (is (zero? (:exit (run :run ctx steps))))
+      (is (= "old\n" (slurp backup)))
+      (is (= "new\n" (slurp target))))))
+
+(deftest closed-os-dispatch
+  (is (= [:mac] (step/on-os {:module "fixture" :os "darwin"} "Set up" {:darwin [:mac]})))
+  (doseq [os ["linux" "freebsd"]]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Module fixture, step \"Set up\": unhandled OS"
+                          (step/on-os {:module "fixture" :os os} "Set up" {:darwin [:mac]})))))
+
+(defn- run [mode ctx steps]
+  (let [err (java.io.StringWriter.)
+        result (binding [*err* err] (step/run-steps! mode ctx steps))]
+    (assoc result :err (str err))))

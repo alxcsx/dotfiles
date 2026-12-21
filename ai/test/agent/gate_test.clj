@@ -1,0 +1,94 @@
+(ns agent.gate-test
+  (:require [agent.gate-io :as gate-io]
+            [babashka.fs :as fs]
+            [babashka.process :as proc]
+            [cheshire.core :as json]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]))
+
+(declare decision)
+
+(def ^:private launcher (str (fs/real-path "ai/bin/agent-gate")))
+
+(deftest allows-installed-internal-tool
+  (fs/with-temp-dir [root {}]
+    (let [command (str (fs/parent launcher) "/privileged-request check")
+          result (decision root {"tool_name" "Bash" "tool_input" {"command" command}} {})]
+      (is (= "allow" (get result "permissionDecision")))
+      (is (= "Trusted internal tool." (get result "permissionDecisionReason"))))))
+
+(deftest delegated-write-permission-decisions
+  (fs/with-temp-dir [root {}]
+    (let [root (str (fs/real-path root))
+          env {"ASK_WORKSPACE" root "ASK_SPEC_FILES" "src/**" "ASK_OUT_OF_SCOPE" "deny"}
+          write-to (fn [path env]
+                     (decision root {"tool_name" "Write" "tool_input" {"file_path" path} "cwd" root} env))]
+      (is (= "allow" (get (write-to "src/main.clj" env) "permissionDecision")))
+      (let [out-of-scope (write-to "README.md" env)]
+        (is (= "deny" (get out-of-scope "permissionDecision")))
+        (is (str/includes? (get out-of-scope "permissionDecisionReason" "") "src/**")))
+      (let [read-only (write-to "src/main.clj" (assoc env "ASK_READONLY" "1"))]
+        (is (= "deny" (get read-only "permissionDecision")))
+        (is (str/includes? (get read-only "permissionDecisionReason" "") "read-only"))))))
+
+(deftest batch-limits-use-strict-integers
+  (fs/with-temp-dir [root {}]
+    (let [root (str (fs/real-path root))
+          env {"ASK_WORKSPACE" root "ASK_SPEC_FILES" "src/**" "ASK_WORKER_NAME" "worker"
+               "AGENT_GATE_DIR" (str (fs/path root "gate")) "ASK_BATCH_STEP" "1"}
+          calls (fs/path root "gate/calls/worker.json")
+          payload {"tool_name" "Write" "tool_input" {"file_path" "src/main.clj"} "cwd" root}
+          write-with-limit #(decision root payload (assoc env "ASK_BATCH_WRITE" %))]
+      (doseq [threshold ["1_0" "9223372036854775808" "1.0" "true"]]
+        (is (= "allow" (get (write-with-limit threshold) "permissionDecision")))
+        (is (not (fs/exists? calls))))
+      (fs/create-dirs (fs/parent calls))
+      (doseq [count [true false 1.5 "8"]]
+        (spit (str calls) (json/generate-string {"write" count}))
+        (let [result (write-with-limit "  +1  ")]
+          (is (= "deny" (get result "permissionDecision")))
+          (is (str/includes? (get result "permissionDecisionReason") "1 write calls"))))
+      (spit (str calls) "{\"write\":9223372036854775808}")
+      (is (str/includes? (get (write-with-limit "1") "permissionDecisionReason")
+                         "9223372036854775809 write calls")))))
+
+(deftest gate-io-files-and-message
+  (fs/with-temp-dir [root {}]
+    (let [dir (str (fs/path root "requests"))
+          req-a (str (fs/path dir "req-1.req.json"))
+          req-b (str (fs/path dir "req-2.req.json"))]
+      (fs/create-dirs dir)
+      (spit req-a (json/generate-string {"id" "req-1" "tag" "write" "worker" "w1" "command" "rm -rf x"}))
+      (spit req-b (json/generate-string {"id" "req-2" "tag" "shell" "worker" "w2" "path" "/etc"}))
+      (is (= ["req-1" "req-2"] (mapv #(get % "id") (gate-io/pending-requests dir))))
+      (is (= (str (fs/path dir "req-1.decision.json"))
+             (gate-io/write-decision! dir "req-1" "allow" "ok")))
+      (is (= {"decision" "allow" "reason" "ok"}
+             (json/parse-string (slurp (str (fs/path dir "req-1.decision.json"))))))
+      (is (= ["req-2"] (mapv #(get % "id") (gate-io/pending-requests dir))))
+      (gate-io/drop-request-files! dir "req-1")
+      (is (not (fs/exists? (fs/path dir "req-1.req.json"))))
+      (is (not (fs/exists? (fs/path dir "req-1.decision.json"))))
+      (gate-io/drop-request-files! {:request req-b
+                                     :decision (str (fs/path dir "req-2.decision.json"))})
+      (is (empty? (gate-io/pending-requests dir)))
+      (is (= [] (gate-io/pending-requests (str (fs/path root "missing")))))))
+  (testing "message formatting"
+    (is (= (str "PERM_REQUEST(req-1) [write] from w1 (omp Bash): rm -rf x — decide: "
+                "ask --allow req-1 | ask --deny req-1 '<reason>'")
+           (gate-io/perm-request-message
+            {"id" "req-1" "tag" "write" "worker" "w1" "command" "rm  -rf\nx"} "omp Bash")))
+    (is (= (str "PERM_REQUEST(req-2) [shell] from w2: /etc — decide: "
+                "ask --allow req-2 | ask --deny req-2 '<reason>'")
+           (gate-io/perm-request-message
+            {"id" "req-2" "tag" "shell" "worker" "w2" "path" "/etc"})))))
+
+(defn- decision [root payload env]
+  (let [{:keys [exit out err]}
+        @(proc/process {:cmd [launcher "--client" "claude"]
+                        :dir (str root)
+                        :env (merge {"HOME" (str root) "PATH" (System/getenv "PATH")} env)
+                        :in (json/generate-string payload)
+                        :out :string :err :string})]
+    (is (zero? exit) err)
+    (get (json/parse-string out) "hookSpecificOutput")))

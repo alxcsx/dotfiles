@@ -5,79 +5,6 @@ import {
   layout, settings, layoutOptions,
 } from "herdr";
 
-// Sidebar helpers, inlined: Herdr rejects symlinked modules.
-const SIDEBAR = { id: "sidebar" };
-const DEFAULT_SIDEBAR_WIDTH = 268;
-const MIN_EXPANDED_SIDEBAR_WIDTH = 160;
-const MAC_RAIL_WIDTH = 76;
-const RAIL_WIDTH = 44;
-const expanded = (width) => typeof width === "number" && width >= MIN_EXPANDED_SIDEBAR_WIDTH;
-const railWidth = () => window()?.platform === "macos" ? MAC_RAIL_WIDTH : RAIL_WIDTH;
-const sidebarMode = () => layoutOptions().sidebar_button === "hide" ? "hide" : "rail";
-const sidebarWidthKey = (name = shared("layout")) => JSON.stringify(["sidebar.width", name]);
-const resizeSidebar = px => run("layout.resize", { ...SIDEBAR, px });
-// A hidden sidebar leaves the sheet at the window's edge, so a margin takes its place.
-// Both changes go out together: one resize for the terminals, not two.
-const MARGIN = { id: "sheet-left-margin" };
-function hideSidebar() {
-  run("layout.hide", SIDEBAR);
-  run("layout.show", MARGIN);
-}
-
-function showSidebar() {
-  run("layout.show", SIDEBAR);
-  run("layout.hide", MARGIN);
-}
-
-function rememberWidth(root, sidebar) {
-  if (!sidebar || (!sidebar.hidden && expanded(sidebar.size?.px))) return;
-  const key = sidebarWidthKey();
-  if (expanded(shared(key))) return;
-  const source = root?.cloned_from?.name;
-  const inherited = [
-    sidebar.size?.px,
-    source ? shared(sidebarWidthKey(source)) : null,
-    shared("sidebar.width"),
-  ].find(expanded);
-  if (inherited !== undefined) setShared(key, inherited);
-}
-
-function findNode(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = findNode(child, id);
-    if (found) return found;
-  }
-  return null;
-}
-
-function toggleSidebar() {
-  const root = layout();
-  const sidebar = findNode(root, SIDEBAR.id);
-  if (!sidebar) return;
-  const width = sidebar.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
-  if (sidebar.hidden || !expanded(width)) {
-    rememberWidth(root, sidebar);
-    const remembered = shared(sidebarWidthKey());
-    const fallback = expanded(remembered) ? remembered : DEFAULT_SIDEBAR_WIDTH;
-    resizeSidebar(expanded(width) ? width : fallback);
-    if (sidebar.hidden) showSidebar();
-    return;
-  }
-  setShared(sidebarWidthKey(), width);
-  if (sidebarMode() === "hide") hideSidebar();
-  else resizeSidebar(railWidth());
-}
-
-
-// Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
-function clean(title) {
-  return (title ?? "")
-    .replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "")
-    .replace(/^\[ [!.] \] /, "")
-    .trim();
-}
-
 const TAB_HEIGHT = 35;
 const TAB_FONT_SIZE = 12.5;
 const TAB_PADDING = 13;
@@ -141,273 +68,6 @@ const AGENT_MENU = [
     overlay: "agent-ext",
   },
 ];
-
-function stopMouseDown(_event, cx) {
-  cx.stop_propagation();
-}
-
-// A tab Herdr named (unnamed, or after its program) follows its agent's live
-// title, as the agents list does; a name the person gave stays.
-function label(tab, lead) {
-  const prog = lead?.program?.name;
-  const base = tab.named ? tab.name : prog ?? "Terminal";
-  if (!lead?.program?.agent) return base;
-  const live = clean(lead.title);
-  // Test the path before clean() strips its leading ~ or /.
-  const titleWithoutGlyph = (lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, "");
-  const path = /^[~/]|^[A-Za-z]:\\/.test(titleWithoutGlyph);
-  const telling = live && live !== lead.terminal && live !== prog
-    && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
-  return (tab.name === prog || !tab.named) && telling ? live : base;
-}
-
-// Black or white text, whichever reads better on a program's background.
-function inkOn(hex) {
-  const linear = (channel) => {
-    const value = channel / 255;
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  const [r, g, b] = [1, 3, 5].map((i) => linear(parseInt(hex.slice(i, i + 2), 16)));
-  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? "#000000" : "#ffffff";
-}
-
-function mix(background, foreground, weight) {
-  return "#" + [1, 3, 5].map(i => {
-    const base = parseInt(background.slice(i, i + 2), 16);
-    const ink = parseInt(foreground.slice(i, i + 2), 16);
-    return Math.round(base + (ink - base) * weight).toString(16).padStart(2, "0");
-  }).join("");
-}
-
-function shownPanel(panel, body) {
-  return panel && !panel.hidden ? body?.active ?? null : null;
-}
-
-function savedPanels() {
-  try {
-    const panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
-    if (panels && typeof panels === "object" && !Array.isArray(panels)) return panels;
-  } catch {}
-  return {};
-}
-
-function syncLeftMargin(root, sidebar) {
-  const margin = findNode(root, MARGIN.id);
-  if (margin && Boolean(margin.hidden) === Boolean(sidebar?.hidden)) {
-    run(sidebar?.hidden ? "layout.show" : "layout.hide", MARGIN);
-  }
-}
-
-function trafficLightPadding(root, sidebar, win, zoom) {
-  if (win?.platform !== "macos" || win.titlebar !== "none" || win.fullscreen || !root?.traffic_lights) {
-    return 0;
-  }
-  // A saved rail or dragged-narrow sidebar may not cover the window buttons.
-  const sidebarWidth = sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0;
-  return Math.max(0, (root.traffic_lights[0] + MAC_TITLEBAR_CLEARANCE) / zoom - sidebarWidth);
-}
-
-function rowMetrics(rowWidth, lightsPadding, win, sidebarHidden, files) {
-  const windows = win?.platform === "windows";
-  const wideCaptionSize = windows ? CHROME_BUTTON_SIZE : CAPTION_SIZE;
-  const captions = win?.buttons
-    ? CAPTION_COUNT * wideCaptionSize + (CAPTION_COUNT - 1) * CAPTION_GAP + CAPTION_MARGIN
-    : 0;
-  const restore = sidebarHidden ? CHROME_BUTTON_SIZE : 0;
-  const wideTabRoom = rowWidth - Math.max(LEFT_PADDING, lightsPadding)
-    - RIGHT_PADDING - captions - restore - CHROME_BUTTON_SIZE;
-  const compact = wideTabRoom < MIN_WIDE_ROW_TAB_ROOM;
-  const left = Math.max(compact ? SMALL_GAP : LEFT_PADDING, lightsPadding);
-  const right = compact ? SMALL_GAP : RIGHT_PADDING;
-  const captionWidth = win?.buttons && compact
-    ? CAPTION_COUNT * COMPACT_CAPTION_SIZE + (CAPTION_COUNT - 1) * SMALL_GAP
-    : captions;
-  const tabRoom = rowWidth - left - right - restore - captionWidth - CHROME_BUTTON_SIZE;
-  const menuFrame = MENU_INSET + (files.length ? MENU_SEPARATOR : 0);
-  const sumWidths = (sum, entry) => sum + entry.width;
-  const labelWidth = AGENT_MENU.reduce(sumWidths, files.reduce(sumWidths, menuFrame));
-  // Keep enough room for the active tab before showing menu labels.
-  const panelLabels = tabRoom >= MIN_TAB_WIDTH_WITH_LABELS + labelWidth;
-  const iconWidth = MENU_ICON_SIZE + 2 * MENU_BUTTON_PADDING;
-  const menuWidth = panelLabels ? labelWidth : menuFrame + (files.length + AGENT_MENU.length) * iconWidth;
-  return { compact, left, right, panelLabels, tabWidth: tabRoom - menuWidth, windows };
-}
-
-function sheetColors(allPanes, selected) {
-  const onSheet = allPanes.filter((pane) => pane.tab === selected);
-  const pane = onSheet.find((pane) => pane.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null);
-  // The active tab joins the sheet painted by a full-screen program.
-  const sheetColor = pane?.program_background ?? null;
-  const sheetInk = sheetColor && inkOn(sheetColor);
-  const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78);
-  return { sheetColor, sheetInk, closeInk };
-}
-
-function chromeButton(id, icon, label, action, t, round = false, size = CHROME_BUTTON_SIZE) {
-  return div()
-    .id(id)
-    .size(size)
-    .flex_none()
-    .flex()
-    .items_center()
-    .justify_center()
-    .rounded(round ? size / 2 : CHROME_BUTTON_RADIUS)
-    .when(round, (el) => el.bg(t.raised))
-    .text_color(t.muted)
-    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .accessibility_label(label)
-    .tooltip(label)
-    .on_mouse_down("left", stopMouseDown)
-    .on_click(action)
-    .child(icon);
-}
-
-function tabControlSlot() {
-  return h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center();
-}
-
-function restoreSidebarButton(t) {
-  return tabControlSlot().child(
-    Button.new("restore-sidebar")
-      .size(CHROME_BUTTON_SIZE)
-      .flex_none()
-      .flex()
-      .items_center()
-      .justify_center()
-      .rounded(CHROME_BUTTON_RADIUS)
-      .text_color(t.muted)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .focus((s) => s.bg(t.selected))
-      .accessibility_label("Show sidebar")
-      .tooltip("Show sidebar")
-      .on_mouse_down("left", stopMouseDown)
-      .on_click(toggleSidebar)
-      .child(svg("mods/workspace-chrome/sidebar.svg").size(CHROME_ICON_SIZE)),
-  );
-}
-
-function newTabButton(t) {
-  const icon = svg("mods/workspace-chrome/plus.svg").size(CHROME_ICON_SIZE);
-  return div()
-    .h(TAB_HEIGHT)
-    .self_end()
-    .flex_none()
-    .flex()
-    .items_center()
-    .child(chromeButton("tab-new", icon, "New tab", () => {
-      openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
-    }, t));
-}
-
-function captionButtons(win, { compact, windows }, t) {
-  const iconSize = windows && !compact ? WINDOWS_CAPTION_ICON_SIZE : PROGRAM_ICON_SIZE;
-  const size = compact ? COMPACT_CAPTION_SIZE : windows ? CHROME_BUTTON_SIZE : CAPTION_SIZE;
-  const maximizeLabel = win.maximized ? "Restore" : "Maximize";
-  const button = (id, glyph, label, command) => {
-    const icon = svg(`mods/tabs/win-${glyph}.svg`).size(iconSize);
-    return chromeButton(id, icon, label, () => run(command), t, !windows, size);
-  };
-  return h_flex()
-    .ml(compact ? 0 : CAPTION_MARGIN)
-    .gap(compact ? SMALL_GAP : CAPTION_GAP)
-    .flex_none()
-    .child(button("minimize", "min", "Minimize", "window.minimize"))
-    .child(button("maximize", win.maximized ? "restore" : "max", maximizeLabel, "window.maximize"))
-    .child(button("close-window", "close", "Close window", "window.close"));
-}
-
-function panelButton({ id, label, icon }, on, action, panelLabels, t) {
-  return h_flex()
-    .id(`panel-${id}`)
-    .h(MENU_BUTTON_HEIGHT)
-    .px(MENU_BUTTON_PADDING)
-    .gap(MENU_LABEL_GAP)
-    .flex_none()
-    .items_center()
-    .rounded(MENU_BUTTON_RADIUS)
-    .text_size(TAB_FONT_SIZE)
-    .font_medium()
-    .text_color(on ? t.foreground : t.muted)
-    .when(on, (el) => el.bg(t.selected))
-    .hover((s) => s.bg(on ? t.selected : t.hover).text_color(t.foreground))
-    .accessibility_label(label)
-    .when(!panelLabels, (el) => el.tooltip(label))
-    .cursor_pointer()
-    .on_mouse_down("left", stopMouseDown)
-    .on_click(action)
-    .child(svg(icon).size(MENU_ICON_SIZE).flex_none())
-    .when(panelLabels, (el) => el.child(label));
-}
-
-function menuSeparator(t) {
-  return div()
-    .h(MENU_SEPARATOR_HEIGHT)
-    .w(MENU_SEPARATOR_WIDTH)
-    .mx(MENU_SEPARATOR_MARGIN)
-    .flex_none()
-    .bg(t.border);
-}
-
-function tabFoot(side, color) {
-  return svg(`mods/agents-tabs/foot-${side}.svg`)
-    .size(TAB_FOOT_SIZE)
-    .absolute()
-    .bottom(0)
-    .text_color(color);
-}
-
-function tabProgramIcon(program, active, ink) {
-  const icon = program.tint ? svg(program.icon).text_color(ink) : image(program.icon);
-  return div().flex_none().opacity(active ? 1 : 0.6).child(icon.size(PROGRAM_ICON_SIZE));
-}
-
-function statusIcon(status, t) {
-  if (status === "working") {
-    return svg("mods/workspace-chrome/spinner.svg")
-      .size(TAB_ACTION_ICON_SIZE)
-      .flex_none()
-      .text_color(t.working)
-      .spin(SPINNER_PERIOD_MS);
-  }
-  return div().size(STATUS_DOT_SIZE).rounded(STATUS_DOT_SIZE / 2).bg(t[status]);
-}
-
-function settleTabButton(id, color, hoverColor) {
-  return div()
-    .id(`settle-${id}`)
-    .flex_none()
-    .text_color(color)
-    .hover((s) => s.text_color(hoverColor))
-    .accessibility_label("Settle tab")
-    .tooltip("Settle tab (hide while keeping running)")
-    .on_mouse_down("left", stopMouseDown)
-    .on_click((_event, cx) => {
-      cx.stop_propagation();
-      run("tab.settle", { id });
-    })
-    .child(svg("mods/tabs/win-min.svg").size(TAB_ACTION_ICON_SIZE));
-}
-
-function closeTabButton(id, terminal, color, hoverColor) {
-  return div()
-    .id(`close-${id}`)
-    .flex_none()
-    .text_color(color)
-    .hover((s) => s.text_color(hoverColor))
-    .accessibility_label("Close tab")
-    .tooltip(terminal ? "Close tab (Shift+click: kill with sub-agents)" : "Close tab")
-    .on_mouse_down("left", stopMouseDown)
-    .on_click((event, cx) => {
-      cx.stop_propagation();
-      if (event.modifiers?.shift && terminal) {
-        run("terminal.kill", { terminal });
-      } else {
-        run("tab.close", { id });
-      }
-    })
-    .child(svg("mods/pane/close.svg").size(TAB_ACTION_ICON_SIZE));
-}
 
 export default class Tabs extends View {
   init() {
@@ -720,4 +380,315 @@ export default class Tabs extends View {
       .child(tabControlSlot().child(menu)
         .when(win?.buttons, (el) => el.child(captionButtons(win, metrics, t))));
   }
+}
+
+// Sidebar helpers, inlined: Herdr rejects symlinked modules.
+const SIDEBAR = { id: "sidebar" };
+const DEFAULT_SIDEBAR_WIDTH = 268;
+const MIN_EXPANDED_SIDEBAR_WIDTH = 160;
+const MAC_RAIL_WIDTH = 76;
+const RAIL_WIDTH = 44;
+const expanded = (width) => typeof width === "number" && width >= MIN_EXPANDED_SIDEBAR_WIDTH;
+const railWidth = () => window()?.platform === "macos" ? MAC_RAIL_WIDTH : RAIL_WIDTH;
+const sidebarMode = () => layoutOptions().sidebar_button === "hide" ? "hide" : "rail";
+const sidebarWidthKey = (name = shared("layout")) => JSON.stringify(["sidebar.width", name]);
+const resizeSidebar = px => run("layout.resize", { ...SIDEBAR, px });
+// A hidden sidebar leaves the sheet at the window's edge, so a margin takes its place.
+// Both changes go out together: one resize for the terminals, not two.
+const MARGIN = { id: "sheet-left-margin" };
+function hideSidebar() {
+  run("layout.hide", SIDEBAR);
+  run("layout.show", MARGIN);
+}
+
+function showSidebar() {
+  run("layout.show", SIDEBAR);
+  run("layout.hide", MARGIN);
+}
+
+function rememberWidth(root, sidebar) {
+  if (!sidebar || (!sidebar.hidden && expanded(sidebar.size?.px))) return;
+  const key = sidebarWidthKey();
+  if (expanded(shared(key))) return;
+  const source = root?.cloned_from?.name;
+  const inherited = [
+    sidebar.size?.px,
+    source ? shared(sidebarWidthKey(source)) : null,
+    shared("sidebar.width"),
+  ].find(expanded);
+  if (inherited !== undefined) setShared(key, inherited);
+}
+
+function findNode(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = findNode(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+function toggleSidebar() {
+  const root = layout();
+  const sidebar = findNode(root, SIDEBAR.id);
+  if (!sidebar) return;
+  const width = sidebar.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
+  if (sidebar.hidden || !expanded(width)) {
+    rememberWidth(root, sidebar);
+    const remembered = shared(sidebarWidthKey());
+    const fallback = expanded(remembered) ? remembered : DEFAULT_SIDEBAR_WIDTH;
+    resizeSidebar(expanded(width) ? width : fallback);
+    if (sidebar.hidden) showSidebar();
+    return;
+  }
+  setShared(sidebarWidthKey(), width);
+  if (sidebarMode() === "hide") hideSidebar();
+  else resizeSidebar(railWidth());
+}
+
+
+// Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
+function clean(title) {
+  return (title ?? "")
+    .replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "")
+    .replace(/^\[ [!.] \] /, "")
+    .trim();
+}
+
+function stopMouseDown(_event, cx) {
+  cx.stop_propagation();
+}
+
+// A tab Herdr named (unnamed, or after its program) follows its agent's live
+// title, as the agents list does; a name the person gave stays.
+function label(tab, lead) {
+  const prog = lead?.program?.name;
+  const base = tab.named ? tab.name : prog ?? "Terminal";
+  if (!lead?.program?.agent) return base;
+  const live = clean(lead.title);
+  // Test the path before clean() strips its leading ~ or /.
+  const titleWithoutGlyph = (lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, "");
+  const path = /^[~/]|^[A-Za-z]:\\/.test(titleWithoutGlyph);
+  const telling = live && live !== lead.terminal && live !== prog
+    && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
+  return (tab.name === prog || !tab.named) && telling ? live : base;
+}
+
+// Black or white text, whichever reads better on a program's background.
+function inkOn(hex) {
+  const linear = (channel) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  const [r, g, b] = [1, 3, 5].map((i) => linear(parseInt(hex.slice(i, i + 2), 16)));
+  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? "#000000" : "#ffffff";
+}
+
+function mix(background, foreground, weight) {
+  return "#" + [1, 3, 5].map(i => {
+    const base = parseInt(background.slice(i, i + 2), 16);
+    const ink = parseInt(foreground.slice(i, i + 2), 16);
+    return Math.round(base + (ink - base) * weight).toString(16).padStart(2, "0");
+  }).join("");
+}
+
+function shownPanel(panel, body) {
+  return panel && !panel.hidden ? body?.active ?? null : null;
+}
+
+function savedPanels() {
+  try {
+    const panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
+    if (panels && typeof panels === "object" && !Array.isArray(panels)) return panels;
+  } catch {}
+  return {};
+}
+
+function syncLeftMargin(root, sidebar) {
+  const margin = findNode(root, MARGIN.id);
+  if (margin && Boolean(margin.hidden) === Boolean(sidebar?.hidden)) {
+    run(sidebar?.hidden ? "layout.show" : "layout.hide", MARGIN);
+  }
+}
+
+function trafficLightPadding(root, sidebar, win, zoom) {
+  if (win?.platform !== "macos" || win.titlebar !== "none" || win.fullscreen || !root?.traffic_lights) {
+    return 0;
+  }
+  // A saved rail or dragged-narrow sidebar may not cover the window buttons.
+  const sidebarWidth = sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0;
+  return Math.max(0, (root.traffic_lights[0] + MAC_TITLEBAR_CLEARANCE) / zoom - sidebarWidth);
+}
+
+function rowMetrics(rowWidth, lightsPadding, win, sidebarHidden, files) {
+  const windows = win?.platform === "windows";
+  const wideCaptionSize = windows ? CHROME_BUTTON_SIZE : CAPTION_SIZE;
+  const captions = win?.buttons
+    ? CAPTION_COUNT * wideCaptionSize + (CAPTION_COUNT - 1) * CAPTION_GAP + CAPTION_MARGIN
+    : 0;
+  const restore = sidebarHidden ? CHROME_BUTTON_SIZE : 0;
+  const wideTabRoom = rowWidth - Math.max(LEFT_PADDING, lightsPadding)
+    - RIGHT_PADDING - captions - restore - CHROME_BUTTON_SIZE;
+  const compact = wideTabRoom < MIN_WIDE_ROW_TAB_ROOM;
+  const left = Math.max(compact ? SMALL_GAP : LEFT_PADDING, lightsPadding);
+  const right = compact ? SMALL_GAP : RIGHT_PADDING;
+  const captionWidth = win?.buttons && compact
+    ? CAPTION_COUNT * COMPACT_CAPTION_SIZE + (CAPTION_COUNT - 1) * SMALL_GAP
+    : captions;
+  const tabRoom = rowWidth - left - right - restore - captionWidth - CHROME_BUTTON_SIZE;
+  const menuFrame = MENU_INSET + (files.length ? MENU_SEPARATOR : 0);
+  const sumWidths = (sum, entry) => sum + entry.width;
+  const labelWidth = AGENT_MENU.reduce(sumWidths, files.reduce(sumWidths, menuFrame));
+  // Keep enough room for the active tab before showing menu labels.
+  const panelLabels = tabRoom >= MIN_TAB_WIDTH_WITH_LABELS + labelWidth;
+  const iconWidth = MENU_ICON_SIZE + 2 * MENU_BUTTON_PADDING;
+  const menuWidth = panelLabels ? labelWidth : menuFrame + (files.length + AGENT_MENU.length) * iconWidth;
+  return { compact, left, right, panelLabels, tabWidth: tabRoom - menuWidth, windows };
+}
+
+function sheetColors(allPanes, selected) {
+  const onSheet = allPanes.filter((pane) => pane.tab === selected);
+  const pane = onSheet.find((pane) => pane.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null);
+  // The active tab joins the sheet painted by a full-screen program.
+  const sheetColor = pane?.program_background ?? null;
+  const sheetInk = sheetColor && inkOn(sheetColor);
+  const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78);
+  return { sheetColor, sheetInk, closeInk };
+}
+
+function chromeButton(id, icon, label, action, t, { round = false, size = CHROME_BUTTON_SIZE, focusable = false } = {}) {
+  return (focusable ? Button.new(id).focus((s) => s.bg(t.selected)) : div().id(id))
+    .size(size)
+    .flex_none()
+    .flex()
+    .items_center()
+    .justify_center()
+    .rounded(round ? size / 2 : CHROME_BUTTON_RADIUS)
+    .when(round, (el) => el.bg(t.raised))
+    .text_color(t.muted)
+    .hover((s) => s.bg(t.hover).text_color(t.foreground))
+    .accessibility_label(label)
+    .tooltip(label)
+    .on_mouse_down("left", stopMouseDown)
+    .on_click(action)
+    .child(icon);
+}
+
+function tabControlSlot() {
+  return h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center();
+}
+
+function restoreSidebarButton(t) {
+  const icon = svg("mods/workspace-chrome/sidebar.svg").size(CHROME_ICON_SIZE);
+  return tabControlSlot().child(chromeButton("restore-sidebar", icon, "Show sidebar", toggleSidebar, t, { focusable: true }));
+}
+
+function newTabButton(t) {
+  const icon = svg("mods/workspace-chrome/plus.svg").size(CHROME_ICON_SIZE);
+  return tabControlSlot().child(chromeButton("tab-new", icon, "New tab", () => {
+    openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
+  }, t));
+}
+
+function captionButtons(win, { compact, windows }, t) {
+  const iconSize = windows && !compact ? WINDOWS_CAPTION_ICON_SIZE : PROGRAM_ICON_SIZE;
+  const size = compact ? COMPACT_CAPTION_SIZE : windows ? CHROME_BUTTON_SIZE : CAPTION_SIZE;
+  const maximizeLabel = win.maximized ? "Restore" : "Maximize";
+  const button = (id, glyph, label, command) => {
+    const icon = svg(`mods/tabs/win-${glyph}.svg`).size(iconSize);
+    return chromeButton(id, icon, label, () => run(command), t, { round: !windows, size });
+  };
+  return h_flex()
+    .ml(compact ? 0 : CAPTION_MARGIN)
+    .gap(compact ? SMALL_GAP : CAPTION_GAP)
+    .flex_none()
+    .child(button("minimize", "min", "Minimize", "window.minimize"))
+    .child(button("maximize", win.maximized ? "restore" : "max", maximizeLabel, "window.maximize"))
+    .child(button("close-window", "close", "Close window", "window.close"));
+}
+
+function panelButton({ id, label, icon }, on, action, panelLabels, t) {
+  return h_flex()
+    .id(`panel-${id}`)
+    .h(MENU_BUTTON_HEIGHT)
+    .px(MENU_BUTTON_PADDING)
+    .gap(MENU_LABEL_GAP)
+    .flex_none()
+    .items_center()
+    .rounded(MENU_BUTTON_RADIUS)
+    .text_size(TAB_FONT_SIZE)
+    .font_medium()
+    .text_color(on ? t.foreground : t.muted)
+    .when(on, (el) => el.bg(t.selected))
+    .hover((s) => s.bg(on ? t.selected : t.hover).text_color(t.foreground))
+    .accessibility_label(label)
+    .when(!panelLabels, (el) => el.tooltip(label))
+    .cursor_pointer()
+    .on_mouse_down("left", stopMouseDown)
+    .on_click(action)
+    .child(svg(icon).size(MENU_ICON_SIZE).flex_none())
+    .when(panelLabels, (el) => el.child(label));
+}
+
+function menuSeparator(t) {
+  return div()
+    .h(MENU_SEPARATOR_HEIGHT)
+    .w(MENU_SEPARATOR_WIDTH)
+    .mx(MENU_SEPARATOR_MARGIN)
+    .flex_none()
+    .bg(t.border);
+}
+
+function tabFoot(side, color) {
+  return svg(`mods/agents-tabs/foot-${side}.svg`)
+    .size(TAB_FOOT_SIZE)
+    .absolute()
+    .bottom(0)
+    .text_color(color);
+}
+
+function tabProgramIcon(program, active, ink) {
+  const icon = program.tint ? svg(program.icon).text_color(ink) : image(program.icon);
+  return div().flex_none().opacity(active ? 1 : 0.6).child(icon.size(PROGRAM_ICON_SIZE));
+}
+
+function statusIcon(status, t) {
+  if (status === "working") {
+    return svg("mods/workspace-chrome/spinner.svg")
+      .size(TAB_ACTION_ICON_SIZE)
+      .flex_none()
+      .text_color(t.working)
+      .spin(SPINNER_PERIOD_MS);
+  }
+  return div().size(STATUS_DOT_SIZE).rounded(STATUS_DOT_SIZE / 2).bg(t[status]);
+}
+
+function tabActionButton(id, icon, label, tooltip, color, hoverColor, action) {
+  return div()
+    .id(id)
+    .flex_none()
+    .text_color(color)
+    .hover((s) => s.text_color(hoverColor))
+    .accessibility_label(label)
+    .tooltip(tooltip)
+    .on_mouse_down("left", stopMouseDown)
+    .on_click((event, cx) => {
+      cx.stop_propagation();
+      action(event);
+    })
+    .child(svg(icon).size(TAB_ACTION_ICON_SIZE));
+}
+
+function settleTabButton(id, color, hoverColor) {
+  return tabActionButton(`settle-${id}`, "mods/tabs/win-min.svg", "Settle tab",
+    "Settle tab (hide while keeping running)", color, hoverColor, () => run("tab.settle", { id }));
+}
+
+function closeTabButton(id, terminal, color, hoverColor) {
+  const tooltip = terminal ? "Close tab (Shift+click: kill with sub-agents)" : "Close tab";
+  return tabActionButton(`close-${id}`, "mods/pane/close.svg", "Close tab", tooltip, color, hoverColor, (event) => {
+    if (event.modifiers?.shift && terminal) run("terminal.kill", { terminal });
+    else run("tab.close", { id });
+  });
 }

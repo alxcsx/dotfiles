@@ -33,6 +33,8 @@
 (require 'lang/core)
 (require 'lang/data)
 (require 'lang/lisp)
+(require 'lang/clojure)
+(require 'lang/fennel)
 (require 'lang/lua)
 (require 'lang/sh)
 (require 'lang/elixir)

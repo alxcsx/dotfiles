@@ -1,13 +1,14 @@
 [Unit]
 Description=Llama.cpp Local AI Background Router
-ConditionPathExists=%h/.config/llamacpp/models-preset.ini
+ConditionPathExists=%E/llamacpp/models-preset.ini
 
 [Service]
 Type=simple
 Environment=LLAMA_LOG_LEVEL=info
-Environment=HF_HOME=%h/.config/llamacpp/models
+Environment=HF_HOME=%E/llamacpp/models
+Environment=PATH=/usr/bin:/usr/local/bin:%h/.local/bin:/bin
 
-ExecStart=%h/.config/llamacpp/llama-router.sh
+ExecStart=%E/llamacpp/llama-router.sh
 
 KillMode=mixed
 TimeoutStopSec=4s

@@ -1,6 +1,7 @@
 # Dotfiles
 
-Modular dotfiles manager for Arch Linux and macOS, orchestrated via `dot.sh`.
+Babashka dotfiles manager for Arch Linux and macOS. Run `./dot` with `bb` on
+`PATH`, or install `mise` so the launcher can set up Babashka.
 
 ## Modules
 
@@ -19,50 +20,50 @@ See [MACHINES.md](MACHINES.md) for per-machine hardware profiles, installed modu
 
 ## Dependencies
 
-Each module declares its graph in `<module>/depends` (comments allowed):
-
-- `module` is a hard dependency; `~module` orders modules without installing them.
-- `<os>:<entry>` applies a hard or ordering-only edge only on `<os>` (for example `macos:~emacs`).
-- `@<os>` restricts the module to an OS accepted by `is_os`; several `@` lines are any-of.
+Each `<module>/module.clj` declares requirements, install steps, and dependencies.
+Hard dependencies add missing modules; ordering-only dependencies reorder modules
+already selected. See [Writing a dot module](src/dot/README.md).
 
 ## Host configuration
 
 Global host selection lives in `hosts/<host>/modules`; module-specific host files live under `<module>/hosts/<host>/`.
 
-## Helpers
-
-- `.utils/compat.sh` - macOS Homebrew and GNU userland compatibility.
-- `.utils/ui.sh`, `.utils/platform.sh` - colors, output, prompts, and OS/host/directory setup.
-- `.utils/step.sh`, `.utils/link.sh` - step DSL, assertions, and symlink/linking helpers.
-- `.utils/systemd.sh`, `.utils/system.sh` - systemd units plus macOS defaults and btrfs helpers.
-- `.utils/state.sh` - installed-module state updates and legacy migrations.
-- `.utils/packages.sh`, `.utils/resolve.sh` - package management and module dependency resolution.
-
 ## Usage
 
 Install one or more modules:
 
-```bash
-./dot.sh install dev zsh ai local-ai
+```sh
+./dot install dev zsh ai local-ai
 ```
 
-Preview without making changes:
+Print the current host's module order (`bb` must already be on `PATH`), preview
+install steps without making changes, or check installed modules:
 
-```bash
-./dot.sh --dry-run install local-ai
-```
-
-Check installed module status:
-
-```bash
-./dot.sh status
+```sh
+./dot --plan
+./dot --dry-run install local-ai
+./dot status
 ```
 
 Run the tests (only those touching commits ahead of upstream, or all):
 
-```bash
-.tests/run
-.tests/run --all
+```sh
+bb test:changed
+bb test
+```
+
+The `local-ai` module installs Deno and llama.cpp through `pacman` on Arch or
+Homebrew on macOS. The installed `llamacpp/llama-router.sh` in your XDG config
+directory starts [`llama-proxy.ts`](local-ai/llamacpp/llama-proxy.ts) on
+`127.0.0.1:58000` and supervises `llama-server` on `127.0.0.1:58001`.
+On Linux, start it with `systemctl --user start llamacpp-daemon.service`.
+On macOS, run `${XDG_CONFIG_HOME:-$HOME/.config}/llamacpp/llama-router.sh`
+with `deno` and `llama-server` on `PATH`.
+
+Run the proxy tests without models or `llama-server`:
+
+```sh
+deno test --allow-net=127.0.0.1 --allow-run=deno local-ai/test/llama-proxy.test.ts
 ```
 
 Download local GGUF models on demand (for the current host manifest or a hardware profile):

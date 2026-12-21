@@ -97,34 +97,6 @@
   (compilation-scroll-output t)
   (compilation-ask-about-save nil))
 
-;;; Dirvish
-(defun my/main-window ()
-  "Return the largest non-side window in the current frame."
-  (let ((best nil)
-        (best-size -1))
-    (dolist (w (window-list nil 'no-minibuf))
-      (unless (window-parameter w 'window-side)
-        (let ((size (* (window-height w) (window-width w))))
-          (when (> size best-size)
-            (setq best w best-size size)))))
-    (or best (selected-window))))
-
-(defun my/dirvish-open-entry (file)
-  "Toggle directory subtree in-place, or open FILE in the main window."
-  (cond
-   ((and file (file-directory-p file))
-    (dirvish-subtree-toggle))
-   (file
-    (let ((buf (find-file-noselect file))
-          (main (my/main-window)))
-      (set-window-buffer main buf)
-      (select-window main)
-      (when (and (bound-and-true-p dirvish-side-auto-close)
-                 (fboundp 'dirvish-side--session-visible-p))
-        (when-let* ((side (dirvish-side--session-visible-p)))
-          (when (window-deletable-p side)
-            (delete-window side))))))))
-
 (defun my/dirvish-open-at-point ()
   "Open entry at point using `my/dirvish-open-entry'."
   (interactive)
@@ -195,6 +167,8 @@
 ;; Remember cursor position across sessions
 (save-place-mode 1)
 
+(keymap-global-set "C-x k" #'my/kill-buffer-and-window)
+
 (defun my/kill-buffer-and-window ()
   "Kill current buffer and close its window if others exist."
   (interactive)
@@ -204,7 +178,33 @@
                (> (length (window-list)) 1))
       (delete-window))))
 
-(keymap-global-set "C-x k" #'my/kill-buffer-and-window)
+;;; Dirvish
+(defun my/main-window ()
+  "Return the largest non-side window in the current frame."
+  (let ((best nil)
+        (best-size -1))
+    (dolist (w (window-list nil 'no-minibuf))
+      (unless (window-parameter w 'window-side)
+        (let ((size (* (window-height w) (window-width w))))
+          (when (> size best-size)
+            (setq best w best-size size)))))
+    (or best (selected-window))))
+
+(defun my/dirvish-open-entry (file)
+  "Toggle directory subtree in-place, or open FILE in the main window."
+  (cond
+   ((and file (file-directory-p file))
+    (dirvish-subtree-toggle))
+   (file
+    (let ((buf (find-file-noselect file))
+          (main (my/main-window)))
+      (set-window-buffer main buf)
+      (select-window main)
+      (when (and (bound-and-true-p dirvish-side-auto-close)
+                 (fboundp 'dirvish-side--session-visible-p))
+        (when-let* ((side (dirvish-side--session-visible-p)))
+          (when (window-deletable-p side)
+            (delete-window side))))))))
 
 
 (provide 'init/tools)

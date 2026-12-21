@@ -9,3 +9,8 @@ __pycache__/
 *.yml.lock
 /ai/herdr-app/mods/**/gpui-kit.d.ts
 /ai/herdr-app/mods/**/jsconfig.json
+# Hyprland config is compiled from Fennel at install time
+/arch_desktop/hypr/*.lua
+/arch_desktop/hosts/*/hypr/*.lua
+.lsp/
+.clj-kondo/.cache/

@@ -1,0 +1,3 @@
+;; Standard cljfmt defaults. Line length is capped at 140 columns by convention (see `bb fmt:width`);
+;; whole shell commands (curl, ...) stay on one line when they fit.
+{}

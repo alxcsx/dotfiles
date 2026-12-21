@@ -6,12 +6,14 @@
 
 (use-package rainbow-delimiters
   :hook ((lisp-data-mode . rainbow-delimiters-mode)
-         (clojure-mode . rainbow-delimiters-mode)))
+         (clojure-mode . rainbow-delimiters-mode)
+         (clojure-ts-mode . rainbow-delimiters-mode)))
 
 ;; Structural Editing
 (use-package puni
   :hook ((lisp-data-mode . puni-mode)
          (clojure-mode . puni-mode)
+         (clojure-ts-mode . puni-mode)
          (eval-expression-minibuffer-setup . puni-mode))
   :bind
   (:map puni-mode-map
@@ -45,6 +47,8 @@
 
 ;; Misc
 
+(add-hook 'lisp-data-mode-hook #'my/lisp-mode-setup)
+
 (defun my/lisp-mode-setup ()
   "Common settings for all Lisp dialects."
   (setq-local fill-column 80)
@@ -53,8 +57,6 @@
                 (if (char-equal char ?\')
                     t
                   (electric-pair-default-inhibit char)))))
-
-(add-hook 'lisp-data-mode-hook #'my/lisp-mode-setup)
 
 (provide 'lang/lisp)
 ;;; lisp.el ends here

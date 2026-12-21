@@ -7,6 +7,9 @@
 ;;;   - `M-x elpaca-log': package install/build timings and errors
 ;;; Code:
 
+(keymap-global-set "C-c P" #'my/profile-toggle)
+(keymap-global-set "C-c D" #'my/emacs-perf-report)
+
 (defvar my/profiler-active nil
   "Non-nil while `my/profile-toggle' has the profiler running.")
 
@@ -86,9 +89,6 @@
         (goto-char (point-min)))
       (special-mode))
     (pop-to-buffer buf)))
-
-(keymap-global-set "C-c P" #'my/profile-toggle)
-(keymap-global-set "C-c D" #'my/emacs-perf-report)
 
 (provide 'extra/debug)
 ;;; debug.el ends here

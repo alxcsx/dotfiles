@@ -4,28 +4,6 @@
 
 (require 'lang/core)
 
-(defun my/js-ts-project-type ()
-  "Determine the JavaScript/TypeScript runtime by checking root files."
-  (cond
-   ((or (locate-dominating-file default-directory "deno.json")
-        (locate-dominating-file default-directory "deno.jsonc"))
-    'deno)
-   ((locate-dominating-file default-directory "bunfig.toml") ;; Future-proofing for Bun
-    'bun)
-   (t 'node)))
-
-(defun my/js-ts-lsp (&optional _interactive _project)
-  "Dynamically route Eglot to the correct LSP server."
-  (pcase (my/js-ts-project-type)
-    ('deno '("deno" "lsp"))
-    (_ '("typescript-language-server" "--stdio"))))
-
-(defun my/apheleia-set-fmt ()
-  "Override aphelia default fmt."
-  (when (or (locate-dominating-file default-directory "deno.json")
-            (locate-dominating-file default-directory "deno.jsonc"))
-    (setq-local apheleia-formatter 'denofmt)))
-
 (use-package typescript-ts-mode
   :ensure nil
   :mode (("\\.ts\\'" . typescript-ts-mode)
@@ -57,6 +35,25 @@
   (add-hook 'typescript-ts-mode-hook #'my/apheleia-set-fmt)
   (add-hook 'tsx-ts-mode-hook #'my/apheleia-set-fmt)
   (add-hook 'js-ts-mode-hook #'my/apheleia-set-fmt))
+
+(defun my/js-ts-deno-root ()
+  "Return the ancestor directory with a Deno config, or nil."
+  (locate-dominating-file
+   default-directory
+   (lambda (dir)
+     (or (file-exists-p (expand-file-name "deno.json" dir))
+         (file-exists-p (expand-file-name "deno.jsonc" dir))))))
+
+(defun my/js-ts-lsp (&optional _interactive _project)
+  "Dynamically route Eglot to the correct LSP server."
+  (if (my/js-ts-deno-root)
+      '("deno" "lsp" :initializationOptions (:enable t :lint t))
+    '("typescript-language-server" "--stdio")))
+
+(defun my/apheleia-set-fmt ()
+  "Select denofmt for Deno buffers."
+  (when (my/js-ts-deno-root)
+    (setq-local apheleia-formatter 'denofmt)))
 
 (provide 'lang/js-ts)
 ;;; js-ts.el ends here

@@ -132,23 +132,16 @@
   (add-to-list 'completion-at-point-functions #'cape-file)
   (add-to-list 'completion-at-point-functions #'cape-dabbrev)
   :config
-  ;; Setup combined completion for Elisp buffers
-  (defun my/setup-elisp-capf ()
+  (defun my/setup-language-capf (language-capf)
     (setq-local completion-at-point-functions
-                (list (cape-capf-super
-                       #'tempel-expand
-                       #'elisp-completion-at-point)
-                      #'cape-file
-                      #'cape-dabbrev)))
+                (list (cape-capf-super #'tempel-expand language-capf)
+                      #'cape-file #'cape-dabbrev)))
 
-  ;; Setup combined completion for Eglot LSP buffers
+  (defun my/setup-elisp-capf ()
+    (my/setup-language-capf #'elisp-completion-at-point))
+
   (defun my/setup-eglot-capf ()
-    (setq-local completion-at-point-functions
-                (list (cape-capf-super
-                       #'tempel-expand
-                       #'eglot-completion-at-point)
-                      #'cape-file
-                      #'cape-dabbrev)))
+    (my/setup-language-capf #'eglot-completion-at-point))
 
   :hook
   ((emacs-lisp-mode . my/setup-elisp-capf)

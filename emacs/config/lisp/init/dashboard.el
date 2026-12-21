@@ -2,49 +2,9 @@
 ;;; Commentary:
 ;;; Code:
 
-(defun my/dashboard--recent-notes (limit)
-  "Return up to LIMIT most recently modified Markdown/Org notes in `~/Notes'."
-  (let ((dir (expand-file-name (if (boundp 'my/notes-directory)
-                                 my/notes-directory
-                                 "~/Notes"))))
-    (when (file-directory-p dir)
-      (let* ((files (directory-files dir t "\\.\\(md\\|org\\)\\'" t))
-              (sorted (sort files
-                        (lambda (a b)
-                          (time-less-p
-                            (file-attribute-modification-time (file-attributes b))
-                            (file-attribute-modification-time (file-attributes a)))))))
-        (seq-take sorted limit)))))
+(require 'extra/notes-paths)
 
-(defun my/dashboard--note-label (file)
-  "Format a readable label for note FILE (prettifying Denote filenames)."
-  (let ((base (file-name-base file)))
-    (if (string-match "\\`[0-9T]+--\\([^_]+\\)\\(?:__\\(.+\\)\\)?\\'" base)
-      (let ((title (replace-regexp-in-string "-" " " (match-string 1 base)))
-             (tags (match-string 2 base)))
-        (if tags
-          (format "%s  [%s]" title (replace-regexp-in-string "_" ", " tags))
-          title))
-      (file-name-nondirectory file))))
-
-(defun my/dashboard--insert-sync-status ()
-  "Insert the Notes sync indicator and actions."
-  (when (bound-and-true-p my/notes-sync-status)
-    (insert "    "
-            (propertize my/notes-sync-status
-                        'face (if (bound-and-true-p my/notes-sync-needed) 'warning 'shadow)))
-    (dolist (action '(("[Sync now]" . my/notes-sync)
-                      ("[Force sync…]" . my/notes-sync-force)))
-      (let ((command (cdr action)))
-        (insert "  ")
-        (widget-create 'item
-          :tag (car action)
-          :action (lambda (&rest _) (call-interactively command))
-          :mouse-face 'highlight
-          :button-prefix ""
-          :button-suffix ""
-          :format "%[%t%]")))
-    (insert "\n")))
+(defvar recentf-list)
 
 (defun my/dashboard-insert-notes (list-size)
   "Insert a Notes section with up to LIST-SIZE recently modified notes."
@@ -92,16 +52,50 @@
     (dashboard-initialize)))
 
 (defun my/dashboard-filter-recents (orig-fn &rest args)
-  "Hide files inside `~/Notes' from the dashboard Recents section."
-  (let* ((notes-dir (file-name-as-directory
-                      (expand-file-name (if (boundp 'my/notes-directory)
-                                          my/notes-directory
-                                          "~/Notes"))))
-          (recentf-list (seq-remove (lambda (f)
-                                      (and (stringp f)
-                                        (string-prefix-p notes-dir (expand-file-name f))))
-                          recentf-list)))
+  "Hide files inside `my/notes-directory' from the dashboard Recents section."
+  (let ((recentf-list (seq-remove #'my/notes-file-p recentf-list)))
     (apply orig-fn args)))
+
+(defun my/dashboard--recent-notes (limit)
+  "Return up to LIMIT most recently modified Markdown/Org notes."
+  (let ((dir (expand-file-name my/notes-directory)))
+    (when (file-directory-p dir)
+      (mapcar #'car
+              (seq-take (sort (directory-files-and-attributes dir t "\\.\\(md\\|org\\)\\'" t)
+                              (lambda (a b)
+                                (time-less-p (file-attribute-modification-time (cdr b))
+                                             (file-attribute-modification-time (cdr a)))))
+                        limit)))))
+
+(defun my/dashboard--note-label (file)
+  "Format a readable label for note FILE (prettifying Denote filenames)."
+  (let ((base (file-name-base file)))
+    (if (string-match "\\`[0-9T]+--\\([^_]+\\)\\(?:__\\(.+\\)\\)?\\'" base)
+      (let ((title (replace-regexp-in-string "-" " " (match-string 1 base)))
+             (tags (match-string 2 base)))
+        (if tags
+          (format "%s  [%s]" title (replace-regexp-in-string "_" ", " tags))
+          title))
+      (file-name-nondirectory file))))
+
+(defun my/dashboard--insert-sync-status ()
+  "Insert the Notes sync indicator and actions."
+  (when (bound-and-true-p my/notes-sync-status)
+    (insert "    "
+            (propertize my/notes-sync-status
+                        'face (if (bound-and-true-p my/notes-sync-needed) 'warning 'shadow)))
+    (dolist (action '(("[Sync now]" . my/notes-sync)
+                      ("[Force sync…]" . my/notes-sync-force)))
+      (let ((command (cdr action)))
+        (insert "  ")
+        (widget-create 'item
+          :tag (car action)
+          :action (lambda (&rest _) (call-interactively command))
+          :mouse-face 'highlight
+          :button-prefix ""
+          :button-suffix ""
+          :format "%[%t%]")))
+    (insert "\n")))
 
 (use-package dashboard
   :init

@@ -1,0 +1,171 @@
+(ns dot.dot-test
+  (:require [babashka.fs :as fs]
+            [babashka.process :as proc]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [dot.main :as main]
+            [dot.os :as os]))
+
+(declare repo make-env module! plan expected-plan expect-failure os-fixture!)
+
+(deftest hard-and-order-only-dependencies
+  (fs/with-temp-dir [root {}]
+    (let [env (make-env root)]
+      (testing "hard dependencies are added transitively; order-only ones are not"
+        (expected-plan env ["install" "local-ai"] "dev\nlocal-ai\n"))
+      (testing "--no-deps skips hard dependencies"
+        (expected-plan env ["install" "--no-deps" "ai"] "ai\n"))
+      (testing "requested order wins where dependencies allow"
+        (expected-plan env ["install" "dev"] "dev\n")
+        (expected-plan env ["install" "dev" "zsh"] "zsh\ndev\n"))
+      (testing "unknown module"
+        (expect-failure env ["install" "does-not-exist"] "Unknown module: does-not-exist")))))
+
+(deftest host-module-plans
+  (fs/with-temp-dir [root {}]
+    (testing "derby via normalized DOT_HOST"
+      (expected-plan (make-env root {:host "DERBY.example"}) []
+                     "zsh\ndev\nai\nlocal-ai\nunix_base\narch_server\n"))
+    (testing "janga"
+      (expected-plan (make-env root {:host "janga"}) ["install"]
+                     "zsh\ndev\nkitty\nemacs\nunix_base\narch_desktop\nai\nlocal-ai\n"))
+    (testing "unlisted host"
+      (expect-failure (make-env root {:host "unlisted"}) ["install"] "hosts/unlisted/modules"))))
+
+(deftest dependency-cycle
+  (fs/with-temp-dir [root {}]
+    (let [tree (str (fs/path root "cycle"))
+          env (make-env root {:repo-dir tree :host "testhost"})]
+      (module! tree "ai" {:depends [{:to "dev" :kind :hard}]})
+      (module! tree "dev" {:depends [{:to "ai" :kind :hard}]})
+      (expect-failure env ["install" "ai"] "Dependency cycle"))))
+
+(deftest os-distro-constraints-and-conditional-edges
+  (fs/with-temp-dir [root {}]
+    (let [tree (str (fs/path root "os-tree"))
+          env (fn [os-name distro]
+                (make-env root {:repo-dir tree :host "testhost" :os os-name :distro distro}))]
+      (os-fixture! tree)
+      (testing "OS constraints"
+        (expected-plan (env "linux" "arch") ["install" "linux_only"] "linux_only\n")
+        (expect-failure (env "macos" "macos") ["install" "linux_only"]
+                        "Module linux_only only works on linux")
+        (expected-plan (env "macos" "macos") ["install" "mac_only"] "mac_only\n")
+        (expect-failure (env "linux" "arch") ["install" "mac_only"]
+                        "Module mac_only only works on macos")
+        (expected-plan (env "linux" "arch") ["install" "arch_only"] "arch_only\n")
+        (expect-failure (env "linux" "ubuntu") ["install" "arch_only"]
+                        "Module arch_only only works on arch"))
+      (testing "conditional hard edges"
+        (expected-plan (env "linux" "arch") ["install" "cond_hard"] "dep1\ncond_hard\n")
+        (expected-plan (env "macos" "macos") ["install" "cond_hard"] "cond_hard\n")
+        (expected-plan (env "macos" "macos") ["install" "mac_cond"] "dep1\nmac_cond\n")
+        (expected-plan (env "linux" "arch") ["install" "mac_cond"] "mac_cond\n"))
+      (testing "conditional order-only edges order selected modules without adding them"
+        (expected-plan (env "linux" "arch") ["install" "cond_soft" "soft_dep"]
+                       "soft_dep\ncond_soft\n")
+        (expected-plan (env "macos" "macos") ["install" "cond_soft" "soft_dep"]
+                       "cond_soft\nsoft_dep\n"))
+      (testing "invalid dependency entry"
+        (expect-failure (env "linux" "arch") ["install" "bad"] "Invalid dependency entry")))))
+
+(deftest shell-modules-install-after-zsh
+  (fs/with-temp-dir [root {}]
+    (doseq [shell-dir (sort-by str (fs/glob repo "*/shell"))
+            :when (fs/directory? shell-dir)
+            :let [module (str (fs/file-name (fs/parent shell-dir)))]
+            :when (not= module "zsh")]
+      (testing module
+        (let [opts (when (= module "macos") {:os "macos" :distro "macos"})]
+          (expected-plan (make-env root opts) ["--no-deps" "install" module "zsh"] (str "zsh\n" module "\n")))))))
+
+(deftest host-lists-resolve-without-cycles
+  (fs/with-temp-dir [root {}]
+    (doseq [host-file (sort-by str (fs/glob repo "hosts/*/modules"))
+            :when (fs/regular-file? host-file)]
+      (let [host (str (fs/file-name (fs/parent host-file)))
+            env (make-env root {:host host})
+            {:keys [exit err]} (plan env "install")]
+        (testing (str "host " host)
+          (is (zero? exit) (str "Host " host " failed to plan:\n" err)))))))
+
+(deftest plan-leaves-state-file-absent
+  (fs/with-temp-dir [root {}]
+    (let [env (make-env root {:host "derby"})]
+      (expected-plan env ["install"] "zsh\ndev\nai\nlocal-ai\nunix_base\narch_server\n")
+      (is (not (fs/exists? (:state-dir env))))
+      (fs/create-dirs (:state-dir env))
+      (spit (:state-file env) "dev|installed\n")
+      (expected-plan env ["install" "ai"] "ai\n")
+      (is (not (fs/exists? (fs/file (:state-dir env) "host")))))))
+
+(deftest dot-entrypoint-plans
+  (fs/with-temp-dir [root {}]
+    (let [state (str (fs/path root "state"))
+          result @(proc/process {:cmd [(str (fs/path repo "dot")) "--plan"]
+                                 :dir repo
+                                 :out :string
+                                 :err :string
+                                 :extra-env {"HOME" (str (fs/path root "home"))
+                                             "XDG_STATE_HOME" state
+                                             "DOT_HOST" "DERBY.example"
+                                             "DOT_OS" "linux"
+                                             "DOT_DISTRO" "arch"
+                                             "DOT_NO_BOOTSTRAP" "1"}})]
+      (is (zero? (:exit result)) (:err result))
+      (is (= "zsh\ndev\nai\nlocal-ai\nunix_base\narch_server\n" (:out result)))
+      (is (not (fs/exists? state))))))
+
+(def ^:private repo (str (fs/canonicalize ".")))
+
+(defn- put! [file content]
+  (fs/create-dirs (fs/parent file))
+  (spit file content))
+
+(defn- module! [repo module metadata]
+  (put! (fs/file repo module "module.clj")
+        (str "(assoc " (pr-str metadata) " :requires (constantly []) :install (constantly []))")))
+
+(defn- make-env
+  ([root] (make-env root {}))
+  ([root {:keys [repo-dir host distro] :as opts}]
+   (let [vars {"HOME" (str (fs/path root "home"))
+               "XDG_STATE_HOME" (str (fs/path root "state"))
+               "DOT_OS" (or (:os opts) "linux")
+               "DOT_DISTRO" (or distro "arch")}
+         base (os/platform vars)]
+     (assoc base
+            :repo (or repo-dir repo)
+            :host (os/host base (or host "DERBY.example"))))))
+
+(defn- cli [env & args]
+  (let [out (java.io.StringWriter.)
+        err (java.io.StringWriter.)
+        exit (binding [*out* out *err* err]
+               (main/run-cli! (vec args) (constantly env)))]
+    {:exit exit :out (str out) :err (str err)}))
+
+(defn- plan [env & args]
+  (apply cli env "--plan" args))
+
+(defn- expected-plan [env args expected]
+  (let [{:keys [exit out err]} (apply plan env args)]
+    (is (zero? exit) (str "plan failed: " err))
+    (is (= expected out))))
+
+(defn- expect-failure [env args message]
+  (let [{:keys [exit err]} (apply plan env args)]
+    (is (pos? exit) (str "expected failure containing " message))
+    (is (str/includes? err message) (str "expected " (pr-str message) " in " (pr-str err)))))
+
+(defn- os-fixture! [tree]
+  (doseq [[module metadata] {"linux_only" {:os ["linux"]}
+                             "mac_only" {:os ["macos"]}
+                             "arch_only" {:os ["arch"]}
+                             "dep1" {}
+                             "soft_dep" {}
+                             "cond_hard" {:depends [{:to "dep1" :kind :hard :os "linux"}]}
+                             "mac_cond" {:depends [{:to "dep1" :kind :hard :os "macos"}]}
+                             "cond_soft" {:depends [{:to "soft_dep" :kind :order-only :os "linux"}]}
+                             "bad" {:depends [{:to "" :kind :hard :os "linux"}]}}]
+    (module! tree module metadata)))
