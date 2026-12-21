@@ -1,7 +1,8 @@
 # Dotfiles
 
-Babashka dotfiles manager for Arch Linux and macOS. Run `./dot` with `bb` on
-`PATH`, or install `mise` so the launcher can set up Babashka.
+Babashka dotfiles manager for Arch Linux and macOS. Just run `./dot`: if `bb` is
+missing, the launcher installs `mise` (needs `curl`) and Babashka. Set
+`DOT_NO_BOOTSTRAP=1` to disable this.
 
 ## Modules
 
@@ -36,7 +37,7 @@ Install one or more modules:
 ./dot install dev zsh ai local-ai
 ```
 
-Print the current host's module order (`bb` must already be on `PATH`), preview
+Print the current host's module order (`--plan` needs `bb` already on `PATH`), preview
 install steps without making changes, or check installed modules:
 
 ```sh

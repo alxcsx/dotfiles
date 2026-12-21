@@ -14,9 +14,18 @@ if ! command -v bb >/dev/null 2>&1; then
     fi
   done
 
+  # A fresh machine has neither: install mise where the dev module expects it.
   if ! command -v mise >/dev/null 2>&1; then
-    printf '%s\n' '[!] Install Babashka (bb) or mise and put it on PATH.' >&2
-    exit 1
+    PATH="$PATH:$HOME/.local/bin"
+    export PATH
+  fi
+  if ! command -v mise >/dev/null 2>&1; then
+    if ! command -v curl >/dev/null 2>&1; then
+      printf '%s\n' '[!] curl is required to install mise.' >&2
+      exit 1
+    fi
+    installer=$(curl -fsSL https://mise.run)
+    printf '%s\n' "$installer" | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh >&2
   fi
   mise install babashka@latest >&2
   exec mise exec babashka@latest -- bb -m dot.main "$@"
