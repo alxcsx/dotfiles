@@ -1,6 +1,7 @@
 (ns unix-base
   (:require [babashka.fs :as fs]
             [dot.exec :as exec]
+            [dot.link :as link]
             [dot.os :as os]
             [dot.pkg :as pkg]
             [dot.systemd :as systemd]
@@ -18,6 +19,38 @@
 (defn- service-active? [ctx unit]
   (systemd/unit-active? ctx unit))
 
+(defn- ssh-dir-ready? [ssh-dir]
+  (and (fs/directory? ssh-dir)
+       (= "rwx------" (fs/posix->str (fs/posix-file-permissions ssh-dir)))))
+
+(defn- ssh-key-step [{:keys [dirs] :as ctx}]
+  (let [ssh-dir (fs/path (:home dirs) ".ssh")
+        key-file (fs/path ssh-dir "id_ed25519")]
+    {:desc "Create ed25519 SSH key if requested"
+     :interactive true
+     :skip-if (fn [_] (boolean (seq (fs/glob ssh-dir "id_*.pub"))))
+     :fn (fn [_]
+           (if-not (ui/ask-yn ctx "No SSH key found in ~/.ssh. Create an ed25519 SSH key?" :y)
+             0
+             (let [passphrase (if-let [console (System/console)]
+                                (do (binding [*out* *err*]
+                                      (print "[?] SSH key passphrase (leave empty for none): ")
+                                      (flush))
+                                    (String. (.readPassword console)))
+                                "")]
+               (when-not (ssh-dir-ready? ssh-dir)
+                 (fs/create-dirs ssh-dir)
+                 (exec/run! ["chmod" "700" (str ssh-dir)] {:in ""}))
+               (if (fs/regular-file? key-file)
+                 0
+                 (exec/run! ["ssh-keygen" "-q" "-t" "ed25519" "-f" (str key-file) "-N" passphrase]
+                            {:in ""})))))}))
+
+(defn- mntssh-steps [{:keys [dirs module-dir]}]
+  (cons (link/ensure-dir (:bin dirs) (fs/path (:home dirs) "mnt"))
+        (link/link-file (fs/path module-dir "bin" "mntssh")
+                        (fs/path (:bin dirs) "mntssh"))))
+
 (defn- prewarm-step []
   {:desc "Warm Babashka Maven cache (malli)"
    :skip-if (fn [_]
@@ -32,7 +65,9 @@
 
 {:depends []
  :os []
- :requires (fn [ctx] (pkg/require-pkgs ctx "linux:systemd"))
+ :requires (fn [ctx]
+             (pkg/require-pkgs ctx "linux:systemd"
+                               "arch:sshfs" "macos:cask:macfuse" "macos:gromgit/fuse/sshfs-mac"))
  :install (fn [ctx]
             (let [linux (when (os/is-os ctx "linux")
                           (let [linked-before? (delay (stub-linked? ctx))]
@@ -46,4 +81,4 @@
                              {:desc "Restart NetworkManager for systemd-resolved DNS"
                               :run-if (fn [ctx] (and (not @linked-before?) (service-active? ctx "NetworkManager")))
                               :cmd ["sudo" "systemctl" "restart" "NetworkManager"]}]))]
-              (into [(prewarm-step)] linux)))}
+              (vec (concat [(prewarm-step)] linux (mntssh-steps ctx) [(ssh-key-step ctx)]))))}
