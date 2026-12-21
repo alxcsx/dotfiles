@@ -16,9 +16,9 @@
       (fs/create-dirs (fs/path root "dev" "shell"))
       (fs/copy "dev/shell/env.zsh" (fs/path root "dev" "shell" "env.zsh"))
       (put! (fs/path root "tools" "module.clj")
-            (str "{:requires (constantly []) :install (fn [_] "
-                 "[{:desc \"Install mise and a shim\" :cmd [\"/bin/sh\" \"setup.sh\"]} "
-                 "{:desc \"Run newly installed mise\" :cmd [\"mise\" " (pr-str report) "]}])}"))
+            (str "(dot.module/defmodule tools {})\n"
+                 "(install (step \"Install mise and a shim\" (sh \"/bin/sh\" \"setup.sh\"))\n"
+                 "         (step \"Run newly installed mise\" (sh \"mise\" " (pr-str report) ")))"))
       (put! (fs/path root "setup.sh")
             (str "set -eu\nmkdir -p \"$XDG_BIN_HOME\" \"$MISE_DATA_DIR/shims\"\n"
                  "cat > \"$XDG_BIN_HOME/mise\" <<'SH'\n#!/bin/sh\nprintf '%s\\n' \"$CARGO_HOME\" > \"$1\"\nSH\n"
@@ -26,10 +26,11 @@
                  "printf '%s\\n' \"$UV_PYTHON_PREFERENCE\" \"$NPM_CONFIG_CACHE\" >> \"$1\"\nSH\n"
                  "chmod +x \"$XDG_BIN_HOME/mise\" \"$MISE_DATA_DIR/shims/uv\"\n"))
       (put! (fs/path root "consumer" "module.clj")
-            (str "(require '[dot.exec :as exec])\n"
-                 "{:depends [\"tools\"] :install (constantly []) :requires (fn [_] "
-                 "[{:desc \"Resolve and run mise tool\" :run-if (fn [_] (exec/which \"uv\"))"
-                 " :cmd [\"uv\" " (pr-str report) "]}])}"))
+            (str "(dot.module/defmodule consumer {:needs [tools] :require [[dot.exec :as exec]]})\n"
+                 "(requires (step \"Resolve and run mise tool\"\n"
+                 "                 :when (exec/which \"uv\")\n"
+                 "                 (sh \"uv\" " (pr-str report) ")))\n"
+                 "(install)"))
       (let [{:keys [exit err]} (cli ctx "install" "consumer")]
         (is (zero? exit) err)
         (is (= (str (get-in ctx [:dirs :data]) "/cargo\n"

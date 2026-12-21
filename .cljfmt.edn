@@ -1,3 +1,7 @@
 ;; Standard cljfmt defaults. Line length is capped at 140 columns by convention (see `bb fmt:width`);
 ;; whole shell commands (curl, ...) stay on one line when they fit.
-{}
+;; The module DSL indents like defn: body two spaces in.
+{:extra-indents {install [[:inner 0]]
+                 requires [[:inner 0]]
+                 step [[:inner 0]]
+                 on [[:inner 0]]}}

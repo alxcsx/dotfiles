@@ -9,7 +9,7 @@
             [dot.resolve :as resolve]
             [dot.state :as state]))
 
-(declare put! env module! native! resolved cli)
+(declare put! env module! raw-module! native! resolved cli)
 
 (deftest platform-plans
   (fs/with-temp-dir [root {}]
@@ -17,7 +17,7 @@
           mac (assoc janga :host "mac" :os "darwin" :distro "macos")]
       (native! janga)
       (module! janga "base" {})
-      (module! janga "term" {:depends ["linux:~tiny"]})
+      (raw-module! janga "term" {:depends [{:to "tiny" :kind :order-only :os "linux"}]})
       (doseq [[target selection] [[janga "term\n  tiny # desktop\n"]
                                   [derby "tiny\n"]
                                   [mac "term\ntiny\n"]]]
@@ -34,10 +34,13 @@
 (deftest dependency-closure-and-order
   (fs/with-temp-dir [root {}]
     (let [e (env root) mac (assoc e :os "darwin" :distro "macos")]
-      (module! e "app" {:depends ["helper" "~shell" "arch:~other" "macos:mac"]})
-      (module! e "helper" {:depends ["base"]})
+      (raw-module! e "app" {:depends [{:to "helper" :kind :hard}
+                                      {:to "shell" :kind :order-only}
+                                      {:to "other" :kind :order-only :os "arch"}
+                                      {:to "mac" :kind :hard :os "macos"}]})
+      (module! e "helper" {:needs ["base"]})
       (doseq [m ["base" "shell" "other" "independent"]] (module! e m {}))
-      (module! e "mac" {:os ["macos" "ubuntu"]})
+      (module! e "mac" {:os #{:macos :ubuntu}})
       (testing "closure preserves first-ready order, not DFS order"
         (is (= ["base" "helper" "app" "independent"] (resolved e ["app" "independent" "app"])))
         (is (= ["shell" "other" "app" "independent"]
@@ -49,13 +52,10 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Module mac only works on macos or ubuntu$"
                             (resolved e ["mac"])))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Unknown module: absent$" (resolved e ["absent"])))
-      (module! e "bad" {:depends ["macos:~absent"]})
+      (raw-module! e "bad" {:depends [{:to "absent" :kind :order-only :os "macos"}]})
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Unknown module: absent \(required by bad\)$"
                             (resolved (assoc e :no-deps true) ["bad"])))
-      (module! e "bad" {:depends ["arch:"]})
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Invalid dependency entry in bad/module\.clj: arch:$"
-                            (resolved e ["bad"])))
-      (module! e "base" {:depends ["~app"]})
+      (module! e "base" {:after ["app"]})
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Dependency cycle prevents ordering: app helper base$"
                             (resolved e ["app" "independent"]))))))
 
@@ -191,8 +191,8 @@
   (fs/with-temp-dir [root {}]
     (let [{:keys [repo] :as e} (env root)]
       (put! (fs/file repo "fails" "module.clj")
-            (str "{:requires (fn [_] []) :install (fn [_] "
-                 "[{:desc \"Fail the module\" :fn (constantly false)}])}"))
+            (str "(dot.module/defmodule fails {})\n"
+                 "(install (step \"Fail the module\" false))"))
       (native! e)
       (module! e "base" {})
       (is (= 1 (:exit (cli e "--no-deps" "install" "fails" "tiny"))))
@@ -220,9 +220,16 @@
     (assoc (os/platform {"HOME" (str root) "DOT_OS" "linux" "DOT_DISTRO" "arch"})
            :repo repo :host "janga" :env {} :color? false)))
 
-(defn- module! [{:keys [repo]} name metadata]
+(defn- module! [{:keys [repo]} name header]
   (put! (fs/file repo name "module.clj")
-        (str "(assoc " (pr-str metadata) " :requires (constantly []) :install (constantly []))")))
+        (str "(dot.module/defmodule " name " " (pr-str header) ")\n(install)")))
+
+(defn- raw-module! [{:keys [repo]} name metadata]
+  (put! (fs/file repo name "module.clj")
+        (str "(dot.module/defmodule " name " {})\n"
+             "(dot.module/declare-header! "
+             (pr-str (assoc metadata :packages (or (:packages metadata) []))) ")\n"
+             "(install)")))
 
 (defn- native! [{:keys [repo]}]
   (put! (fs/file repo "tiny" "module.clj") (slurp "test/dot/fixtures/tiny/module.clj")))

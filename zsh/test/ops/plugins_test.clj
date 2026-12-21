@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
             [dot.exec :as exec]
+            [dot.module :as module]
             [dot.step :as step]))
 
 (declare plugins entry-file)
@@ -11,7 +12,7 @@
 (deftest provisions-zsh-plugins-in-source-order
   (fs/with-temp-dir [root {}]
     (let [repo (str (fs/canonicalize "."))
-          manifest (load-file (str (fs/path repo "zsh" "module.clj")))
+          manifest (module/load-module (str (fs/path repo "zsh")))
           config (fs/path root "config with spaces")
           dest (fs/path config "zsh" "plugins")
           ctx {:repo repo :module "zsh" :module-dir (str (fs/path repo "zsh")) :os "linux" :distro "arch"

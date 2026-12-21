@@ -52,10 +52,10 @@
 (defn- module-tree! [root]
   (let [tree (str (fs/path root "tree"))]
     (put! (fs/file tree "a" "module.clj")
-          "{:requires (constantly []) :install (constantly [{:desc \"Install a\" :fn (constantly true)}])}")
+          "(dot.module/defmodule a {})\n(install (step \"Install a\" true))")
     (put! (fs/file tree "bad" "module.clj")
-          "{:requires (constantly []) :install (constantly [{:desc \"Fail bad\" :fn (constantly false)}])}")
+          "(dot.module/defmodule bad {})\n(install (step \"Fail bad\" false))")
     (put! (fs/file tree "stepfail" "module.clj")
-          (str "{:requires (constantly []) :install (constantly [{:desc \"Failing step\" :fn (constantly false)}\n"
-               "                                                     {:desc \"Later step\" :fn (constantly true)}])}"))
+          (str "(dot.module/defmodule stepfail {})\n"
+               "(install (step \"Failing step\" false) (step \"Later step\" true))"))
     tree))

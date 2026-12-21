@@ -2,6 +2,7 @@
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
+            [dot.module :as module]
             [dot.os :as os]
             [dot.step :as step]
             [dot.systemd :as systemd]
@@ -11,7 +12,7 @@
   (fs/with-temp-dir [root {}]
     (let [repo (str (fs/real-path "."))
           module-dir (fs/path repo "arch_server")
-          {:keys [install requires]} (load-file (str (fs/path module-dir "module.clj")))
+          {:keys [install requires]} (module/load-module module-dir)
           {:keys [dirs] :as ctx} (assoc (os/platform {"HOME" (str root) "DOT_OS" "linux" "DOT_DISTRO" "arch"})
                                         :repo repo :host "derby" :module "arch_server" :module-dir module-dir)
           actions (filter #(re-find #"^Install (backup|network) submodule" (:desc %)) (install ctx))]
