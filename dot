@@ -2,30 +2,31 @@
 set -eu
 CDPATH= cd -P "$(dirname "$0")"
 
-if ! command -v bb >/dev/null 2>&1; then
-  if [ "${DOT_NO_BOOTSTRAP:-0}" = 1 ]; then
-    printf '%s\n' '[!] Babashka (bb) not found on PATH; bootstrap disabled.' >&2
+# mise is required by the modules; install it on machines that lack it.
+if ! command -v mise >/dev/null 2>&1; then
+  PATH="$PATH:$HOME/.local/bin"
+  export PATH
+fi
+
+bootstrap=1
+[ "${DOT_NO_BOOTSTRAP:-0}" = 1 ] && bootstrap=0
+for arg do
+  if [ "$arg" = --plan ]; then bootstrap=0; fi
+done
+
+if [ "$bootstrap" = 1 ] && ! command -v mise >/dev/null 2>&1; then
+  if ! command -v curl >/dev/null 2>&1; then
+    printf '%s\n' '[!] curl is required to install mise.' >&2
     exit 1
   fi
-  for arg do
-    if [ "$arg" = --plan ]; then
-      printf '%s\n' '[!] Babashka (bb) not found on PATH; --plan requires it to be installed.' >&2
-      exit 1
-    fi
-  done
+  installer=$(curl -fsSL https://mise.run)
+  printf '%s\n' "$installer" | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh >&2
+fi
 
-  # A fresh machine has neither: install mise where the dev module expects it.
-  if ! command -v mise >/dev/null 2>&1; then
-    PATH="$PATH:$HOME/.local/bin"
-    export PATH
-  fi
-  if ! command -v mise >/dev/null 2>&1; then
-    if ! command -v curl >/dev/null 2>&1; then
-      printf '%s\n' '[!] curl is required to install mise.' >&2
-      exit 1
-    fi
-    installer=$(curl -fsSL https://mise.run)
-    printf '%s\n' "$installer" | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh >&2
+if ! command -v bb >/dev/null 2>&1; then
+  if [ "$bootstrap" = 0 ]; then
+    printf '%s\n' '[!] Babashka (bb) not found on PATH; --plan and DOT_NO_BOOTSTRAP=1 need it installed.' >&2
+    exit 1
   fi
   mise install babashka@latest >&2
   exec mise exec babashka@latest -- bb -m dot.main "$@"

@@ -1,7 +1,7 @@
 # Dotfiles
 
-Babashka dotfiles manager for Arch Linux and macOS. Just run `./dot`: if `bb` is
-missing, the launcher installs `mise` (needs `curl`) and Babashka. Set
+Babashka dotfiles manager for Arch Linux and macOS. Just run `./dot`: the launcher
+installs `mise` (needs `curl`) and Babashka if they are missing. Set
 `DOT_NO_BOOTSTRAP=1` to disable this.
 
 ## Modules
