@@ -41,4 +41,11 @@
     (is (= "omp" (runs/live-model {"agent" "omp" "model" "  "})))
     (is (= 1700000000 (runs/live-started-at {"created_ms" 1700000000000})))
     (is (= 1700000000 (runs/live-started-at {"started_at" 1700000000})))
-    (is (nil? (runs/live-started-at {"created_ms" true})))))
+    (is (nil? (runs/live-started-at {"created_ms" true}))))
+  (testing "only delegations are listed, with grades matched by name"
+    (let [rows (runs/runs [{"event" "start" "run_id" "r1" "name" "a" "task" "do it" "at" 1}
+                           {"event" "grade" "name" "a" "grade" "pass" "at" 2}
+                           {"event" "gate" "name" "t9" "at" 3}]
+                          [])]
+      (is (= ["a"] (map #(get % "name") rows)))
+      (is (= "pass" (get (first rows) "grade"))))))

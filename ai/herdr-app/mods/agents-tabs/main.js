@@ -9,8 +9,6 @@ const TAB_HEIGHT = 35;
 const TAB_FONT_SIZE = 12.5;
 const TAB_PADDING = 13;
 const TAB_GAP = 7;
-const TAB_RADIUS = 9;
-const TAB_FOOT_SIZE = 9;
 const TAB_LABEL_MAX_WIDTH = 170;
 const TAB_NARROW_WIDTH = 145;
 const MIN_TAB_WIDTH_WITH_LABELS = 110;
@@ -24,7 +22,6 @@ const SCROLLBAR_TOP = 6;
 const SCROLLBAR_HEIGHT = 9;
 const CHROME_BUTTON_SIZE = 28;
 const CHROME_ICON_SIZE = 15;
-const CHROME_BUTTON_RADIUS = 6;
 const CAPTION_COUNT = 3;
 const CAPTION_GAP = 8;
 const CAPTION_MARGIN = 16;
@@ -36,11 +33,9 @@ const RIGHT_PADDING = 12;
 const MAC_TITLEBAR_CLEARANCE = 64;
 const MENU_HEIGHT = 34;
 const MENU_PADDING = 2;
-const MENU_RADIUS = 7;
 const MENU_BUTTON_HEIGHT = 28;
 const MENU_BUTTON_PADDING = 7;
 const MENU_LABEL_GAP = 6;
-const MENU_BUTTON_RADIUS = 5;
 const MENU_ICON_SIZE = 14;
 const MENU_INSET = 2 * (MENU_PADDING + 1); // Padding and border on each side.
 const MENU_SEPARATOR_MARGIN = 3;
@@ -205,7 +200,6 @@ export default class Tabs extends View {
       .h(TAB_HEIGHT)
       .px(squeeze ? SMALL_GAP : TAB_PADDING)
       .gap(squeeze ? SMALL_GAP : TAB_GAP)
-      .rounded_t(TAB_RADIUS)
       .items_center()
       .flex_none()
       .text_size(TAB_FONT_SIZE)
@@ -213,7 +207,7 @@ export default class Tabs extends View {
         .bg(sheetColor ?? t.background)
         .font_medium()
         .when(Number.isFinite(tabWidth), (el) => el
-          .max_w(Math.max(0, tabWidth - (compact ? 0 : 2 * TAB_FOOT_SIZE)))
+          .max_w(tabWidth)
           .tooltip(name)))
       .when(!(tab.active && sheetColor), (el) => el.hover((s) => s.bg(t.hover)))
       .text_color(ink)
@@ -247,21 +241,16 @@ export default class Tabs extends View {
   }
 
   tabSlot(tab, index, state) {
-    const { active, compact, colors, t } = state;
-    const feet = tab.active && !compact;
-    const color = colors.sheetColor ?? t.background;
+    const { active } = state;
     return h_flex()
       .id(`tab-slot-${tab.id}`)
       .relative()
       .h(TAB_HEIGHT)
       .items_start()
       .flex_none()
-      .when(feet, (el) => el.px(TAB_FOOT_SIZE))
       // A rename or status dot can push the active tab out of view.
       .when(index <= active, (el) => el.on_size_change((_size, cx) => this.revealTab(active, cx)))
-      .child(this.tabFace(tab, index, state))
-      .when(feet, (el) => el.child(tabFoot("left", color).left(0)))
-      .when(feet, (el) => el.child(tabFoot("right", color).right(0)));
+      .child(this.tabFace(tab, index, state));
   }
 
   revealTab(active, cx) {
@@ -318,7 +307,6 @@ export default class Tabs extends View {
       .px(MENU_PADDING)
       .flex_none()
       .items_center()
-      .rounded(MENU_RADIUS)
       .border_1()
       .border_color(t.border)
       .bg(t.chrome)
@@ -564,7 +552,6 @@ function chromeButton(id, icon, label, action, t, { round = false, size = CHROME
     .flex()
     .items_center()
     .justify_center()
-    .rounded(round ? size / 2 : CHROME_BUTTON_RADIUS)
     .when(round, (el) => el.bg(t.raised))
     .text_color(t.muted)
     .hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -616,7 +603,6 @@ function panelButton({ id, label, icon }, on, action, panelLabels, t) {
     .gap(MENU_LABEL_GAP)
     .flex_none()
     .items_center()
-    .rounded(MENU_BUTTON_RADIUS)
     .text_size(TAB_FONT_SIZE)
     .font_medium()
     .text_color(on ? t.foreground : t.muted)
@@ -640,14 +626,6 @@ function menuSeparator(t) {
     .bg(t.border);
 }
 
-function tabFoot(side, color) {
-  return svg(`mods/agents-tabs/foot-${side}.svg`)
-    .size(TAB_FOOT_SIZE)
-    .absolute()
-    .bottom(0)
-    .text_color(color);
-}
-
 function tabProgramIcon(program, active, ink) {
   const icon = program.tint ? svg(program.icon).text_color(ink) : image(program.icon);
   return div().flex_none().opacity(active ? 1 : 0.6).child(icon.size(PROGRAM_ICON_SIZE));
@@ -661,7 +639,7 @@ function statusIcon(status, t) {
       .text_color(t.working)
       .spin(SPINNER_PERIOD_MS);
   }
-  return div().size(STATUS_DOT_SIZE).rounded(STATUS_DOT_SIZE / 2).bg(t[status]);
+  return div().size(STATUS_DOT_SIZE).bg(t[status]);
 }
 
 function tabActionButton(id, icon, label, tooltip, color, hoverColor, action) {

@@ -21,8 +21,7 @@ export default class MachineStats extends View {
   visible(root) {
     const sidebar = findNode(root, "sidebar");
     const width = sidebar?.size?.px ?? 268;
-    return !!window()?.visible
-      && !!sidebar
+    return !!sidebar
       && !sidebar.hidden
       && width >= 160
       && shown(root, "machine-stats");
@@ -31,7 +30,7 @@ export default class MachineStats extends View {
   poll(cx) {
     if (checking() || this.polling) return;
     const root = layout();
-    if (!this.visible(root)) return;
+    if (!window()?.visible || !this.visible(root)) return;
 
     this.polling = true;
     cx.spawn(async (sampleCx) => {
@@ -68,15 +67,15 @@ export default class MachineStats extends View {
     return h_flex()
       .size_full()
       .px(8)
-      .py(4)
+      .py(2)
       .gap(4)
       .items_center()
       .justify_center()
       .overflow_hidden()
-      .rounded(6)
-      .border_1()
+      .border_t(1)
+      .border_b(1)
       .border_color(t.border)
-      .bg(t.raised)
+      .bg(t.surface)
       .children([
         metric("CPU", formatMetric(this.data.cpu), t),
         metric("RAM", formatMetric(this.data.ram), t),
@@ -193,8 +192,8 @@ function metric(label, value, t) {
     .items_center()
     .justify_center()
     .gap(0)
-    .child(div().text_size(9).text_color(t.muted).child(label))
-    .child(div().text_size(11).text_color(t.foreground).child(value));
+    .child(div().text_size(10).text_color(t.muted).child(label))
+    .child(div().text_size(12).text_color(t.foreground).child(value));
 }
 
 function clampPercent(value) {

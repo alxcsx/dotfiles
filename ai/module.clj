@@ -248,8 +248,13 @@
    "mods/agents-strip/main.js"
    "mods/machine-stats/mod.json"
    "mods/machine-stats/main.js"
-   ;; Herdr rejects a link.js that is itself a link out of its folder.
+   "mods/agent-usage/mod.json"
+   "mods/agent-usage/main.js"
+   ;; Whole folders: Herdr rejects a link.js or an imported module that is
+   ;; itself a link out of its folder.
    "mods/open-in-emacs"
+   "mods/sharp-side"
+   "mods/sharp-pane"
    "themes/gruber-darker.json"
    "layouts/agents.json"])
 

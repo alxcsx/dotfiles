@@ -1,6 +1,7 @@
 (ns agent.spawn
   "Child agent routing, argv construction and launch."
   (:require [agent.disabled :as disabled]
+            [agent.models :as models]
             [agent.quota :as quota]
             [agent.spec :as spec]
             [agent.state :as state]
@@ -17,13 +18,6 @@
 
 (def ^:private max-children 3)
 (def ^:private blocked-models ["beam-free" "mimo-v2.6-flash" "glm-5.3-flash"])
-(def ^:private agy-models
-  {"neon" ["gemini-4-neon" "xhigh"]
-   "hydrogen" ["gemini-4-hydrogen" "xhigh"]
-   "carbon" ["gemini-4-carbon" "high"]
-   "helium" ["gemini-helium" "xhigh"]
-   "opus" ["claude-opus-5-5" "high"]
-   "sonnet" ["claude-sonnet-5-5" "high"]})
 
 (defn spawn [ctx target args effort sudo keep sandbox review-of]
   (let [own (spawn-parent ctx)
@@ -118,26 +112,7 @@
     (let [exe ((:which-fn ctx) agent)]
       (when-not (some? exe)
         (spec/die (str "'" agent "' is not installed")))
-      (let [model (if (value/present model)
-                    (cond
-                      (and (= agent "omp") (str/starts-with? model "local-"))
-                      (str "llamacpp/" model)
-
-                      (and (= agent "agy") (contains? agy-models model))
-                      (let [[prefix top] (get agy-models model)
-                            level (get {"" "medium"
-                                        "none" "low"
-                                        "off" "low"
-                                        "minimal" "low"
-                                        "max" top}
-                                       effort effort)]
-                        (str prefix "-" (if (= level "xhigh") top level)))
-
-                      (and (= agent "agy") (= model "gpt-oss"))
-                      "gpt-oss-120b-medium"
-
-                      :else model)
-                    model)
+      (let [model (models/model-id agent model effort)
             argv (cond-> [exe]
                    (value/present model) (into ["--model" model])
                    (and (value/present effort) (not= agent "opencode"))

@@ -1,0 +1,19 @@
+{
+  "place": "none",
+  "title": "Agent usage",
+  "overlay": {
+    "kind": "dialog",
+    "width": 340,
+    "height": 560
+  },
+  "palette": [
+    {
+      "title": "Agent usage",
+      "command": "mod.open",
+      "args": {
+        "name": "agent-usage"
+      },
+      "words": "quota limits reset economy"
+    }
+  ]
+}

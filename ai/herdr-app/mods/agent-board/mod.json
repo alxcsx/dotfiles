@@ -15,7 +15,7 @@
       "args": {
         "name": "agent-board"
       },
-      "words": "agents tasks permissions usage"
+      "words": "agents tasks permissions handoffs commands"
     }
   ]
 }

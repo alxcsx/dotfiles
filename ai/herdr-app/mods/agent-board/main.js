@@ -1,67 +1,91 @@
-// Board for the agent system: permissions, questions, tasks, usage, reports.
-// All data comes from `agent-board --json`; this file only draws it.
-// Toggle with ctrl-shift-a. Keys: r refresh, Esc close.
+// Board for the agent system: what needs you, what this project offers, delegations.
+// All data comes from `agent-board`; this file only draws it. Rows open in Emacs.
+// Toggle with ctrl-shift-a. Keys: / filter, up/down or j/k move, Enter open,
+// e Emacs, r refresh, Esc back.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { agents, exec, run, notify, checking, props, openOverlay, closeOverlay, setBadge, shared, setShared, theme, window, layout } from "herdr";
+import { v_flex, h_flex, Input, InputState, ScrollHandle } from "gpui-base";
+import { agents, exec, run, notify, checking, props, openOverlay, closeOverlay, setBadge, shared, setShared, theme, window, layout, focused, spaces } from "herdr";
 
-const EMPTY = { usage: { rows: [], economy: "unknown" }, tasks: [], waiting: [], permissions: [], history: [], runs: [] };
+const EMPTY = { tasks: [], waiting: [], permissions: [], runs: [] };
+const HANDOFFS_SHOWN = 4;
+const COMMANDS_SHOWN = 6;
+const FINISHED_SHOWN = 4;
+const NEEDS_CONFIRM = /reset|destroy|wipe|drop|delete|clean|deploy|uninstall|prune/i;
+const ICONS = "mods/workspace-chrome";
+// Square and compact, like the classic VS Code workbench: full-width rows
+// and one-pixel dividers instead of rounded boxes and gaps.
 const SIZES = {
-  buttonHeight: 24,
+  buttonHeight: 22,
   buttonIcon: 24,
   buttonText: 12,
-  buttonIconText: 17,
-  cardPadding: 8,
-  cardGap: 8,
-  cardRadius: 8,
+  buttonIconText: 16,
+  cardPadding: 12,
+  cardGap: 10,
   cardTextGap: 4,
-  pillText: 11,
+  chipWidth: 42,
+  rowHeight: 28,
+  headerHeight: 32,
+  pillText: 12,
   boardHeaderHeight: 40,
   boardHeaderPadding: 12,
-  bodyPadding: 12,
-  bodyGap: 12,
-  boardRadius: 8,
-};
-
-const USAGE_SIZES = {
-  rowGap: 2,
-  rowPaddingX: 8,
-  rowPaddingY: 6,
-  windowGap: 2,
-  windowTopPadding: 2,
-  providerText: 13,
-  detailText: 10,
-  progressHeight: 8,
 };
 
 export default class AgentBoard extends View {
   init(_props, cx) {
     const p = props();
-    this.entry = p?.entry;
     this.run = p?.run;
+    this.resume = p?.resume;
     this.docked = !!p?.docked;
     this.nextRefresh = 0;
     this.handle = cx.focus_handle();
     if (!this.docked && !checking()) this.handle.focus();
-    if (this.entry) return;
+    if (this.resume) return;
     if (this.run) {
       cx.timer.every(5000, (detailCx) => this.refreshRunDetail(detailCx));
       this.refreshRunDetail(cx);
       return;
     }
     this.data = EMPTY;
+    this.project = null;
+    this.projectDir = null;
+    this.projectSpace = null;
+    this.expanded = {};
+    this.items = [];
+    this.nodes = [];
+    this.selected = null;
+    this.hot = null;
+    this.scroll = ScrollHandle.new();
+    this.initFilter();
     this.loadError = "";
     this.commandError = "";
     this.loading = false;
     this.seen = null;
     this.lastAgentsSig = null;
     if (checking()) return;
-    cx.timer.every(5000, (cx) => {
+    // Loads started while rendering repaint late, so a cheap tick starts them.
+    cx.timer.every(500, (cx) => {
+      if (!window()?.visible) return;
+      this.syncProject(cx);
       if (this.docked) this.refreshDock(cx);
-      else if (window()?.visible) this.refresh(cx);
+      else if (Date.now() >= this.nextRefresh) this.refresh(cx);
     });
-    if (!this.docked) this.refresh(cx, false);
+    this.syncProject(cx);
+    if (!this.docked || shown(layout(), "board")) this.refresh(cx, false);
+  }
+
+  initFilter() {
+    this.filter = "";
+    this.typing = false;
+    this.input = InputState.new({ placeholder: "Filter  /" });
+    this.input.on("change", (_e, cx) => {
+      this.filter = this.input.value().trim().toLowerCase();
+      this.selected = null;
+      cx.notify();
+    });
+    this.input.on("focus", () => { this.typing = true; });
+    this.input.on("blur", () => { this.typing = false; });
+    this.input.on("submit", (_e, cx) => this.items[0]?.open(cx));
   }
 
   syncAgents(cx) {
@@ -98,6 +122,7 @@ export default class AgentBoard extends View {
     this.nextRefresh = Date.now() + 5000;
     this.loading = true;
     if (repaint) cx.notify();
+    this.loadProject(cx);
     cx.spawn(async (cx) => {
       try {
         const result = await exec("agent-board", ["--json"], { timeout: 90000 });
@@ -110,6 +135,41 @@ export default class AgentBoard extends View {
       }
       if (this.nextRefresh) this.nextRefresh = Date.now() + 5000;
       this.loading = false;
+      cx.notify();
+    });
+  }
+
+  // Follow the focused terminal. Focusing the board itself keeps the last folder.
+  syncProject(cx) {
+    if (this.docked && !shown(layout(), "board")) return;
+    const space = spaces().find((item) => item.active);
+    const sameSpace = space?.id === this.projectSpace;
+    const dir = space?.machine ? null
+      : focused()?.cwd || (sameSpace && this.projectDir) || space?.folder || null;
+    this.projectSpace = space?.id ?? null;
+    if (dir === this.projectDir) return;
+    this.projectDir = dir;
+    this.loadProject(cx);
+  }
+
+  loadProject(cx) {
+    const dir = this.projectDir;
+    if (!dir) {
+      this.project = null;
+      return;
+    }
+    cx.spawn(async (cx) => {
+      let project = null;
+      try {
+        const result = await exec("agent-board", ["--project", dir, "--json"], { on: null, timeout: 15000 });
+        if (result.code !== 0) throw new Error(result.stderr.trim() || "agent-board --project failed");
+        project = JSON.parse(result.stdout);
+        this.projectError = "";
+      } catch (error) {
+        this.projectError = `${dir}: ${error}`;
+      }
+      if (dir !== this.projectDir) return;
+      this.project = project;
       cx.notify();
     });
   }
@@ -147,16 +207,31 @@ export default class AgentBoard extends View {
     setBadge(count ? String(count) : null);
   }
 
+  // At its line, in the running Emacs: -r reuses a frame, or creates one for a bare daemon.
+  openInEmacs(path, line, cx) {
+    this.execute("emacsclient", ["-n", "-r", ...(line ? [`+${line}`] : []), path], cx);
+  }
+
+  // Children without a report file only have its text, so Emacs gets a temporary copy.
+  openReport(item, cx) {
+    const name = String(item.id ?? item.name).replace(/[^\w-]/g, "_");
+    this.execute("sh", ["-c", OPEN_REPORT, "sh", item.report_path ?? "", name, item.report ?? ""], cx);
+  }
+
   command(program, args, cx) {
+    this.execute(program, args, cx, (doneCx) => this.refresh(doneCx, false));
+  }
+
+  execute(program, args, cx, after = null) {
     cx.spawn(async (cx) => {
       try {
-        const result = await exec(program, args);
+        const result = await exec(program, args, { on: null });
         this.commandError = result.code === 0 ? "" : result.stderr.trim() || result.stdout.trim()
           || `${program} exited with code ${result.code}`;
       } catch (error) {
         this.commandError = String(error);
       }
-      this.refresh(cx, false);
+      after?.(cx);
       cx.notify();
     });
   }
@@ -179,7 +254,6 @@ export default class AgentBoard extends View {
       .flex_none()
       .items_center()
       .justify_center()
-      .rounded(4)
       .border_1()
       .border_color(primary ? t.solid : t.border)
       .bg(primary ? t.solid : t.raised)
@@ -188,10 +262,17 @@ export default class AgentBoard extends View {
       .cursor_pointer()
       .hover((s) => s.bg(primary ? t.solid : t.hover).opacity(primary ? 0.85 : 1))
       .on_mouse_down("left", (e, cx) => this.focusControl(e, cx))
-      .on_click(onClick)
-      .child(icon
-        ? div().text_size(SIZES.buttonIconText).child(icon)
-        : label);
+      .on_click((e, cx) => {
+        cx.stop_propagation();
+        onClick(e, cx);
+      })
+      .child(!icon ? label
+        : icon.endsWith(".svg") ? this.icon(icon, t.foreground)
+        : div().text_size(SIZES.buttonIconText).child(icon));
+  }
+
+  icon(file, color) {
+    return svg(`${ICONS}/${file}`).size(14).flex_none().text_color(color);
   }
 
   cardHeading(title, status, color) {
@@ -208,25 +289,27 @@ export default class AgentBoard extends View {
         .child(title))
       .when(Boolean(status), (el) => el.child(div()
         .max_w("50%")
-        .px(4)
         .truncate()
-        .rounded_full()
-        .bg(t.background)
         .text_size(SIZES.pillText)
         .text_color(color)
         .child(status)));
   }
 
-  card(id, title, detail, status, color, buttons = []) {
+  card(id, title, detail, status, color, buttons = [], onClick = null) {
     const t = theme();
     return h_flex()
       .id(id)
+      .when(Boolean(onClick), (el) => el
+        .cursor_pointer()
+        .hover((s) => s.bg(t.hover))
+        .on_mouse_down("left", (e, cx) => this.focusControl(e, cx))
+        .on_click(onClick))
       .flex_none()
-      .p(SIZES.cardPadding)
+      .px(SIZES.cardPadding)
+      .py(8)
       .gap(SIZES.cardGap)
       .items_center()
-      .rounded(SIZES.cardRadius)
-      .border_1()
+      .border_b(1)
       .border_color(t.border)
       .bg(t.raised)
       .child(v_flex()
@@ -241,129 +324,144 @@ export default class AgentBoard extends View {
       .children(buttons);
   }
 
-  sectionHeader(key, title, trailing, foldable, folded, actions = []) {
+  // One line: a lead mark, a title, a dim detail, and actions that replace the
+  // trailing text while the row is hovered or selected.
+  row(item, { lead, title, detail, trailing, trailingColor, tooltip, actions = [], pinned = [] }) {
+    const t = theme();
+    this.items.push(item);
+    const selected = this.selected === item.id;
+    const active = selected || this.hot === item.id;
+    item.node = h_flex()
+      .id(item.id)
+      .flex_none()
+      .h(SIZES.rowHeight)
+      .px(SIZES.cardPadding)
+      .gap(SIZES.cardGap)
+      .items_center()
+      .cursor_pointer()
+      .when(selected, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(selected ? t.selected : t.hover))
+      .accessibility_label(title)
+      .tooltip(tooltip || title)
+      .on_hover((hovered, cx) => {
+        if (!hovered && this.hot !== item.id) return;
+        this.hot = hovered ? item.id : null;
+        cx.notify();
+      })
+      .on_mouse_down("left", (e, cx) => this.focusControl(e, cx))
+      .on_click((_e, cx) => {
+        this.selected = item.id;
+        item.open(cx);
+        cx.notify();
+      })
+      .when(Boolean(lead), (el) => el.child(lead))
+      .child(div()
+        .min_w(0)
+        .truncate()
+        .text_color(t.foreground)
+        .when(!detail, (el) => el.flex_1())
+        .when(Boolean(detail), (el) => el.flex_none().max_w("55%"))
+        .child(title))
+      .when(Boolean(detail), (el) => el.child(div()
+        .flex_1()
+        .min_w(0)
+        .truncate()
+        .text_size(SIZES.pillText)
+        .text_color(t.dim)
+        .child(detail)))
+      .when(Boolean(trailing) && !(active && actions.length), (el) => el.child(div()
+        .flex_none()
+        .text_size(SIZES.pillText)
+        .text_color(trailingColor ?? t.dim)
+        .child(trailing)))
+      .children(active ? actions : [])
+      .children(pinned);
+    return item.node;
+  }
+
+  chip(text) {
+    return div()
+      .w(SIZES.chipWidth)
+      .flex_none()
+      .truncate()
+      .text_size(11)
+      .text_color(theme().dim)
+      .child(text);
+  }
+
+  dot(color) {
+    return div().size(7).flex_none().bg(color);
+  }
+
+  // The first few items, and a line that shows the others. A filter shows every match.
+  limited(key, items, limit, draw) {
+    const t = theme();
+    if (this.filter) return items.map(draw);
+    const open = Boolean(this.expanded[key]);
+    const nodes = (open ? items : items.slice(0, limit)).map(draw);
+    if (items.length > limit) {
+      nodes.push(div()
+        .id(`more-${key}`)
+        .flex_none()
+        .px(SIZES.cardPadding)
+        .py(6)
+        .text_size(SIZES.pillText)
+        .text_color(t.muted)
+        .cursor_pointer()
+        .hover((s) => s.text_color(t.foreground))
+        .on_mouse_down("left", (e, cx) => this.focusControl(e, cx))
+        .on_click((_e, cx) => {
+          this.expanded[key] = !open;
+          cx.notify();
+        })
+        .child(open ? "Show fewer" : `Show all ${items.length}`));
+    }
+    return nodes;
+  }
+
+  sectionHeader(key, { title, icon, color, trailing, foldable, folded, actions = [] }) {
     const t = theme();
     return h_flex()
       .id(key)
-      .gap(8)
+      .flex_none()
+      .h(SIZES.headerHeight)
+      .px(SIZES.cardPadding)
+      .gap(7)
       .items_center()
+      .border_t(1)
+      .border_color(t.border)
+      .bg(t.surface)
       .when(foldable, (el) => el
-        .h(26)
-        .px(4)
-        .rounded(5)
         .cursor_pointer()
         .accessibility_label(`${folded ? "Expand" : "Collapse"} ${title}`)
         .hover((s) => s.bg(t.hover))
         .on_mouse_down("left", (e, cx) => this.focusControl(e, cx))
-        .on_click(() => setShared(key, !folded))
-        .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`)
-          .size(11)
-          .flex_none()
-          .text_color(t.muted)))
+        .on_click(() => setShared(key, !folded)))
+      .child(this.icon(icon, color ?? t.muted))
       .child(div()
-        .flex_1()
+        .flex_none()
         .font_semibold()
-        .text_size(12)
-        .text_color(t.muted)
+        .text_size(13)
+        .text_color(color ?? t.foreground)
         .child(title))
-      .children(actions)
       .when(Boolean(trailing), (el) => el.child(div()
         .flex_none()
         .text_size(SIZES.pillText)
-        .text_color(t.dim)
-        .child(trailing)));
-  }
-
-  section(title, trailing, cards, foldable = false, actions = []) {
-    // Folded card builders stay lazy so closed sections do no render work.
-    const key = `agent-board.fold.${title}`;
-    const folded = foldable && shared(key) === true;
-    return v_flex()
-      .flex_none()
-      .gap(4)
-      .child(this.sectionHeader(key, title, trailing, foldable, folded, actions))
-      .when(!folded, (el) => el.children(cards()));
-  }
-
-  usageWindow(window, now, color) {
-    const t = theme();
-    const used = window.used_percent;
-    const width = Math.max(0, Math.min(100, used));
-    const reset = resetText(window, now);
-    return v_flex()
-      .gap(USAGE_SIZES.windowGap)
-      .pt(USAGE_SIZES.windowTopPadding)
-      .child(h_flex()
-        .gap(8)
-        .items_center()
-        .text_size(USAGE_SIZES.detailText)
         .text_color(t.muted)
-        .child(div()
-          .flex_1()
-          .min_w(0)
-          .truncate()
-          .child(window.label))
-        .child(div()
-          .flex_none()
-          .child(`${used}%`)))
-      .child(h_flex()
-        .gap(8)
-        .items_center()
-        .child(div()
-          .w("40%")
-          .h(USAGE_SIZES.progressHeight)
-          .flex_none()
-          .rounded_full()
-          .bg(t.background)
-          .overflow_hidden()
-          .when(width > 0, (el) => el.child(div()
-            .w(`${width}%`)
-            .h_full()
-            .rounded_full()
-            .bg(color))))
-        .when(Boolean(reset), (el) => el.child(div()
-          .flex_1()
-          .min_w(0)
-          .text_right()
-          .text_size(USAGE_SIZES.detailText)
-          .text_color(t.muted)
-          .child(reset))));
+        .child(trailing)))
+      .child(div().flex_1())
+      .children(actions)
+      .when(foldable, (el) => el.child(
+        svg(`${ICONS}/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim)));
   }
 
-  usageRow(row, now) {
-    const t = theme();
-    const color = { ok: t.done, low: t.accent, out: t.blocked }[row.state] ?? t.muted;
-    const windows = row.windows ?? [];
-    return v_flex()
-      .gap(USAGE_SIZES.rowGap)
-      .px(USAGE_SIZES.rowPaddingX)
-      .py(USAGE_SIZES.rowPaddingY)
-      .rounded(SIZES.cardRadius)
-      .border_1()
-      .border_color(t.border)
-      .bg(t.raised)
-      .child(h_flex()
-        .gap(8)
-        .items_center()
-        .child(div()
-          .flex_1()
-          .font_medium()
-          .text_size(USAGE_SIZES.providerText)
-          .text_color(t.foreground)
-          .child(providerDisplayName(row)))
-        .child(div()
-          .px(4)
-          .rounded_full()
-          .bg(t.background)
-          .text_size(USAGE_SIZES.detailText)
-          .text_color(color)
-          .child(row.state)))
-      .children(windows.length
-        ? windows.map((window) => this.usageWindow(window, now, color))
-        : [div()
-          .text_size(USAGE_SIZES.detailText)
-          .text_color(t.dim)
-          .child(row.note)]);
+  // Flat nodes, because the scroll handle only reveals direct children of the body.
+  section(nodes, options, draw) {
+    const key = `agent-board.fold.${options.title}`;
+    const folded = Boolean(options.foldable) && !this.filter && shared(key) === true;
+    nodes.push(this.sectionHeader(key, { ...options, folded }));
+    if (folded) return;
+    nodes.push(...draw());
   }
 
   permissionCards(data) {
@@ -396,6 +494,7 @@ export default class AgentBoard extends View {
           ),
         ),
       ],
+      (_e, cx) => this.openInEmacs(permission.file, null, cx),
     ));
   }
 
@@ -416,32 +515,48 @@ export default class AgentBoard extends View {
     ));
   }
 
-  taskCards(data, focusAgent) {
-    const t = theme();
-    if (!data.tasks.length) {
-      return [div().text_color(t.dim).child("No delegated tasks.")];
-    }
-    return data.tasks.map((task) => {
-      const stateColors = { working: t.working, done: t.done, blocked: t.blocked };
-      return this.card(
-        `task-${task.address}`,
-        task.name,
-        [task.model, clip(task.task, 110)].filter(Boolean).join(" · "),
-        task.state,
-        stateColors[task.state] ?? t.muted,
-        [
-          this.button(`open-${task.address}`, "Open", false, focusAgent(task.address)),
-          this.button(
-            `stop-${task.address}`,
-            "Stop",
-            false,
-            (_e, cx) => {
-              run("terminal.kill", { terminal: task.address });
-              this.refresh(cx, false);
-            },
-          ),
-        ],
-      );
+  handoffRows(project, handoffs, now) {
+    const agents = project.agents?.length ? project.agents : [DEFAULT_AGENT];
+    const last = (choice) => choice.id === shared("agent-board.agent");
+    const choices = [...agents.filter(last), ...agents.filter((choice) => !last(choice))];
+    return this.limited("handoffs", handoffs, HANDOFFS_SHOWN, (note) => this.row({
+      id: `handoff-${note.path}`,
+      open: (cx) => this.openInEmacs(note.path, null, cx),
+    }, {
+      lead: this.icon("file-text.svg", theme().dim),
+      title: note.title,
+      trailing: relativeTime(note.at, now),
+      tooltip: note.path,
+      actions: [
+        this.button(`done-${note.path}`, "Mark done", false,
+          (_e, cx) => this.command("agent-context", ["mark", note.path, "done"], cx), "check.svg"),
+      ],
+      pinned: [
+        this.button(`resume-${note.path}`, "Resume ▾", false, () => openOverlay({
+          mod: "agent-board",
+          kind: "popup",
+          width: 300,
+          height: Math.min(460, 30 + choices.length * SIZES.rowHeight),
+          props: { resume: { note, choices } },
+        })),
+      ],
+    }));
+  }
+
+  commandRows(project, commands) {
+    const used = shared("agent-board.used")?.[project.root] ?? [];
+    const rank = (item) => used.includes(item.id) ? used.indexOf(item.id) : used.length;
+    const items = [...commands].sort((a, b) => rank(a) - rank(b));
+    return this.limited("commands", items, COMMANDS_SHOWN, (item) => {
+      const edit = (cx) => this.openInEmacs(item.file, item.line, cx);
+      return this.row({ id: `command-${item.id}`, open: () => runCommand(project, item), edit }, {
+        lead: this.chip(item.source),
+        title: item.args ? `${item.name} …` : item.name,
+        detail: item.about || " ",
+        tooltip: [item.argv.join(" "), item.about].filter(Boolean).join(" — "),
+        actions: [this.button(`edit-${item.id}`, "Open definition in Emacs", false,
+          (_e, cx) => edit(cx), "square-pen.svg")],
+      });
     });
   }
 
@@ -455,143 +570,39 @@ export default class AgentBoard extends View {
     });
   }
 
-  runCards(runs) {
-    const t = theme();
-    const live = uniqueRuns(runs).sort((a, b) => (b.started_at ?? 0) - (a.started_at ?? 0));
-    if (!live.length) return [div().text_color(t.dim).child("No task runs.")];
+  runCards(runs, now) {
+    const live = runs.filter(isLiveRun);
+    const finished = runs.filter((item) => !isLiveRun(item));
+    return [
+      ...live.map((item) => this.runCard(item, now)),
+      ...this.limited("finished", finished, FINISHED_SHOWN, (item) => this.runCard(item, now)),
+    ];
+  }
 
-    const project = (item) => item.project || item.project_id || "Unknown project";
-    const worktree = (item) => item.worktree || "Unknown worktree";
-    const groups = Map.groupBy(live, (item) => `${project(item)}\u0000${worktree(item)}`);
-
-    const nodes = [];
-    for (const group of groups.values()) {
-      nodes.push(v_flex()
-        .flex_none()
-        .gap(4)
-        .mt(nodes.length ? 6 : 0)
-        .child(div()
-          .text_size(SIZES.pillText)
-          .text_color(t.dim)
-          .child(`${project(group[0])} · ${worktree(group[0])}`)));
-      for (const runItem of group) {
-        const liveRun = isLiveRun(runItem);
-        const stateColor = liveRun ? (runItem.state === "blocked" ? t.blocked : t.working)
-          : (runItem.state === "reported" ? t.done : runItem.state === "exited" ? t.accent : t.muted);
-        const buttons = [this.button(
-          `details-${runItem.id ?? runItem.address ?? runItem.name}`,
-          "Details",
-          false,
-          () => this.openRun(runItem),
-        )];
-        if (liveRun) {
-          buttons.unshift(this.button(
-            `peek-${runItem.address}`,
-            "Peek",
-            false,
-            () => run("terminal.peek", { terminal: runItem.address }),
-          ));
-          buttons.unshift(this.button(
-            `open-${runItem.address}`,
-            "Open",
-            false,
-            () => run("agent.focus", { terminal: runItem.address }),
-          ));
-          buttons.push(this.button(
-            `stop-run-${runItem.address}`,
-            "Stop",
-            false,
-            (_e, cx) => {
-              run("terminal.kill", { terminal: runItem.address });
-              this.refresh(cx, false);
-            },
-          ));
-        }
-        nodes.push(this.card(
-          `run-${runItem.id ?? runItem.address ?? runItem.name}`,
-          runItem.name || runItem.task || "Untitled run",
-          [runItem.role, runItem.model, clip(runItem.task, 90)].filter(Boolean).join(" · "),
-          readableRunState(runItem),
-          stateColor,
-          buttons,
-        ));
-      }
+  runCard(item, now) {
+    const key = item.id ?? item.address ?? item.name;
+    const [status, color] = runOutcome(item, theme());
+    const title = clip(item.task, 110) || item.name;
+    const about = [item.role, item.model, item.project].filter(Boolean).join(" · ");
+    const open = () => this.openRun(item);
+    if (!isLiveRun(item)) {
+      const age = relativeTime(item.ended_at ?? item.started_at, now);
+      const openRow = hasReport(item) ? (cx) => this.openReport(item, cx) : open;
+      return this.row({ id: `run-${key}`, open: openRow }, {
+        lead: this.dot(color),
+        title,
+        trailing: [status, age].filter(Boolean).join(" · "),
+        tooltip: about,
+        actions: [this.button(`details-${key}`, "Details", false, open)],
+      });
     }
-    return nodes;
-  }
-
-  usageCards(data, now) {
-    const t = theme();
-    return data.usage.rows.length
-      ? data.usage.rows.map((row) => this.usageRow(row, now))
-      : [div().text_color(t.dim).child("No usage data.")];
-  }
-
-  recentCards(data, now) {
-    const t = theme();
-    return data.history.length
-      ? data.history.map((entry, index) => this.recentRow(entry, index, now, t))
-      : [div().text_color(t.dim).child("No recent activity.")];
-  }
-
-  eventHeader(entry, now, t) {
-    const time = relativeTime(entry.at, now);
-    return h_flex()
-      .gap(8)
-      .items_center()
-      .child(div()
-        .flex_none()
-        .px(6)
-        .py(2)
-        .rounded_full()
-        .bg(t.background)
-        .text_size(SIZES.pillText)
-        .text_color(entry.event === "report" ? t.done : t.accent)
-        .child(entry.event))
-      .child(div()
-        .flex_1()
-        .min_w(0)
-        .truncate()
-        .font_medium()
-        .text_color(t.foreground)
-        .child(entry.name))
-      .when(Boolean(time), (el) => el.child(div()
-        .flex_none()
-        .text_size(SIZES.pillText)
-        .text_color(t.dim)
-        .child(time)));
-  }
-
-  recentRow(entry, index, now, t) {
-    return v_flex()
-      .id(`log-${index}`)
-      .flex_none()
-      .p(SIZES.cardPadding)
-      .gap(SIZES.cardTextGap)
-      .rounded(SIZES.cardRadius)
-      .border_1()
-      .border_color(t.border)
-      .bg(t.raised)
-      .hover((s) => s.bg(t.hover))
-      .accessibility_label(`${entry.event}: ${entry.name}. Open full text`)
-      .cursor_pointer()
-      .on_mouse_down("left", (e, cx) => this.focusControl(e, cx))
-      .on_click(() => openOverlay({
-        mod: "agent-board",
-        kind: "dialog",
-        width: 600,
-        height: 0.65,
-        props: { entry },
-      }))
-      .child(this.eventHeader(entry, now, t))
-      .child(div()
-        .min_w(0)
-        .max_h(32)
-        .overflow_hidden()
-        .text_size(12)
-        .line_height(1.33)
-        .text_color(t.muted)
-        .child(clip(entry.text, 180)));
+    return this.card(`run-${key}`, title, about, status, color, [
+      this.button(`open-${key}`, "Open", false, () => run("agent.focus", { terminal: item.address })),
+      this.button(`stop-${key}`, "Stop", false, (_e, cx) => {
+        run("terminal.kill", { terminal: item.address });
+        this.refresh(cx, false);
+      }),
+    ], open);
   }
 
   detailRow(label, value) {
@@ -614,7 +625,6 @@ export default class AgentBoard extends View {
       })
       .size_full()
       .min_h(0)
-      .rounded(SIZES.boardRadius)
       .bg(t.popover)
       .text_size(13)
       .child(h_flex().flex_none().px(14).py(8).gap(headerGap).items_center()
@@ -652,6 +662,7 @@ export default class AgentBoard extends View {
     const historyNotice = summaryOnly ? "Historical summary only; detailed telemetry is absent."
       : historical && !acceptance ? "Detailed acceptance telemetry is absent." : "";
     const body = [
+      this.commandError ? this.boardError(this.commandError) : null,
       historyNotice ? div().text_size(11).text_color(t.dim).child(historyNotice) : null,
       this.detailRow("State", readableRunState(item)),
       this.detailRow("Task", item.task),
@@ -696,23 +707,48 @@ export default class AgentBoard extends View {
       header.push(this.button(`detail-stop-${item.address}`, "Stop", false,
         () => run("terminal.kill", { terminal: item.address })));
     }
+    if (hasReport(item)) {
+      header.push(this.button("detail-report", "Open in Emacs", true, (_e, cx) => {
+        this.openReport(item, cx);
+        cx.notify();
+      }));
+    }
     header.push(this.button("close-run-detail", "Close", false, onClose));
 
     return this.dialog("agent-board-run-detail", t, { header, body: body.filter(Boolean), onClose, bodyGap: 10 });
   }
 
-  renderEntry() {
+  // The Resume dropdown. The last choice is listed first next time.
+  renderResume() {
     const t = theme();
-    const onClose = () => this.dismiss();
-    return this.dialog("agent-board-entry", t, {
-      header: [
-        div().flex_1().min_w(0).child(this.eventHeader(this.entry, Date.now() / 1000, t)),
-        this.button("close-entry", "Close", false, onClose),
-      ],
-      body: [div().flex_none().w_full().whitespace_normal().text_color(t.foreground).child(this.entry.text)],
-      onClose,
-      headerGap: 12,
-    });
+    const { note, choices } = this.resume;
+    const current = shared("agent-board.agent") ?? choices[0]?.id;
+    return v_flex()
+      .id("agent-board-resume")
+      .size_full()
+      .overflow_y_scrollbar()
+      .bg(t.popover)
+      .text_size(13)
+      .child(div().flex_none().px(SIZES.cardPadding).py(6).text_size(SIZES.pillText).text_color(t.dim).child("Resume with"))
+      .children(choices.map((choice) => h_flex()
+        .id(`choice-${choice.id}`)
+        .flex_none()
+        .h(SIZES.rowHeight)
+        .px(SIZES.cardPadding)
+        .gap(8)
+        .items_center()
+        .cursor_pointer()
+        .hover((s) => s.bg(t.hover))
+        .accessibility_label(choiceLabel(choice))
+        .tooltip(choice.argv.join(" "))
+        .on_click(() => {
+          setShared("agent-board.agent", choice.id);
+          closeOverlay(props()?.overlay);
+          resumeHandoff(note, choice);
+        })
+        .child(div().w(62).flex_none().text_color(t.muted).child(choice.agent))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(shortModel(choice)))
+        .when(choice.id === current, (el) => el.child(this.icon("check.svg", t.accent)))));
   }
 
   boardHeader(t) {
@@ -725,15 +761,30 @@ export default class AgentBoard extends View {
       .border_b(1)
       .border_color(t.border)
       .child(div()
-        .flex_1()
+        .flex_none()
+        .max_w("45%")
+        .truncate()
         .font_semibold()
         .text_size(13)
         .text_color(t.foreground)
-        .child("Agent board"))
-      .when(this.loading && this.data !== EMPTY, (el) => el.child(div()
-        .text_size(SIZES.pillText)
-        .text_color(t.dim)
-        .child("Refreshing…")))
+        .child(this.project?.name ?? "Agent board"))
+      .child(h_flex()
+        .id("board-filter")
+        .flex_1()
+        .min_w(0)
+        .h(26)
+        .px(8)
+        .gap(6)
+        .items_center()
+        .border_1()
+        .border_color(this.filter ? t.accent : t.border)
+        // The board takes the keyboard on a press; the field keeps its own.
+        .on_mouse_down("left", (_e, cx) => {
+          this.input.focus();
+          cx.stop_propagation();
+        })
+        .child(this.icon("search.svg", t.dim))
+        .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(t.foreground)))
       .child(this.button(
         "refresh",
         "Refresh",
@@ -756,77 +807,112 @@ export default class AgentBoard extends View {
 
   boardSections(data, now) {
     const t = theme();
-    const permissions = this.permissionCards(data);
+    this.items = [];
+    const nodes = [];
+    const matches = (...texts) => !this.filter || texts.join(" ").toLowerCase().includes(this.filter);
     const focusAgent = (address) => (_e, _cx) => run("agent.focus", { terminal: address });
-    const waiting = this.waitingCards(data, focusAgent);
-    const taskActions = [];
-    if (data.tasks.some((task) => !["working", "blocked", "running"].includes(task.state))) {
-      taskActions.push(this.button("tasks-close-done", "Close done", false, (_e, cx) => {
-        cx.stop_propagation();
-        this.command("ask", ["--prune"], cx);
-      }));
+    const project = this.project;
+    const handoffs = (project?.handoffs ?? []).filter((note) => matches(note.title));
+    const commands = (project?.commands ?? []).filter((item) => matches(item.source, item.name, item.about));
+    const runs = uniqueRuns(data.runs)
+      .filter((item) => matches(item.task, item.name, item.role, item.model, item.project));
+    const live = runs.filter(isLiveRun);
+    const actions = [];
+    if (live.some((item) => !["working", "blocked", "running"].includes(item.state))) {
+      actions.push(this.button("tasks-close-done", "Close done", false,
+        (_e, cx) => this.command("ask", ["--prune"], cx)));
     }
-    if (data.tasks.length > 0) {
-      taskActions.push(this.button("tasks-stop-all", "Stop all", false, (_e, cx) => {
-        cx.stop_propagation();
-        this.command("ask", ["--done", "--all"], cx);
-      }));
+    if (live.length) {
+      actions.push(this.button("tasks-stop-all", "Stop all", false,
+        (_e, cx) => this.command("ask", ["--done", "--all"], cx)));
     }
+    if (data.permissions.length) {
+      this.section(nodes, {
+        title: "Permissions", icon: "settings.svg", color: t.blocked, trailing: String(data.permissions.length),
+      }, () => this.permissionCards(data));
+    }
+    if (data.waiting.length) {
+      this.section(nodes, {
+        title: "Waiting on you", icon: "clock.svg", color: t.blocked, trailing: String(data.waiting.length),
+      }, () => this.waitingCards(data, focusAgent));
+    }
+    if (handoffs.length) {
+      this.section(nodes, {
+        title: "Handoffs", icon: "files.svg", trailing: String(handoffs.length), foldable: true,
+      }, () => this.handoffRows(project, handoffs, now));
+    }
+    if (commands.length) {
+      this.section(nodes, {
+        title: "Commands", icon: "terminal.svg", trailing: String(commands.length), foldable: true,
+      }, () => this.commandRows(project, commands));
+    }
+    if (runs.length) {
+      this.section(nodes, {
+        title: "Delegations",
+        icon: "layers.svg",
+        trailing: live.length ? `${live.length} running` : String(runs.length),
+        foldable: true,
+        actions,
+      }, () => this.runCards(runs, now));
+    }
+    if (!nodes.length) {
+      const message = data === EMPTY ? (this.loadError ? "" : "Loading board…")
+        : this.filter ? "Nothing matches the filter." : "Nothing pending here.";
+      nodes.push(div().p(SIZES.cardPadding).text_color(t.dim).child(message));
+    }
+    this.nodes = nodes;
     return v_flex()
       .id("agent-board-body")
       .flex_1()
       .min_h(0)
-      .p(SIZES.bodyPadding)
-      .gap(SIZES.bodyGap)
       .overflow_y_scrollbar()
-      .when(Boolean(permissions.length), (el) => el.child(
-        this.section("Permissions", String(permissions.length), () => permissions),
-      ))
-      .when(Boolean(waiting.length), (el) => el.child(
-        this.section("Waiting on you", String(waiting.length), () => waiting),
-      ))
-      .when(data !== EMPTY, (el) => el
-        .child(this.section(
-          "Tasks",
-          String(data.tasks.length),
-          () => this.taskCards(data, focusAgent),
-          true,
-          taskActions,
-        ))
-        .child(this.section(
-          "Runs",
-          String(uniqueRuns(data.runs ?? []).length),
-          () => this.runCards(data.runs ?? []),
-          true,
-        ))
-        .child(this.section(
-          "Usage",
-          `Economy: ${data.usage.economy}`,
-          () => this.usageCards(data, now),
-          true,
-        ))
-        .child(this.section(
-          "Recent",
-          String(data.history.length),
-          () => this.recentCards(data, now),
-          true,
-        )))
-      .when(data === EMPTY && !this.loadError, (el) => el.child(div()
-        .text_color(t.dim)
-        .child("Loading board…")));
+      .track_scroll(this.scroll)
+      .children(nodes);
   }
 
+  move(step) {
+    if (!this.items.length) return;
+    const from = this.items.findIndex((item) => item.id === this.selected);
+    const last = this.items.length - 1;
+    const to = from < 0 ? (step > 0 ? 0 : last) : Math.max(0, Math.min(last, from + step));
+    this.selected = this.items[to].id;
+    const at = this.nodes.indexOf(this.items[to].node);
+    if (at >= 0) this.scroll.scroll_to_item(at);
+  }
+
+  clearFilter() {
+    this.input.set_value("");
+    this.filter = "";
+    this.selected = null;
+  }
+
+  // While typing, only the keys that leave the field are the board's.
   handleBoardKey(e, cx) {
-    if (e.key === "escape") this.dismiss();
-    else if (e.key === "r") this.refresh(cx);
+    const { key } = e;
+    const item = this.items.find((candidate) => candidate.id === this.selected);
+    if (e.modifiers.control || e.modifiers.alt || e.modifiers.platform) return;
+    if (this.typing) {
+      if (key === "escape") this.clearFilter();
+      else if (key === "down") this.move(1);
+      else return;
+      this.handle.focus();
+    } else if (key === "escape") {
+      if (this.filter) this.clearFilter();
+      else this.dismiss();
+    } else if (key === "/") this.input.focus();
+    else if (key === "down" || key === "j") this.move(1);
+    else if (key === "up" || key === "k") this.move(-1);
+    else if (key === "enter" && item) item.open(cx);
+    else if (key === "e" && item) (item.edit ?? item.open)(cx);
+    else if (key === "r") this.refresh(cx);
     else return;
     cx.stop_propagation();
+    cx.notify();
   }
 
   render(cx) {
-    if (this.entry) return this.renderEntry();
+    if (this.resume) return this.renderResume();
     if (this.run) return this.renderRunDetail();
-    if (this.docked && !checking()) this.refreshDock(cx, false);
     this.syncAgents(cx);
     const t = theme();
     const now = Date.now() / 1000;
@@ -839,32 +925,84 @@ export default class AgentBoard extends View {
       .min_h(0)
       .overflow_hidden()
       .when(!this.docked, (el) => el
-        .rounded(SIZES.boardRadius)
         .border_1()
         .border_color(t.border))
       .bg(t.background)
-      .text_size(12)
+      .text_size(13)
       .child(this.boardHeader(t))
       .when(Boolean(this.commandError), (el) => el.child(this.boardError(this.commandError)))
       .when(Boolean(this.loadError), (el) => el.child(this.boardError(this.loadError)))
+      .when(Boolean(this.projectError), (el) => el.child(this.boardError(this.projectError)))
       .child(this.boardSections(this.data, now));
   }
 }
 
-// Backend provider keys stay unchanged; only their labels are presentation-specific.
+// Starting work
 
-const PROVIDER_NAMES = {
-  omp: "OpenCode GO",
-  codex: "Codex",
-  copilot: "Copilot",
-  agy: "AGY-Gemini",
-  "agy-3p": "AGY-Claude",
-  claude: "Claude",
-  llamacpp: "Llama.Cpp",
-};
+const DEFAULT_AGENT = { id: "claude", agent: "claude", model: "default", argv: ["claude"] };
 
-const providerDisplayName = (row) =>
-  (Object.hasOwn(PROVIDER_NAMES, row.name) ? PROVIDER_NAMES[row.name] : undefined) ?? row.display_name ?? row.name;
+function resumeHandoff(note, choice) {
+  const task = `Resume the handoff ${note.path}`;
+  run("tab.new", {
+    folder: noteFolder(note),
+    ...(choice.prompt_flag
+      ? { argv: [...choice.argv, choice.prompt_flag, task] }
+      : { argv: choice.argv, task }),
+  });
+}
+
+// Without the provider: "opencode-go/deepseek-v4-pro" is "deepseek-v4-pro".
+const shortModel = (choice) => choice.model.split("/").pop();
+
+const choiceLabel = (choice) => `${choice.agent} (${shortModel(choice)})`;
+
+const noteFolder = (note) => note.path.split("/.agents/handoff/")[0];
+
+function runCommand(project, item) {
+  const used = shared("agent-board.used") ?? {};
+  const recent = [item.id, ...(used[project.root] ?? []).filter((id) => id !== item.id)].slice(0, COMMANDS_SHOWN);
+  setShared("agent-board.used", { ...used, [project.root]: recent });
+  const command = {
+    name: "tab.new",
+    args: { name: item.name, folder: project.root, argv: launchArgv(item) },
+  };
+  if (NEEDS_CONFIRM.test(item.name)) {
+    openOverlay({
+      mod: "confirm",
+      kind: "dialog",
+      width: 440,
+      height: 190,
+      props: { title: `Run ${item.name}?`, detail: `${item.argv.join(" ")} in ${project.root}. ${item.about}`, command },
+    });
+  } else {
+    run(command.name, command.args);
+  }
+}
+
+// $0 is "ask" when the person should type the arguments first. Ctrl-C stops the command, not the tab.
+const RUN_AND_STAY = `trap : INT
+if [ "$0" = ask ]; then
+  printf '%s ' "$*"; read -r line; set -f; set -- "$@" $line; set +f
+else
+  printf '$ %s\\n' "$*"
+fi
+"$@"
+printf '\\n[exit %s]\\n' "$?"
+exec "\${SHELL:-sh}"`;
+
+// Through the person's interactive shell, which has the mise tools on PATH.
+const launchArgv = (item) => [
+  "sh", "-c", `exec "\${SHELL:-sh}" -ic 'exec sh -c "$0" "$@"' "$0" "$@"`,
+  RUN_AND_STAY, item.args ? "ask" : "run", ...item.argv,
+];
+
+// $1 report file, $2 name for the copy, $3 report text.
+const OPEN_REPORT = `file="$1"
+if [ ! -f "$file" ]; then
+  dir="\${XDG_RUNTIME_DIR:-\${TMPDIR:-/tmp}}/agent-reports"
+  mkdir -p "$dir" && file="$dir/$2.md" && printf '%s\\n' "$3" > "$file" || exit
+fi
+exec emacsclient -n -r "$file"`;
 
 const clip = (text, size) => {
   const flat = (text ?? "").replace(/\s+/g, " ").trim();
@@ -885,15 +1023,6 @@ function relativeTime(at, now) {
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function resetText(window, now) {
-  if (!window.resets_in) return "";
-  if (window.reset_epoch - now <= 86400) return window.resets_in;
-  const date = new Date(window.reset_epoch * 1000);
-  const hour = String(date.getHours()).padStart(2, "0");
-  const minute = String(date.getMinutes()).padStart(2, "0");
-  return `${window.resets_in} · ${MONTHS[date.getMonth()]} ${date.getDate()}, ${hour}:${minute}`;
-}
 
 function epochText(at) {
   if (!Number.isFinite(at) || at <= 0) return "";
@@ -919,9 +1048,25 @@ function readableRunState(run) {
   return state ? state.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Unknown";
 }
 
+// The most telling result: the grade, then failed checks, then the state.
+function runOutcome(item, t) {
+  if (isLiveRun(item)) {
+    const colors = { working: t.working, blocked: t.blocked, done: t.done };
+    return [readableRunState(item), colors[item.state] ?? t.muted];
+  }
+  const { passed, total } = item.acceptance ?? {};
+  const checks = total ? `${passed}/${total} checks` : "";
+  const grades = { pass: t.done, partial: t.working, fail: t.blocked };
+  if (item.grade) return [[item.grade, checks].filter(Boolean).join(" · "), grades[item.grade] ?? t.muted];
+  if (checks) return [checks, passed === total ? t.done : t.working];
+  return [readableRunState(item), item.state === "reported" ? t.done : t.muted];
+}
+
 function isLiveRun(run) {
   return Boolean(run?.address);
 }
+
+const hasReport = (run) => Boolean(run?.report_path || run?.report?.trim());
 
 const deliveryText = (delivery) => delivery === "sent" ? "Sent" : delivery === "saved" ? "Saved" : "Unknown";
 
