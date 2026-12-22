@@ -58,6 +58,10 @@
        :when (and (which "xdg-mime") (fs/regular-file? "/usr/share/applications/mpv.desktop"))
        :unless (every? #(= "mpv.desktop" (out "xdg-mime" "query" "default" %)) video-mimes)
        (sh "xdg-mime" "default" "mpv.desktop" video-mimes))
+     (step "Set Nemo as default directory handler"
+       :when (and (which "xdg-mime") (fs/regular-file? "/usr/share/applications/nemo.desktop"))
+       :unless (= "nemo.desktop" (out "xdg-mime" "query" "default" "inode/directory"))
+       (sh "xdg-mime" "default" "nemo.desktop" "inode/directory"))
      (systemd/systemd-reload (ctx) {:user? true})]))
 
 (defn- hypr-links [source dest]
