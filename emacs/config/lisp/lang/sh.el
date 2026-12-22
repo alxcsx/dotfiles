@@ -34,7 +34,8 @@
 (with-eval-after-load 'eglot
   (my/eglot-merge-workspace-config
    :bashIde
-   '(:backgroundAnalysisMaxFiles 0
+   `(:backgroundAnalysisMaxFiles 0
+     :shellcheckPath ,(or (executable-find "shellcheck-capped") "shellcheck")
      :explainshellEndpoint ""
      :glob "**/*@(.sh|.inc|.bash|.command)")))
 

@@ -49,6 +49,7 @@
   (mkdir (bin))
   (link "bin/unity-emacs" :into (bin))
   (link "bin/notes-sync" :into (bin))
+  (link "bin/shellcheck-capped" :into (bin))
   (step "Configure Google Drive OAuth for ~/Notes sync (rclone gdrive:)"
     :interactive true
     :when (and (which "rclone") (not (gdrive-configured?)))

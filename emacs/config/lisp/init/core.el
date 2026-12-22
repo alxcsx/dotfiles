@@ -144,6 +144,16 @@
   (save-some-buffers t)
   (message "Saved all modified buffers"))
 
+;; Under systemd, `restart-emacs' re-executes a process that systemd is already
+;; stopping, so it hangs and is killed 90s later. Exit with a failure code
+;; instead: Restart=on-failure starts a fresh daemon.
+(defun my/kill-emacs-restart-via-systemd (args)
+  "Turn a restart in `kill-emacs' ARGS into a failing exit."
+  (if (cadr args) '(75) args))
+
+(when (equal (getenv "SYSTEMD_EXEC_PID") (number-to-string (emacs-pid)))
+  (advice-add 'kill-emacs :filter-args #'my/kill-emacs-restart-via-systemd))
+
 
 (provide 'init/core)
 ;;; core.el ends here

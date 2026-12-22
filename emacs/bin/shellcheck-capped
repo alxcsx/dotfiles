@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# ShellCheck for bash-language-server, with a memory and time limit.
+# Some inputs make it grow past 50 GB; the OOM killer then takes down emacs.service.
+# The separate scope keeps such a kill away from Emacs.
+
+if command -v systemd-run >/dev/null && [ -S "${XDG_RUNTIME_DIR:-}/bus" ]; then
+    exec systemd-run --user --scope --quiet --collect \
+        -p MemoryMax=2G -p MemorySwapMax=0 timeout 30 shellcheck "$@"
+fi
+exec shellcheck "$@"
