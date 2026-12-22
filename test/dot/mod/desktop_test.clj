@@ -77,7 +77,7 @@
       (doseq [file files]
         (write! module-dir file "managed")
         (write! config file "local"))
-      (let [actions (filter #(destinations (peek (:cmd %)))
+      (let [actions (filter #(destinations (peek (step/command % ctx)))
                             ((:install (manifest "arch_desktop")) ctx))]
         (is (zero? (:exit (binding [*err* (java.io.StringWriter.)]
                             (step/run-steps! :run ctx actions)))))

@@ -104,15 +104,15 @@
 
 (defmacro step
   "(step desc :when expr :unless expr :interactive true :backup path body...)
-   The body runs only when the step does; an integer result is its exit status, false fails.
-   The argv of a plain (sh ...) body is computed when the step is built."
+   The body, including every sh argument, is evaluated only when the step runs (or, for a
+   plain (sh ...), is shown by --dry-run). An integer result is its exit status, false fails."
   [desc & forms]
   (let [pairs (take-while (comp keyword? first) (partition 2 forms))
         opts (into {} (map vec) pairs)
         body (drop (* 2 (count pairs)) forms)]
     `(cond-> {:desc ~desc}
        true (merge ~(if (plain-command? body)
-                      {:cmd `(argv ~@(rest (first body)))}
+                      {:cmd `(in-ctx (argv ~@(rest (first body))))}
                       {:fn `(in-ctx ~@body)}))
        ~(contains? opts :when) (assoc :run-if (in-ctx ~(:when opts)))
        ~(contains? opts :unless) (assoc :skip-if (in-ctx ~(:unless opts)))

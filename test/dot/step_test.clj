@@ -66,3 +66,13 @@
   (let [err (java.io.StringWriter.)
         result (binding [*err* err] (step/run-steps! mode ctx steps))]
     (assoc result :err (str err))))
+
+(deftest command-functions-run-only-when-the-step-does
+  (let [calls (atom 0)
+        cmd (fn [_] (swap! calls inc) ["true"])]
+    (binding [*err* (java.io.StringWriter.)]
+      (step/run-steps! :plan {} [{:desc "planned" :cmd cmd}])
+      (step/run-steps! :run {:module "m"} [{:desc "skipped" :cmd cmd :skip-if (constantly true)}])
+      (is (zero? @calls))
+      (step/run-steps! :run {:module "m" :repo "."} [{:desc "runs" :cmd cmd}]))
+    (is (= 1 @calls))))

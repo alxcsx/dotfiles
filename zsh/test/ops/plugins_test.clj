@@ -19,7 +19,8 @@
                :dirs {:config config :home root :bin (fs/path root "bin")
                       :cache (fs/path root "cache") :state-home (fs/path root "state")}}
           mkdir ["mkdir" "-p" (str dest)]
-          steps (filterv #(or (= mkdir (:cmd %)) (= "git" (first (:cmd %)))) ((:install manifest) ctx))
+          steps (filterv #(let [cmd (step/command % ctx)] (or (= mkdir cmd) (= "git" (first cmd))))
+                         ((:install manifest) ctx))
           checkout (fs/path dest (first plugins))
           partial (fs/path checkout "keep-me")
           clones (atom [])
