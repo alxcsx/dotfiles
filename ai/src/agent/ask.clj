@@ -50,6 +50,7 @@
        "  ask --stats [--detail] [--days N] reports, duration and accept[] results per model\n"
        "  ask --disable|--enable <id>      switch an agent, provider (copilot), provider/model or agent:model off or on\n"
        "  ask --disabled                   list what is switched off\n"
+       "  ask --sync                       regenerate omp's model roles from roles.json\n"
        "\n"
        "Roles are listed in agents/roles.json; the first candidate with quota wins.\n"
        "A child belongs to the terminal and git project that started it, ends with its\n"
@@ -506,6 +507,7 @@
       ("--disable" "--enable") (do (require-cli-args args 1)
                                    (print-disabled (disabled/set-disabled! (:bin-dir ctx) arg1 (= flag "--disable")))
                                    0)
+      "--sync" (do (disabled/sync! (:bin-dir ctx)) 0)
       "--disabled" (do (print-disabled (disabled/entries (:bin-dir ctx))) 0)
       "--ls" (list-children ctx)
       "--wait" (wait-cli ctx arg1)
