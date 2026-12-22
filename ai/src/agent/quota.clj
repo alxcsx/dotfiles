@@ -83,7 +83,6 @@
   (delay (http/client {:connect-timeout 1000 :follow-redirects :never
                        :proxy {:type :direct} :version :http1.1})))
 
-
 (defn omp-windows [env]
   (let [reports (get (state/parse-json (run-probe env ["omp" "usage" "--json"])) "reports")
         grouped (reduce
@@ -181,11 +180,11 @@
 
 (defn pool-row [name state route note windows]
   (state/omap "name" name
-        "display_name" (get display-names name name)
-        "state" state
-        "route" route
-        "note" note
-        "windows" windows))
+              "display_name" (get display-names name name)
+              "state" state
+              "route" route
+              "note" note
+              "windows" windows))
 
 (defn row [name windows now]
   (if-let [windows (seq (filter #(number? (second %)) windows))]
@@ -196,10 +195,10 @@
           usage (mapv (fn [[label left raw-reset]]
                         (let [reset (when (number? raw-reset) raw-reset)]
                           (state/omap "label" label
-                                "used_percent" (value/round (* (- 1 left) 100))
-                                "reset_epoch" reset
-                                "resets_in" (when (some? reset)
-                                              (duration (- reset now))))))
+                                      "used_percent" (value/round (* (- 1 left) 100))
+                                      "reset_epoch" reset
+                                      "resets_in" (when (some? reset)
+                                                    (duration (- reset now))))))
                       windows)
           notes (map (fn [u]
                        (str (state/value-text (get u "label")) " " (state/value-text (get u "used_percent")) "%"
@@ -353,12 +352,12 @@
 
 (defn- run-probe [env argv]
   (let [res (proc/run-process {:cmd (mapv str argv)
-                          :dir (state/agents-dir env)
-                          :in ""
-                          :out :string
-                          :err :string
-                          :env (child-env env)}
-                         45000)]
+                               :dir (state/agents-dir env)
+                               :in ""
+                               :out :string
+                               :err :string
+                               :env (child-env env)}
+                              45000)]
     (when-not (zero? (:exit res))
       (throw (ex-info "probe failed" {:exit (:exit res)})))
     (:out res)))

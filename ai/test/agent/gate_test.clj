@@ -70,7 +70,7 @@
       (is (not (fs/exists? (fs/path dir "req-1.req.json"))))
       (is (not (fs/exists? (fs/path dir "req-1.decision.json"))))
       (gate-io/drop-request-files! {:request req-b
-                                     :decision (str (fs/path dir "req-2.decision.json"))})
+                                    :decision (str (fs/path dir "req-2.decision.json"))})
       (is (empty? (gate-io/pending-requests dir)))
       (is (= [] (gate-io/pending-requests (str (fs/path root "missing")))))))
   (testing "message formatting"

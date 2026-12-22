@@ -88,8 +88,8 @@
     (into [{:desc (str "Install or update " tool " via dotnet tool")
             :fn (fn [ctx]
                   (exec/run-command! ctx ["dotnet" "tool" (if (fs/executable? executable) "update" "install")
-                                     "--global" tool]
-                                {:extra-env {"DOTNET_CLI_HOME" home}}))}]
+                                          "--global" tool]
+                                     {:extra-env {"DOTNET_CLI_HOME" home}}))}]
           (link/link-file executable (fs/path (:bin dirs) tool)))))
 
 (def ^:private translations

@@ -209,7 +209,7 @@
       (if-let [nl (str/index-of stripped "\n")]
         (let [line (subs stripped 0 nl)]
           (when (and (not (re-find first-line-unsafe-re line))
-                    (= "privileged-request" (some-> (first (text/split-whitespace line)) basename)))
+                     (= "privileged-request" (some-> (first (text/split-whitespace line)) basename)))
             (when-let [[_ delimiter] (re-find heredoc-re (first (str/split cmd #"\n" 2)))]
               (let [body (rest (text/split-lines-or-empty cmd))
                     tail (drop-while #(not= delimiter %) body)]

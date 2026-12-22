@@ -123,8 +123,8 @@
       :execution-errors @execution-errors
       :acceptance (when (seq commands)
                     (state/omap "passed" @passed
-                            "total" (count commands)
-                            "results" @results))})))
+                                "total" (count commands)
+                                "results" @results))})))
 
 (defn check-accept-result
   "Run the spec's accept[] and return [summary acceptance]."

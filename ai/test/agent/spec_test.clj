@@ -49,7 +49,7 @@
   (fs/with-temp-dir [root {}]
     (let [ctx (ask/context {"HOME" (str root)} {:cwd (str root)})]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"process timed out"
-            (spec/run ctx ["/bin/sh" "-c" "sleep 5"] {:timeout 0.1}))))))
+                            (spec/run ctx ["/bin/sh" "-c" "sleep 5"] {:timeout 0.1}))))))
 
 (defn- write-text! [path content]
   (fs/create-dirs (fs/parent path))

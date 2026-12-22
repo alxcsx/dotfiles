@@ -26,7 +26,7 @@
                          nil))
                      (partition-all 2 1 argv))
         opts (cli/parse-opts args {:coerce {:json :boolean :summary :boolean
-                                           :sync [:string] :days [:string]}})
+                                            :sync [:string] :days [:string]}})
         sync (first (:sync opts))
         days (first (:days opts))
         rc (cond
