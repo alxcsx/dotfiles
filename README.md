@@ -17,7 +17,7 @@ installs `mise` (needs `curl`) and Babashka if they are missing. Set
 - `local-ai/` - Local `llama.cpp` router (`llamacpp-daemon.service`), hardware/host presets, and on-demand GGUF puller (`local-ai-pull`)
 - `macos/` - macOS-specific setup
 
-See [MACHINES.md](MACHINES.md) for per-machine hardware profiles, installed modules, and quick health checks.
+See [hosts/README.md](hosts/README.md) for per-machine hardware profiles, installed modules, and quick health checks.
 
 ## Dependencies
 
