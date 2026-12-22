@@ -22,6 +22,18 @@ Module-specific overrides belong under `<module>/hosts/<host>/`.
   systemctl --user status llamacpp-daemon.service
   ```
 
+## `varzea` (Laptop — macOS / AeroSpace)
+
+- **Hardware:** MacBook Air (M1, 2020; 4P+4E cores, 7-core GPU), 8 GiB unified memory
+- **OS:** macOS 15 (Sequoia)
+- **Configured modules:** [varzea/modules](varzea/modules)
+- **Quick check:**
+  ```bash
+  ./dot status
+  agent-quota
+  brew services list
+  ```
+
 ## `derby` (Server — Arch Linux)
 
 - **Operational profile:** server running `llamacpp-daemon`; thermally constrained under sustained load

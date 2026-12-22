@@ -84,7 +84,9 @@
     (doseq [host-file (sort-by str (fs/glob repo "hosts/*/modules"))
             :when (fs/regular-file? host-file)]
       (let [host (str (fs/file-name (fs/parent host-file)))
-            env (make-env root {:host host})
+            macos? (some #{"macos"} (str/split-lines (slurp (str host-file))))
+            env (make-env root (cond-> {:host host}
+                                 macos? (assoc :os "macos" :distro "macos")))
             {:keys [exit err]} (plan env "install")]
         (testing (str "host " host)
           (is (zero? exit) (str "Host " host " failed to plan:\n" err)))))))
