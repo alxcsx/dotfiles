@@ -38,6 +38,9 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 - Start from `.agents/INDEX.md` only when the task needs history; open only what you need.
 - Local models (roles.json `quick`/`local`) only run well-scoped tasks, never design.
 - Reports: at most 15 lines, `file:line` refs, what changed, what to test.
+- Everything you mention must be clickable. Files: full path from the current folder, always with a slash,
+  plus the line (`ai/src/agent/spawn.clj:19`, `./README.md:3`); absolute if outside it. Never a bare
+  `spawn.clj:19` or a shortened path. Web addresses: with `https://` or `http://`. Terminals: the `hc` address, not only the name.
 
 ## Delegating (only when `HC_TERMINAL_ID` is set; large or parallel work only)
 
