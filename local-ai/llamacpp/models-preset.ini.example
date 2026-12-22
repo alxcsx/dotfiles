@@ -1,6 +1,6 @@
 # Example llama.cpp model preset — for the real one:
 #   cp ~/.config/llamacpp/models-preset.ini.example ~/.config/llamacpp/models-preset.ini
-# then edit the paths (the real preset is machine-local and never committed).
+# then edit the paths (the real preset is machine-local).
 # NOTE: llama-server does NOT expand `~` — use absolute paths.
 
 version = 1

@@ -6,7 +6,7 @@
 # snapshots — deleting locally costs nothing until a snapshot expires, and the
 # repository is encrypted client-side so Drive never holds plaintext.
 #
-# WHAT IS BACKED UP is machine-local config, never committed (see backup/README.md):
+# WHAT IS BACKED UP is machine-local config (see backup/README.md):
 #   ~/.config/restic/backup.conf   RESTIC_REPOSITORY=rclone:<remote>:<folder> (required), BACKUP_TAG
 #   ~/.config/restic/paths         one path per line to include (default: ~/dotfiles)
 #   ~/.config/restic/excludes      restic --exclude-file patterns (optional)

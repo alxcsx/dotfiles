@@ -14,8 +14,7 @@ services backup.
 
 ## Configuration
 
-The domain is machine-local and not committed. `./dot install arch_server`
-asks for it and writes `~/.config/static-sites/env` (mode 600):
+`./dot install arch_server` asks for the domain and writes `~/.config/static-sites/env` (mode 600):
 
 ```sh
 STATIC_SITES_DOMAIN=<domain>

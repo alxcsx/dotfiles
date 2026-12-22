@@ -8,7 +8,7 @@ Optional backup, local snapshot, and hygiene-scan tools for Linux servers.
 - `btrfs-snapshot.sh` / `btrfs-snapshot.service` / `btrfs-snapshot.timer` — Read-only btrfs snapshots of `@home`
 - `maintenance-scan.sh` — Deterministic weekly hygiene scan (disks, services, DDNS, backups)
 
-## Configuration (machine-local, not committed)
+## Configuration (machine-local)
 
 - `~/.config/restic/backup.conf`: trusted shell config with `RESTIC_REPOSITORY=rclone:<remote>:<folder>` (required), optional `BACKUP_TAG`. Use `export` for extra Restic or rclone environment variables.
 - `~/.config/restic/password`: the repository passphrase

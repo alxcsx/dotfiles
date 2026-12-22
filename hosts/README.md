@@ -5,8 +5,6 @@ Each host directory is named by the normalized `dot_host` value.
 Additional global configuration may live beside `modules` in the host directory.
 Module-specific overrides belong under `<module>/hosts/<host>/`.
 
-No private IPs, tokens, or private endpoints in this file.
-
 ## `janga` (Primary Desktop — Arch Linux / Hyprland)
 
 - **Hardware:** AMD Ryzen 9 5900XT (16c/32t), 62 GiB RAM, NVIDIA GeForce RTX 4070 Ti SUPER (16 GB VRAM)

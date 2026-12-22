@@ -8,7 +8,7 @@ Wants=network-online.target
 Type=oneshot
 Environment=PATH=/usr/bin:/bin
 # Config is read by the script from ~/.config/cloudflare-ddns/env (chmod 600,
-# machine-local, never committed). No EnvironmentFile here on purpose — one
+# machine-local). No EnvironmentFile here on purpose — one
 # source of truth for the config.
 ExecStart=%h/.local/bin/cloudflare-ddns
 # Bound IP discovery and the Cloudflare lookups/write.
