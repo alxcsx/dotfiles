@@ -136,7 +136,8 @@
             "arch" [(command ["sudo" "pacman" "-S" "--needed" "--noconfirm"] nil)
                     (command ["yay" "-S" "--needed" "--noconfirm"] "aur")]
             "macos" (let [brew (or (brew-executable) "brew")]
-                      [(command [brew "install"] nil) (command [brew "install" "--cask"] "cask")])
+                      ;; Casks first: formulae such as sshfs-mac require the macfuse cask.
+                      [(command [brew "install" "--cask"] "cask") (command [brew "install"] nil)])
             ("ubuntu" "debian") [(command ["sudo" "apt-get" "install" "-y"] nil)]
             (throw (ex-info (str "No package manager defined for distro: " distro) {:distro distro}))))))
 

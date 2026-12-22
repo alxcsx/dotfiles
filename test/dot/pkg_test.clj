@@ -39,7 +39,7 @@
                [{:os "darwin" :distro "macos"} ["formula" "macos:symbols-nerd-font"]
                 [["/brew/bin/brew" "ls" "--formula" "formula"]
                  ["/brew/bin/brew" "ls" "--cask" "font-symbols-only-nerd-font"]
-                 ["/brew/bin/brew" "install" "formula"] ["/brew/bin/brew" "install" "--cask" "font-symbols-only-nerd-font"]]]]]
+                 ["/brew/bin/brew" "install" "--cask" "font-symbols-only-nerd-font"] ["/brew/bin/brew" "install" "formula"]]]]]
         (reset! calls [])
         (is (= 0 ((:fn (first (apply pkg/require-pkgs ctx pkgs))) ctx)))
         (is (= expected @calls)))
