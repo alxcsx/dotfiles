@@ -58,7 +58,8 @@
        :installed? opencode-installed?
        :update-fn update-opencode!
        :remote-script? true
-       :install-cmd ["https://opencode.ai/install"]})
+       ;; ZDOTDIR/.zshrc links into this repo; the bin symlink below puts opencode on PATH.
+       :install-cmd ["https://opencode.ai/install" "--no-modify-path"]})
      (mkdir (bin))
      (step "Symlink opencode to bin"
        :when (and (fs/executable? opencode-src) (not (fs/exists? opencode-dest)))
