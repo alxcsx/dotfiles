@@ -1,5 +1,7 @@
 #!/usr/bin/env bb
 (ns agent.launcher.quota (:require [babashka.classpath :as cp] [babashka.fs :as fs]))
 (cp/add-classpath (str (fs/path (fs/parent (fs/parent (fs/real-path *file*))) "src")))
+(require 'agent.deps)
+(agent.deps/ensure-malli!)
 (require 'agent.quota)
 (apply agent.quota/-main *command-line-args*)

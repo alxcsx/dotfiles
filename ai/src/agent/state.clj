@@ -112,11 +112,11 @@
   (join-path repo ".agents" "specs"))
 
 (defn parse-json
-  "Parse JSON text into Clojure data, or return fallback on invalid input."
+  "Parse JSON text into Clojure data, or return fallback on blank or invalid input."
   ([text]
    (parse-json text nil))
   ([text fallback]
-   (if (string? text)
+   (if (and (string? text) (not (str/blank? text)))
      (try (json/parse-string text)
           (catch Exception _ fallback))
      fallback)))
