@@ -99,13 +99,13 @@
              (index-of steps "Enable podman.socket (user)")
              (index-of steps "Shell module 'dev' (env)")))
       (is (= ["npm" "install" "-g" "typescript-language-server" "typescript"]
-             (:cmd (find-step steps "Install typescript-language-server (npm)"))))
+             (step/command (find-step steps "Install typescript-language-server (npm)") ctx)))
       (is (= ["sudo" "mkdir" "-p" "/home/runner/work/elixir"]
-             (:cmd (find-step steps "Create Elixir runner work directory"))))
+             (step/command (find-step steps "Create Elixir runner work directory") ctx)))
       (is (= ["sudo" "ln" "-sfn"
               (str (fs/path (:home (:dirs ctx)) ".local/share/mise/current-elixir"))
               "/home/runner/work/elixir/elixir"]
-             (:cmd (find-step steps "Symlink Elixir runner path for elixir-ls"))))
+             (step/command (find-step steps "Symlink Elixir runner path for elixir-ls") ctx)))
       (is (= ["systemctl" "--user" "enable" "--now" "podman.socket"]
              (:cmd (find-step steps "Enable podman.socket (user)"))))
       (is (nil? (find-step steps "Init Podman Machine")))
@@ -118,7 +118,7 @@
     (let [ctx (make-ctx root "dev" :os-name "darwin" :host "testhost")
           steps ((:install dev-manifest) ctx)]
       (is (= ["mise" "exec" "podman" "--" "podman" "machine" "init"]
-             (:cmd (find-step steps "Init Podman Machine"))))
+             (step/command (find-step steps "Init Podman Machine") ctx)))
       (is (nil? (find-step steps "Create Elixir runner work directory")))
       (is (nil? (find-step steps "Enable podman.socket (user)")))
       (with-redefs [fs/which (constantly nil)]

@@ -8,6 +8,11 @@
 
 (declare interpret!)
 
+(defn command
+  "The step's argv. A :cmd given as a function of ctx is only called here, when it is needed."
+  [{:keys [cmd]} ctx]
+  (if (fn? cmd) (cmd ctx) cmd))
+
 (defn on-os
   "Select a Linux or Darwin branch for the named step; never silently fall through."
   [{:keys [module os]} desc branches]
@@ -78,8 +83,8 @@
     (fn [step] (string? (:desc step)))]
    [:fn {:error/message "needs exactly one of :cmd or :fn"}
     (fn [step] (not= (some? (:cmd step)) (some? (get step :fn))))]
-   [:fn {:error/message ":cmd must be a non-empty vector of strings"}
-    (fn [step] (let [cmd (:cmd step)] (or (nil? cmd) (and (vector? cmd) (seq cmd) (every? string? cmd)))))]
+   [:fn {:error/message ":cmd must be a non-empty vector of strings or a function"}
+    (fn [step] (let [cmd (:cmd step)] (or (nil? cmd) (fn? cmd) (and (vector? cmd) (seq cmd) (every? string? cmd)))))]
    [:fn {:error/message ":fn must be a function"}
     (fn [step] (let [action (get step :fn)] (or (nil? action) (fn? action))))]
    [:fn {:error/message ":skip-if must be a function"}
@@ -112,11 +117,11 @@
             (when (:verbose ctx) (ui/line! "\t\t" (ui/paint ctx :red "[VERBOSE]") " condition: run-if"))
             :noop)
         (= mode :dry-run)
-        (do (ui/result! ctx :yellow "[DRY-RUN]" "Would execute: " (if cmd (str/join " " cmd) desc))
+        (do (ui/result! ctx :yellow "[DRY-RUN]" "Would execute: " (if cmd (str/join " " (command step ctx)) desc))
             (when backup (ui/result! ctx :yellow "[DRY-RUN]" "Would backup target."))
             :dry-run)
         :else
-        (let [{:keys [exit err]} (execute! ctx step)]
+        (let [{:keys [exit err]} (execute! ctx (cond-> step cmd (assoc :cmd (command step ctx))))]
           (if (zero? exit)
             (do (ui/result! ctx :green "[OK]" (ui/prefix ctx) " Success") :ok)
             (do (ui/result! ctx :red "[!]" (ui/prefix ctx) " Step failed!")
