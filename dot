@@ -23,9 +23,10 @@ if [ "$bootstrap" = 1 ] && ! command -v mise >/dev/null 2>&1; then
   printf '%s\n' "$installer" | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh >&2
 fi
 
-if ! command -v bb >/dev/null 2>&1; then
+# A mise shim without a global version is on PATH but cannot run.
+if ! bb --version >/dev/null 2>&1; then
   if [ "$bootstrap" = 0 ]; then
-    printf '%s\n' '[!] Babashka (bb) not found on PATH; --plan and DOT_NO_BOOTSTRAP=1 need it installed.' >&2
+    printf '%s\n' '[!] Babashka (bb) not found or not runnable; --plan and DOT_NO_BOOTSTRAP=1 need it installed.' >&2
     exit 1
   fi
   mise install babashka@latest >&2
