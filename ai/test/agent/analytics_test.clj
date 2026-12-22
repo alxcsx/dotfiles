@@ -69,3 +69,22 @@
                           "stale_quota_reports" "passed" "checked" "avg_quota_drop_pct"])))
       (is (= [4 6 3.0 6] (mapv (get report "gate") ["total" "total_wait_s" "avg_wait_s" "max_wait_s"])))
       (is (= [3 1 8.0] (mapv (get report "verify") ["total" "passed" "avg_s"]))))))
+
+(deftest overlapping-runs-do-not-double-count-quota
+  (fs/with-temp-dir [root {}]
+    (let [env {"AGENT_ANALYTICS_HISTORY" (str (fs/path root "history.jsonl"))}
+          start (fn [name at left] {"event" "start" "name" name "model" "agy:neon" "pool" "agy" "at" at "quota" {"5h" left}})
+          report (fn [name at left] {"event" "report" "name" name "at" at "quota" {"5h" left}})
+          model (-> (analytics/analyze env [(start "a" 0 1.0) (start "b" 10 0.9)
+                                            (report "a" 20 0.8) (report "b" 30 0.7)
+                                            (start "c" 40 0.7) (report "c" 50 0.6)])
+                    (get "models") first)]
+      (is (= 2 (get model "shared_quota_reports")))
+      (is (= {"5h" 10.0} (get model "avg_quota_drop_pct"))))))
+
+(deftest trusted-allows-stay-out-of-gate-hotspots
+  (fs/with-temp-dir [root {}]
+    (let [env {"AGENT_ANALYTICS_HISTORY" (str (fs/path root "history.jsonl"))}
+          gate (get (analytics/analyze env [{"event" "gate" "decision" "allow" "reason" "Trusted internal tool."}
+                                            {"event" "gate" "decision" "deny" "reason" "no"}]) "gate")]
+      (is (= [2 1 ["no"]] [(get gate "total") (get gate "trusted") (mapv #(get % "reason") (get gate "top"))])))))

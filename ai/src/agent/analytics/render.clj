@@ -83,7 +83,7 @@
 
         (let [attributed (get report "attributed_burn_pct")]
           (when (seq attributed)
-            (emit! "Attributed to delegated runs (start->report):")
+            (emit! "Attributed to delegated runs (start->report, runs sharing a pool excluded):")
             (doseq [[model wins] attributed]
               (emit! (format "  %-36s %s" (state/value-text model)
                              (str/join ", "
@@ -106,6 +106,7 @@
           (emit! (str "Gate friction: " (state/value-text (get gate "total")) " events ("
                       (state/value-text (get gate "denied")) " denied, "
                       (state/value-text (get gate "allowed")) " allowed, "
+                      (state/value-text (get gate "trusted" 0)) " of them trusted tools, "
                       (state/value-text (get gate "total_wait_s")) "s waited, avg "
                       (state/value-text (get gate "avg_wait_s")) "s, max "
                       (state/value-text (get gate "max_wait_s")) "s)"))

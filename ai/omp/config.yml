@@ -60,3 +60,5 @@ update:
 setupVersion: 3
 dev:
   autoqaConsent: denied
+disabledProviders:
+  - github-copilot

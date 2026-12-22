@@ -42,6 +42,25 @@
                     "restored, staged, tracked, untracked\n")
                (verify/scope-note ctx)))))))
 
+(deftest scope-ignores-sibling-edits
+  (fs/with-temp-dir [root {}]
+    (let [ctx (ask/context (isolated-env root) {:cwd (str root)})
+          start (fn [name at files] {"event" "start" "name" name "at" at "worktree" "/w" "cwd" "/w" "files" files})
+          history (str (fs/path root "state" "agents" "history.jsonl"))
+          report "CHECKS 1/1\nSCOPE: outside files[]: mine, theirs/a, logged, old\ndone"]
+      (write-text! history
+                   (str/join "\n" (map json/generate-string
+                                       [(start "gone" 1 ["old"])
+                                        {"event" "report" "name" "gone" "at" 5}
+                                        (start "me" 10 ["x"])
+                                        (start "other" 12 ["theirs/*"])
+                                        {"event" "write_gate" "name" "third" "at" 13 "action" "auto" "path" "/w/logged"}])))
+      (is (= "CHECKS 1/1\nSCOPE: outside files[]: mine, old\nSIBLING edits ignored: 2\ndone"
+             (verify/without-sibling-edits ctx "me" report)))
+      (is (= "SCOPE ok\nSIBLING edits ignored: 1"
+             (verify/without-sibling-edits ctx "me" "SCOPE: outside files[]: logged")))
+      (is (= "SCOPE ok\n" (verify/without-sibling-edits ctx "me" "SCOPE ok\n"))))))
+
 (deftest acceptance-shares-one-deadline
   (fs/with-temp-dir [root {}]
     (let [commands ["true" "false" "slow-check" "never-run"]

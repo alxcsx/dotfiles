@@ -1,6 +1,7 @@
 (ns agent.quota
   "Shared quota board, read live from each harness’s own CLI."
-  (:require [agent.proc :as proc]
+  (:require [agent.disabled :as disabled]
+            [agent.proc :as proc]
             [agent.state :as state]
             [agent.value :as value]
             [babashka.fs :as fs]
@@ -304,7 +305,13 @@
                                 (sort (filter #(str/starts-with? % (str name ":"))
                                               (keys found)))))
                         agents))
-            rows (mapv #(row % (get found %) now) pool-keys)
+            off (disabled/entries (state/tool-bin-dir))
+            rows (mapv (fn [name]
+                         (let [pool (first (str/split name #":" 2))]
+                           (if (disabled/pool-disabled? off pool)
+                             (pool-row name "disabled" "off" (str "switched off; ask --enable " pool) [])
+                             (row name (get found name) now))))
+                       pool-keys)
             base-rows (filterv #(not (str/includes? (get % "name") ":")) rows)
             economy-path (state/economy-path env)
             pref (if (fs/exists? economy-path)

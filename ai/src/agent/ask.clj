@@ -1,6 +1,7 @@
 (ns agent.ask
   "Delegate to a child agent in Herdr core (hc)."
   (:require [agent.acceptance :as acceptance]
+            [agent.disabled :as disabled]
             [agent.gate-io :as gate-io]
             [agent.proc :as proc]
             [agent.quota :as quota]
@@ -19,7 +20,7 @@
            [java.security SecureRandom]
            [java.util HexFormat]))
 
-(declare run-cli context require-cli-args dispatch-cli system-env
+(declare print-disabled run-cli context require-cli-args dispatch-cli system-env
          reported-marker move-replace! close-later save-handoff-report refresh-quota
          active-run reap-terminals unique-terminal record-gone! reap-idle!
          is-active-task mono-seconds random-hex linux-platform?)
@@ -46,7 +47,9 @@
        "  ask --verify <spec.json> [dir]   run the spec's accept[] commands\n"
        "  ask --for <child> review ...      a review child grades <child> (its report starts \"VERDICT pass|partial|fail\")\n"
        "  ask --grade <child> pass|partial|fail [why...]   record your own verdict on a child's work\n"
-       "  ask --stats [--detail]            reports, duration and accept[] results per model\n"
+       "  ask --stats [--detail] [--days N] reports, duration and accept[] results per model\n"
+       "  ask --disable|--enable <id>      switch an agent, provider (copilot), provider/model or agent:model off or on\n"
+       "  ask --disabled                   list what is switched off\n"
        "\n"
        "Roles are listed in agents/roles.json; the first candidate with quota wins.\n"
        "A child belongs to the terminal and git project that started it, ends with its\n"
@@ -183,7 +186,8 @@
                                   (parse-float (get env "ASK_ACCEPT_S"))))]
                       [a-s accept-out acceptance]))
                   stripped (trim-whitespace text)
-                  text (str accept-out (if (empty? stripped) "finished" stripped))
+                  text (verify/without-sibling-edits
+                        ctx name (str accept-out (if (empty? stripped) "finished" stripped)))
                   found (re-find #"^CHECKS (\d+)/(\d+)" text)
                   checks-kvs (if found
                                ["checks" [(parse-long (nth found 1))
@@ -479,6 +483,9 @@
         args (if (some #{"--detail"} args) filtered (cons "--summary" filtered))]
     (exec-inherit ctx (str (fs/path (:bin-dir ctx) "agent-analytics")) args)))
 
+(defn- print-disabled [entries]
+  (println (if (seq entries) (str "disabled: " (str/join ", " entries)) "nothing disabled")))
+
 (defn- require-cli-args [args minimum]
   (when (< (count args) minimum) (spec/die doc-text 2)))
 
@@ -496,6 +503,10 @@
                     (spec/log ctx "grade" arg1 (str/join " " (drop 2 args)) "grade" arg2 "by" "orchestrator")
                     0)
       "--stats" (stats-cli ctx args)
+      ("--disable" "--enable") (do (require-cli-args args 1)
+                                   (print-disabled (disabled/set-disabled! (:bin-dir ctx) arg1 (= flag "--disable")))
+                                   0)
+      "--disabled" (do (print-disabled (disabled/entries (:bin-dir ctx))) 0)
       "--ls" (list-children ctx)
       "--wait" (wait-cli ctx arg1)
       "--done" (do (require-cli-args args 1)
