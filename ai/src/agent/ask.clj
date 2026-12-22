@@ -202,8 +202,8 @@
                   parent-info (spawn/terminal ctx (get own-info "parent"))
                   delivered (if (some? parent-info)
                               (zero? (:exit (spec/run ctx [(:hc ctx) "send"
-                                                          (get own-info "parent")
-                                                          (str "REPORT(" name "): " message)])))
+                                                           (get own-info "parent")
+                                                           (str "REPORT(" name "): " message)])))
                               false)
                   saved (if-not delivered
                           (let [p (save-handoff-report ctx name text)]

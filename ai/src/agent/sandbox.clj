@@ -142,15 +142,15 @@
     ;; NIO does not expose O_NONBLOCK. Check the opened descriptor, not the path.
     (let [{:keys [exit out]}
           (proc/run-process {:cmd ["perl" "-MFcntl=O_RDONLY,O_NOFOLLOW,O_NONBLOCK" "-e"
-                                "sysopen(my $fh, $ARGV[0], O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
+                                   "sysopen(my $fh, $ARGV[0], O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
                                  -f $fh or exit 1;
                                  binmode($fh, ':raw') and binmode(STDOUT, ':raw') or exit 1;
                                  my $n = read($fh, my $packet, 100001);
                                  exit 1 unless defined($n) && $n <= 100000;
                                  print $packet or exit 1;"
-                                "--" (str path)]
-                          :in :closed :out :bytes :err :discard}
-                         nil)]
+                                   "--" (str path)]
+                             :in :closed :out :bytes :err :discard}
+                            nil)]
       (when (zero? exit) out))
     (catch IOException _ nil)))
 

@@ -15,7 +15,7 @@
     (is (= ["/bin/agent" "--model" "gpt-oss-120b-medium" "-i" "task"]
            (spawn/agent-argv ctx "agy" "gpt-oss" "" "task")))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"blocked"
-          (spawn/agent-argv ctx "omp" "beam-free" "" "task")))))
+                          (spawn/agent-argv ctx "omp" "beam-free" "" "task")))))
 
 (deftest pick-role-and-explicit-target
   (fs/with-temp-dir [root {}]
@@ -30,7 +30,7 @@
       (is (= ["implement" "claude" "sonnet"] (spawn/pick ctx "implement" {"claude" "ok"})))
       (is (= ["claude" "claude" "sonnet"] (spawn/pick ctx "claude:sonnet" {})))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no candidate"
-            (spawn/pick ctx "implement" {"claude" "out"}))))))
+                            (spawn/pick ctx "implement" {"claude" "out"}))))))
 
 (defn- write-text! [path content]
   (fs/create-dirs (fs/parent path))

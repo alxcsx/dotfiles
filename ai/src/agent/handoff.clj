@@ -79,8 +79,8 @@
           :let [last-line (let [idx (.lastIndexOf ^String text "\n")]
                             (if (neg? idx) text (subs text (inc idx))))
                 [scope scope-depth] (folder-scope (if (str/starts-with? last-line "Folder: ")
-                                                   (subs last-line 8)
-                                                   (:base note)))
+                                                    (subs last-line 8)
+                                                    (:base note)))
                 depth (if (or (= folder scope) (str/starts-with? folder (str scope "/")))
                         scope-depth
                         0)]]

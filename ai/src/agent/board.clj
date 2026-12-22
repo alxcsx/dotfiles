@@ -79,7 +79,7 @@
 
 (defn usage [ctx]
   (state/parse-json (output ctx [(str (fs/path (:bin-dir ctx) "agent-quota")) "--json"])
-                   (state/omap "rows" [] "economy" "unknown")))
+                    (state/omap "rows" [] "economy" "unknown")))
 
 (defn terminals [ctx]
   (let [result (state/parse-json (output ctx [(:hc ctx) "ls" "--json"]) {})

@@ -52,8 +52,8 @@
 (defn- execute! [{:keys [verbose repo] :as ctx} {:keys [cmd backup interactive] action :fn}]
   (let [quiet? (not (or interactive verbose)), verbose? (and verbose (not interactive))]
     (when-let [target (cond
-                       (string? backup) backup
-                       backup (if (= "git" (first cmd)) (get cmd 2) (peek cmd)))]
+                        (string? backup) backup
+                        backup (if (= "git" (first cmd)) (get cmd 2) (peek cmd)))]
       (backup! ctx target))
     (when verbose? (ui/line! "\t" (ui/paint ctx :yellow "--- Verbose Output ---")))
     (try
