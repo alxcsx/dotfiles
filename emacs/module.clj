@@ -65,11 +65,7 @@
       :unless (let [cache (data "applications" "mimeinfo.cache")]
                 (and (fs/regular-file? cache)
                      (str/includes? (slurp (str cache)) "emacs-dired.desktop")))
-      (sh "update-desktop-database" (data "applications")))
-    (step "Set Emacs Dired as default directory handler"
-      :when (which "xdg-mime")
-      :unless (= "emacs-dired.desktop" (out "xdg-mime" "query" "default" "inode/directory"))
-      (sh "xdg-mime" "default" "emacs-dired.desktop" "inode/directory")))
+      (sh "update-desktop-database" (data "applications"))))
   (on :macos
     (step "Allow emacs through MacOs quarantine"
       :when (when-let [app (emacs-app-path)]

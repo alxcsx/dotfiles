@@ -45,7 +45,8 @@
                "Link mpv.conf" "Build Hyprland config" "Reload Hyprland config"
                "Seed Noctalia settings for janga" "Remove stale links"
                "Disable the old noctalia-sync.path watcher" "Link locale.conf" "Link XCompose"
-               "Set mpv as default video player" "Reload systemd user units"]]
+               "Set mpv as default video player"
+               "Set Nemo as default directory handler" "Reload systemd user units"]]
              ["derby" "arch_server"
               ["Install packages: tailscale openssh tmux yazi btop micro" "Enable tailscaled"
                "Sync or authenticate Tailscale" "Enable sshd" "Install logind server power config"
