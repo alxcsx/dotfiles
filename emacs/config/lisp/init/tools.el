@@ -97,6 +97,34 @@
   (compilation-scroll-output t)
   (compilation-ask-about-save nil))
 
+;; Show the current file in the system file manager (Nemo, Finder, ...)
+(defun my/reveal-in-file-manager ()
+  "Select the Dired entry at point, or this buffer's file, in the file manager.
+Without a file, open the current folder."
+  (interactive)
+  (let* ((file (if (derived-mode-p 'dired-mode)
+                   (dired-get-filename nil t)
+                 buffer-file-name))
+         (path (expand-file-name (or file default-directory))))
+    (when (file-remote-p path)
+      (user-error "Remote files cannot be shown in the file manager"))
+    (if (eq system-type 'darwin)
+        (apply #'call-process "open" nil 0 nil
+               (if file (list "-R" path) (list path)))
+      (my/file-manager-show (if file "ShowItems" "ShowFolders") path))))
+
+(keymap-global-set "C-c E" #'my/reveal-in-file-manager)
+
+(defun my/file-manager-show (method path)
+  "Call METHOD for PATH on the desktop's file manager over D-Bus."
+  (require 'dbus)
+  (require 'url-util)
+  (dbus-call-method-asynchronously
+   :session "org.freedesktop.FileManager1" "/org/freedesktop/FileManager1"
+   "org.freedesktop.FileManager1" method nil
+   (list :array (concat "file://" (url-hexify-string path url-path-allowed-chars)))
+   ""))
+
 (defun my/dirvish-open-at-point ()
   "Open entry at point using `my/dirvish-open-entry'."
   (interactive)

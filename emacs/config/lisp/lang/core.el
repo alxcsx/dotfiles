@@ -24,6 +24,8 @@
 
 (use-package eglot
   :ensure nil
+  :init
+  (advice-add 'eglot-ensure :before-until #'my/eglot-skip-network-mount-p)
   :custom
   (eglot-autoshutdown t)
   (eglot-sync-connect 0)
@@ -43,6 +45,13 @@
                       :inherit 'shadow
                       :height 0.85
                       :slant 'italic))
+
+(defun my/eglot-skip-network-mount-p ()
+  "Non-nil when the buffer lives under ~/mnt (sshfs mounts from mntssh).
+Eglot watches every project folder synchronously, which freezes Emacs there.
+`M-x eglot' still starts a server on demand."
+  (string-prefix-p (expand-file-name "~/mnt/")
+                   (expand-file-name (or buffer-file-truename default-directory))))
 
 (use-package eldoc-box
   :hook (eglot-managed-mode . eldoc-box-hover-mode)
