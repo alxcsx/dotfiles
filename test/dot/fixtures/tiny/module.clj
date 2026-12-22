@@ -5,5 +5,5 @@
                              :packages []})
 
 (install
- (step "Write a fixture marker"
-       (spit (str (here "marker")) "ran\n")))
+  (step "Write a fixture marker"
+    (spit (str (here "marker")) "ran\n")))
