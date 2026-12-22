@@ -46,6 +46,8 @@
   (mise "lua")
   (mise "lua-language-server")
   (mise "babashka")
+  ;; Desktop apps (Herdr GUI mods) start without mise's PATH; `env bb` must still resolve.
+  (link (data "mise" "installs" "babashka" "latest" "bb") :to (bin "bb"))
   (mise "clj-kondo")
   (mise "github:weavejester/cljfmt")
   (mise "github:clojure-lsp/clojure-lsp")
