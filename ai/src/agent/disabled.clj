@@ -1,13 +1,14 @@
 (ns agent.disabled
   "Models, providers and agents switched off by hand (agents/disabled.json)."
-  (:require [agent.spec :as spec]
+  (:require [agent.omp-sync :as omp-sync]
+            [agent.spec :as spec]
             [agent.state :as state]
             [agent.value :as value]
             [babashka.fs :as fs]
             [clj-yaml.core :as yaml]
             [clojure.string :as str]))
 
-(declare tool-file omp-config canonical known? sync-omp!)
+(declare tool-file omp-config canonical known? sync!)
 
 (def agents ["omp" "claude" "agy" "opencode"])
 (def ^:private pool-providers
@@ -38,7 +39,7 @@
     (when-not (or (known? bin-dir id) (some #{id} current))
       (spec/die (str "unknown model or provider '" id "' (use an agent, an omp provider, provider/model or agent:model)")))
     (spit (tool-file bin-dir "agents" "disabled.json") (str (state/json-pretty updated) "\n"))
-    (sync-omp! bin-dir updated)
+    (sync! bin-dir)
     updated))
 
 (defn omp-default
@@ -54,20 +55,21 @@
              first)
         "")))
 
-(defn- sync-omp!
-  "Mirror disabled providers into omp's config, keeping the rest of the file as is."
-  [bin-dir entries]
+(defn sync!
+  "Rewrite omp's config from roles.json and the disabled list."
+  [bin-dir]
   (let [path (tool-file bin-dir "omp" "config.yml")]
     (when (fs/exists? path)
-      (let [providers (remove #(or (some #{%} agents) (re-find #"[/:]" %)) entries)
-            block (if (seq providers)
-                    (str "disabledProviders:\n" (str/join (map #(str "  - " % "\n") providers)))
-                    "disabledProviders: []\n")
-            config (slurp path)
-            existing #"(?m)^disabledProviders:.*\n(?:[ ]*- .*\n)*"]
-        (spit path (if (re-find existing config)
-                     (str/replace-first config existing (str/re-quote-replacement block))
-                     (str (str/trimr config) "\n" block)))))))
+      (let [off (entries bin-dir)
+            ;; "omp" switches off delegation, not omp's own models.
+            model-off (remove #{"omp"} off)
+            providers (remove #(or (some #{%} agents) (re-find #"[/:]" %)) off)
+            text (slurp path)]
+        (spit path (omp-sync/render text
+                                    (yaml/parse-string text)
+                                    (state/parse-json! (slurp (tool-file bin-dir "agents" "roles.json")))
+                                    providers
+                                    #(not (disabled? model-off "omp" %))))))))
 
 (defn- known? [bin-dir id]
   (or (some #{id} agents)

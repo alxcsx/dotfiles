@@ -1,13 +1,13 @@
 modelRoles:
   plan: openai-codex/gpt-6.2-sol:high
   advisor: openai-codex/gpt-6.2-sol:high
-  task: github-copilot/mai-code-2-flash:auto
+  task: opencode-go/deepseek-v4.1-flash:auto
   smol: llamacpp/local-code:high
-  commit: github-copilot/mai-code-2-flash:low
-  default: github-copilot/mai-code-2
+  commit: llamacpp/local-fast:low
+  default: opencode-go/deepseek-v4.1-flash
   judge: opencode-go/jev-1.13-free
   slow: openai-codex/gpt-6.2-sol:auto
-  vision: llamacpp/local-code
+  vision: openai-codex/gpt-6.2-sol
 defaultThinkingLevel: auto
 enabledProviders:
   - opencode-go
@@ -34,21 +34,24 @@ retry:
       - openrouter/perplexity/pplx-decider-flash-v1.3:free
     plan:
       - opencode-go/deepseek-v4-pro:high
-      - github-copilot/mai-code-2:high
     advisor:
       - opencode-go/deepseek-v4-pro:high
-      - github-copilot/mai-code-2:high
     task:
-      - openai-codex/gpt-6.2-sol:medium
-      - opencode-go/deepseek-v4.1-flash:max
+      - openai-codex/gpt-6.2-sol:auto
+      - openai-codex/gpt-6.1-terra:auto
     default:
-      - github-copilot/mai-code-2-flash:high
-      - opencode-go/deepseek-v4.1-flash:max
+      - openai-codex/gpt-6.2-sol
+      - openai-codex/gpt-6.1-terra
     commit:
       - opencode-go/deepseek-v4.1-flash:low
+      - openai-codex/gpt-6.2-sol:low
+      - openai-codex/gpt-6.1-terra:low
     smol:
-      - github-copilot/mai-code-2-flash:low
-      - opencode-go/deepseek-v4.1-flash:low
+      - opencode-go/deepseek-v4.1-flash:high
+      - openai-codex/gpt-6.2-sol:high
+      - openai-codex/gpt-6.1-terra:high
+    slow:
+      - opencode-go/deepseek-v4-pro:auto
 symbolPreset: nerd
 composer:
   shape: band
