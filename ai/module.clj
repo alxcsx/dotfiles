@@ -248,6 +248,8 @@
    "mods/agents-strip/main.js"
    "mods/machine-stats/mod.json"
    "mods/machine-stats/main.js"
+   ;; Herdr rejects a link.js that is itself a link out of its folder.
+   "mods/open-in-emacs"
    "themes/gruber-darker.json"
    "layouts/agents.json"])
 

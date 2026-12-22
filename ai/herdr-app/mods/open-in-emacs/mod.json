@@ -1,0 +1,5 @@
+{
+  "place": "none",
+  "title": "Open file links in Emacs",
+  "link_handlers": [{ "kind": "file", "pattern": "." }]
+}

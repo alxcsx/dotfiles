@@ -1,5 +1,6 @@
 {
   "id": "root",
+  "link_handlers": ["open-in-emacs"],
   "type": "row",
   "options": {
     "pane_gaps": {
