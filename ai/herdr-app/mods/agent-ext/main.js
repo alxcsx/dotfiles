@@ -10,8 +10,6 @@ const HARNESSES = ["all", "omp", "claude", "agy"];
 const LAYOUT = {
   controlHeight: 24,
   controlPadding: 8,
-  controlRadius: 4,
-  pillRadius: 12,
   switchWidth: 56,
   headerHeight: 40,
   headerPadding: 12,
@@ -20,7 +18,6 @@ const LAYOUT = {
   rowGap: 8,
   itemGap: 4,
   footerPadding: 8,
-  radius: 8,
 };
 const TYPE = {
   control: 12,
@@ -91,7 +88,6 @@ export default class AgentExt extends View {
       .when(pill, (element) => element.w(LAYOUT.switchWidth))
       .items_center()
       .justify_center()
-      .rounded(pill ? LAYOUT.pillRadius : LAYOUT.controlRadius)
       .border_1()
       .border_color(active ? t.solid : t.border)
       .bg(active ? t.solid : t.raised)
@@ -140,7 +136,6 @@ export default class AgentExt extends View {
       .flex_none()
       .items_center()
       .justify_center()
-      .rounded_full()
       .bg(t.background)
       .text_size(TYPE.meta)
       .text_color(t.dim)
@@ -168,7 +163,6 @@ export default class AgentExt extends View {
       .p(LAYOUT.rowPadding)
       .gap(LAYOUT.rowGap)
       .items_center()
-      .rounded(LAYOUT.radius)
       .border_1()
       .border_color(t.border)
       .bg(t.raised)
@@ -287,7 +281,6 @@ export default class AgentExt extends View {
       .size_full()
       .min_h(0)
       .overflow_hidden()
-      .rounded(LAYOUT.radius)
       .border_1()
       .border_color(t.border)
       .bg(t.background)

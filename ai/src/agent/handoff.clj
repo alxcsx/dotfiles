@@ -52,13 +52,14 @@
               []))))
       bases))))
 
+(defn note-title [note]
+  (let [first (text/trim-whitespace (String. (first-line-bytes (:body note)) StandardCharsets/UTF_8))]
+    (if (str/starts-with? first "# ")
+      (text/slice-code-points first 2 102)
+      (stem (path-name (:path note))))))
+
 (defn note-label [note cwd]
-  (let [path (:path note)
-        first (text/trim-whitespace (String. (first-line-bytes (:body note)) StandardCharsets/UTF_8))
-        title (if (str/starts-with? first "# ")
-                (text/slice-code-points first 2 102)
-                (stem (path-name path)))]
-    (str (relpath path cwd) " — " title)))
+  (str (relpath (:path note) cwd) " — " (note-title note)))
 
 (defn note-summary [note cwd]
   (let [date (format-marked-date (:marked note))

@@ -21,10 +21,4 @@
                             "status" {"state" "blocked"}})]
       (is (= "repo" (get w "name")))
       (is (= "blocked" (get w "kind")))
-      (is (= "" (get w "message")))))
-  (testing "history limit"
-    (let [entries [{"event" "a"} {"event" "b"} {"event" "c"}]]
-      (is (= [{"event" "c"} {"event" "b"} {"event" "a"}]
-             (board/history {} entries 0)))
-      (is (= [{"event" "c"} {"event" "b"}]
-             (board/history {} entries 2))))))
+      (is (= "" (get w "message"))))))

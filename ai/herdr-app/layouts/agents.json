@@ -44,12 +44,7 @@
                   "color": "border"
                 },
                 "corners": {
-                  "radii": [
-                    11,
-                    11,
-                    11,
-                    11
-                  ],
+                  "radii": [0, 0, 0, 0],
                   "outside": "chrome"
                 }
               }
@@ -58,12 +53,7 @@
           "panel": {
             "background": "background",
             "corners": {
-              "radii": [
-                11,
-                11,
-                11,
-                11
-              ],
+              "radii": [0, 0, 0, 0],
               "outside": "chrome"
             },
             "padding": 0
@@ -90,12 +80,7 @@
                   "color": "border"
                 },
                 "corners": {
-                  "radii": [
-                    11,
-                    11,
-                    11,
-                    11
-                  ],
+                  "radii": [0, 0, 0, 0],
                   "outside": "chrome"
                 }
               }
@@ -104,12 +89,7 @@
           "panel": {
             "background": "background",
             "corners": {
-              "radii": [
-                11,
-                11,
-                11,
-                11
-              ],
+              "radii": [0, 0, 0, 0],
               "outside": "chrome"
             },
             "padding": 0
@@ -136,12 +116,7 @@
                   "color": "border"
                 },
                 "corners": {
-                  "radii": [
-                    11,
-                    11,
-                    11,
-                    11
-                  ],
+                  "radii": [0, 0, 0, 0],
                   "outside": "chrome"
                 }
               }
@@ -150,12 +125,7 @@
           "panel": {
             "background": "background",
             "corners": {
-              "radii": [
-                11,
-                11,
-                11,
-                11
-              ],
+              "radii": [0, 0, 0, 0],
               "outside": "chrome"
             },
             "padding": 0
@@ -246,7 +216,7 @@
           },
           "window_drag": true,
           "content": {
-            "mod": "sheet-side",
+            "mod": "sharp-side",
             "props": {
               "part": "top"
             }
@@ -256,10 +226,20 @@
           "id": "machine-stats",
           "type": "block",
           "size": {
-            "px": 36
+            "px": 38
           },
           "content": {
             "mod": "machine-stats"
+          }
+        },
+        {
+          "id": "agent-usage",
+          "type": "block",
+          "size": {
+            "px": 88
+          },
+          "content": {
+            "mod": "agent-usage"
           }
         },
         {
@@ -280,7 +260,7 @@
               },
               "min": 90,
               "content": {
-                "mod": "sheet-side",
+                "mod": "sharp-side",
                 "props": {
                   "part": "spaces"
                 }
@@ -294,7 +274,7 @@
               },
               "min": 90,
               "content": {
-                "mod": "sheet-side",
+                "mod": "sharp-side",
                 "props": {
                   "part": "agents"
                 }
@@ -309,7 +289,7 @@
             "px": 32
           },
           "content": {
-            "mod": "sheet-side",
+            "mod": "sharp-side",
             "props": {
               "part": "foot"
             }
@@ -352,12 +332,7 @@
               "type": "row",
               "background": "background",
               "corners": {
-                "radii": [
-                  11,
-                  11,
-                  11,
-                  11
-                ],
+                "radii": [0, 0, 0, 0],
                 "outside": "chrome"
               },
               "children": [
@@ -400,7 +375,7 @@
                           "lone": true,
                           "header": {
                             "content": {
-                              "mod": "sheet-pane"
+                              "mod": "sharp-pane"
                             },
                             "program_background": true,
                             "height": 32
@@ -474,24 +449,8 @@
                 "width": 1,
                 "color": "border"
               }
-            },
-            {
-              "id": "sheet-right-margin",
-              "type": "row",
-              "size": {
-                "px": 8
-              },
-              "children": []
             }
           ]
-        },
-        {
-          "id": "work-bottom",
-          "type": "row",
-          "size": {
-            "px": 8
-          },
-          "children": []
         }
       ]
     }

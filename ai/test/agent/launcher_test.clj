@@ -7,7 +7,7 @@
 
 (deftest launchers-load-outside-the-repo
   (fs/with-temp-dir [dir {}]
-    (doseq [tool ["agent-quota" "agent-analytics" "ask"]]
+    (doseq [tool ["agent-quota" "agent-analytics" "agent-board" "ask"]]
       (testing tool
         (let [{:keys [err]} (proc/shell {:dir (str dir) :out :string :err :string :in "" :continue true}
                                         (str (fs/absolutize (fs/path "ai" "bin" tool))) "--help")]

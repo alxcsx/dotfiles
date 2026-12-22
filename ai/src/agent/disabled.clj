@@ -25,7 +25,8 @@
 (defn disabled? [entries agent model]
   (let [model (or model "")
         provider (when (str/includes? model "/") (first (str/split model #"/" 2)))]
-    (boolean (some #{agent model provider (str agent ":" model)} entries))))
+    ;; Not a set literal: provider and agent can be equal (opencode:opencode/x).
+    (boolean (some (set [agent model provider (str agent ":" model)]) entries))))
 
 (defn pool-disabled? [entries pool]
   (boolean (some #{(get pool-providers pool pool)} entries)))

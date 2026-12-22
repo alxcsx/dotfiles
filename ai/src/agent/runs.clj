@@ -197,7 +197,17 @@
       (or model agent ""))))
 
 (defn runs [entries live]
-  (let [modern (modern-rows entries)
+  (let [grades (into {} (for [entry entries
+                              :when (and (= (get entry "event") "grade")
+                                         (string? (get entry "grade"))
+                                         (nil? (run-id entry)))]
+                          [(entry-name entry) (get entry "grade")]))
+        ;; `ask --grade` knows only the child's name, not its run id.
+        modern (reduce-kv (fn [rows rid row]
+                            (assoc rows rid (if (nil? (get row "grade"))
+                                              (assoc row "grade" (get grades (get row "name")))
+                                              row)))
+                          (state/omap) (modern-rows entries))
         live-ids (atom #{})
         live-names (atom #{})]
     (doseq [terminal live]
@@ -262,7 +272,8 @@
                             (for [[rid row] modern
                                   :when (not (contains? @live-ids rid))]
                               row)
-                            (vals name-only)))
+                            ;; Gate and grade events alone are not a delegation.
+                            (filter #(get % "task") (vals name-only))))
           sorted (sort-by #(get % "_sort" -1)
                           (fn [a b] (compare b a))
                           historical)
