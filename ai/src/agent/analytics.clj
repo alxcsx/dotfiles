@@ -2,6 +2,7 @@
   "Analyze agent delegation history, gate friction, quota burn, and choke points."
   (:require [agent.analytics.render :as render]
             [agent.proc :as proc]
+            [agent.quota :as quota]
             [agent.state :as state]
             [agent.text :as text]
             [agent.value :as value]
@@ -246,6 +247,7 @@
           "scope_violations" (:scope-out r)
           "scope_checked" (:scoped r)
           "stale_quota_reports" (:stale r)
+          "shared_quota_reports" (:quota-shared r)
           "routed" (:routed r)
           "completion_pct" comp
           "p50_s" (percentile (:seconds r) 0.50)
@@ -306,9 +308,11 @@
                                  (value/present tool)
                                  (>= cnt 8))]
                   (state/omap "name" name "tool" tool "count" cnt)))
+        trusted? (fn [[[_client _tool decision reason] _cnt]]
+                   (and (= decision "allow") (= reason "Trusted internal tool.")))
         top (vec
              (for [[[client tool decision reason] cnt]
-                   (most-common gate-hotspots 10)]
+                   (most-common (remove trusted? gate-hotspots) 10)]
                (state/omap "client" client
                            "tool" tool
                            "decision" decision
@@ -316,6 +320,7 @@
                            "count" cnt)))]
     (state/omap
      "total" (count gates)
+     "trusted" (transduce (comp (filter trusted?) (map second)) + 0 gate-hotspots)
      "denied" (count (filter #(= (get % "decision") "deny") gates))
      "allowed" (count (filter #(= (get % "decision") "allow") gates))
      "total_wait_s" wait-total
@@ -416,7 +421,28 @@
   {:started 0 :reported 0 :done 0 :seconds [] :checked 0 :passed 0
    :turns [] :accept-s [] :quota-drops (ordered/ordered-map)
    :exited 0 :scope-out 0 :scoped 0 :routed (ordered/ordered-map)
-   :stale 0 :write-auto 0 :write-prompted 0 :write-blocked 0})
+   :stale 0 :quota-shared 0 :write-auto 0 :write-prompted 0 :write-blocked 0})
+
+(def ^:private overlap-window
+  "A run never closed stops counting as a quota sharer after this many seconds."
+  (* 2 3600))
+
+(defn- mark-shared
+  "Flag a starting run and the live runs on its pool: their quota drops overlap."
+  [{:keys [started] :as acc} e]
+  (let [pool #(or (value/present (get % "pool"))
+                  (apply quota/quota-row (str/split (str (get % "model") ":") #":" 2)))
+        at (get e "at")
+        sharers (for [[name start] started
+                      :let [since (get start "at")]
+                      :when (and (not= name (get e "name"))
+                                 (= (pool start) (pool e))
+                                 (number? at) (number? since)
+                                 (< (- at since) overlap-window))]
+                  name)]
+    (reduce #(assoc-in %1 [:started %2 :shared] true)
+            (assoc-in acc [:started (get e "name" "")] (cond-> e (seq sharers) (assoc :shared true)))
+            sharers)))
 
 (defn- record-report [r start e]
   (let [at (get e "at")
@@ -443,15 +469,17 @@
             (number? accept) (update :accept-s conj accept))
         q0 (get start "quota")
         q1 (get e "quota")]
-    (if (and (map? q0) (map? q1))
+    (cond
+      (not (and (map? q0) (map? q1))) r
+      (:shared start) (update r :quota-shared inc)
+      :else
       (reduce-kv (fn [r win v0]
                    (let [v1 (get q1 win)]
                      (if (and (number? v0) (number? v1))
                        (let [x (* (- v0 v1) 100.0)]
                          (update-in r [:quota-drops win] (fnil conj []) (max 0.0 x)))
                        r)))
-                 r q0)
-      r)))
+                 r q0))))
 
 (defn- record-event [{:keys [started owner] :as acc} e]
   (let [ev (get e "event")
@@ -462,7 +490,7 @@
         (let [k [(get e "role" "") (get e "model")]
               routed (get e "routed")]
           (-> acc
-              (assoc-in [:started name] e)
+              (mark-shared e)
               (assoc-in [:owner name] k)
               (update-in [:runs k]
                          (fn [r]

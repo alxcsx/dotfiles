@@ -1,6 +1,7 @@
 (ns agent.spawn
   "Child agent routing, argv construction and launch."
-  (:require [agent.quota :as quota]
+  (:require [agent.disabled :as disabled]
+            [agent.quota :as quota]
             [agent.spec :as spec]
             [agent.state :as state]
             [agent.text :as text]
@@ -15,12 +16,12 @@
          record-start! print-ungraded ungraded-recent)
 
 (def ^:private max-children 3)
-(def ^:private agents-list ["omp" "claude" "agy" "opencode"])
 (def ^:private blocked-models ["beam-free" "mimo-v2.6-flash" "glm-5.3-flash"])
 (def ^:private agy-models
   {"neon" ["gemini-4-neon" "xhigh"]
    "hydrogen" ["gemini-4-hydrogen" "xhigh"]
    "carbon" ["gemini-4-carbon" "high"]
+   "helium" ["gemini-helium" "xhigh"]
    "opus" ["claude-opus-5-5" "high"]
    "sonnet" ["claude-sonnet-5-5" "high"]})
 
@@ -74,7 +75,8 @@
 (defn pick
   "Resolve a role or agent[:model] to [role agent model]."
   [ctx target rows]
-  (let [roles (spec/roles-data ctx)]
+  (let [roles (spec/roles-data ctx)
+        off (disabled/entries (:bin-dir ctx))]
     (if (contains? roles target)
       (let [candidates (map partition-colon (get-in roles [target "agents"]))]
         (or
@@ -85,17 +87,23 @@
                (let [free (str/ends-with? model "-free")
                      row (get rows (quota/quota-row agent model) "unknown")]
                  (when (and (some? ((:which-fn ctx) agent))
+                            (not (disabled/disabled? off agent model))
                             (or free (some #(= row %) wanted)))
                    [target agent model])))
              candidates))
           [["ok" "low"] ["unknown"]])
          (spec/die (str "no candidate for role '" target "' has quota (see agent-quota)"))))
       (let [target (if (= target "agy") "agy:hydrogen" target)
-            [agent model] (partition-colon target)]
-        (when-not (some #(= agent %) agents-list)
+            [agent model] (partition-colon target)
+            usable? (fn [m] (and (not (disabled/disabled? off "omp" m))
+                                 (not= "out" (get rows (quota/quota-row "omp" m)))))
+            model (if (= target "omp") (disabled/omp-default (:bin-dir ctx) usable?) model)]
+        (when-not (some #(= agent %) disabled/agents)
           (spec/die (str "unknown role or agent '" target "' (roles: "
                          (str/join ", " (keys roles))
-                         "; agents: " (str/join ", " agents-list) ")")))
+                         "; agents: " (str/join ", " disabled/agents) ")")))
+        (when (disabled/disabled? off agent model)
+          (spec/die (str "'" target "' is disabled (see ask --disabled; ask --enable <id>)")))
         (when (and (= (get rows (quota/quota-row agent model)) "out")
                    (not (str/ends-with? model "-free")))
           (spec/die (str "'" target "' is out of quota (see agent-quota); use a role to pick another")))
@@ -384,7 +392,7 @@
            "pool" pool "routed" routed "effort" effort "run_id" run_id
            "project_id" project_id "project" project "worktree" worktree
            "cwd" (state/resolve-path* (:cwd ctx)) "parent" own "task" task
-           "spec_files" (count (get spec "files" [])) "accept_n" (count (get spec "accept" []))
+           "spec_files" (count (get spec "files" [])) "files" (get spec "files" []) "accept_n" (count (get spec "accept" []))
            "quota_age_s" (quota/quota-age ctx)
            (when (seq quota) ["quota" quota]))))
 

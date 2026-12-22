@@ -37,7 +37,7 @@
     "when": "Small, well-scoped code edit, docstring, or single-function test where local reasoning is enough.",
     "agents": [
       "opencode:opencode/deepseek-v4.1-flash-free",
-      "omp:opencode-go/hy4-flash-free",
+      "opencode:opencode/hy4-flash-free",
       "omp:llamacpp/local-code",
       "omp:github-copilot/mai-code-2-flash"
     ],
@@ -49,7 +49,7 @@
     "when": "Trivial single-file work: list files, look something up, rename, fix a typo, summarize a short text. Never features or multi-file changes.",
     "agents": [
       "opencode:opencode/deepseek-v4.1-flash-free",
-      "omp:opencode-go/hy4-flash-free",
+      "opencode:opencode/hy4-flash-free",
       "agy:hydrogen",
       "omp:llamacpp/local-fast",
       "omp:github-copilot/mai-code-2-flash"

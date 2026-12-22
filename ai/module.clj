@@ -40,6 +40,7 @@
         codex-home (or (not-empty (os/env (ctx) "CODEX_HOME"))
                        (str (home ".codex")))
         copilot-dir (data "copilot")
+        disabled (set (json/parse-string (slurp (str (here "agents" "disabled.json")))))
         agents-md (here "agents" "AGENTS.md")
         opencode-src (home ".opencode" "bin" "opencode")
         opencode-dest (bin "opencode")]
@@ -156,7 +157,7 @@
        (sh "omp" "login" "openai-codex"))
      (step "Log in to github-copilot (omp)"
        :interactive true
-       :when (and (tty?) (not (omp-has-account? "github-copilot")))
+       :when (and (tty?) (not (disabled "github-copilot")) (not (omp-has-account? "github-copilot")))
        (sh "omp" "login" "github-copilot"))]))
 
 (defn- read-json-map [path]

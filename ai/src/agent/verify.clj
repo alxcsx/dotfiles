@@ -14,7 +14,7 @@
            [java.security DigestInputStream MessageDigest]
            [java.util HexFormat]))
 
-(declare snapshot-digest)
+(declare snapshot-digest sibling-edit?)
 
 (defn scope-snapshot
   "Fingerprint out-of-scope changes in the index and worktree."
@@ -59,8 +59,25 @@
                                       (into (set (keys before-map)) (keys after-map))))
                 outside (str/join ", " (map (fn [p] (if (text/printable-text? p) p (text/value-repr p))) changed))]
             (if (seq changed)
-              (str "SCOPE: outside files[]: " (text/slice-code-points outside 0 200) "\n")
+              (str "SCOPE: outside files[]: " (text/slice-code-points outside 0 1000) "\n")
               "SCOPE ok\n")))))))
+
+(defn without-sibling-edits
+  "Drop files that runs sharing the worktree account for from a report's SCOPE line.
+  Runs outside the sandbox, where the shared history is readable."
+  [ctx name report]
+  (if-let [[line listed] (re-find #"(?m)^SCOPE: outside files\[\]: (.*)$" report)]
+    (let [events (state/read-journal (state/history-path (:env ctx)))
+          files (str/split listed #", ")
+          {siblings true own false} (group-by #(sibling-edit? events name %) files)]
+      (if (seq siblings)
+        (str/replace-first
+         report line
+         (str/re-quote-replacement
+          (str (if (seq own) (str "SCOPE: outside files[]: " (str/join ", " own)) "SCOPE ok")
+               "\nSIBLING edits ignored: " (count siblings))))
+        report))
+    report))
 
 (defn run-accept
   "Run commands under one shared deadline. Return the summary fields and structured :acceptance results."
@@ -177,6 +194,31 @@
               "acceptance" acceptance
               "timed_out" timed)
     (if (or (seq failed) (seq skipped) (seq timed)) 1 0)))
+
+(defn- sibling-edit?
+  "True when another run on this worktree, alive since `name` started, wrote or owns `file`."
+  [events name file]
+  (let [named? #(= name (get % "name"))
+        start (last (filter #(and (named? %) (= "start" (get % "event"))) events))
+        root (get start "worktree")
+        since (get start "at")]
+    (boolean
+     (when (and root since)
+       (let [path (str (fs/path root file))
+             wrote? #(and (= "write_gate" (get % "event"))
+                          (= path (get % "path"))
+                          (not= "blocked" (get % "action"))
+                          (>= (get % "at" 0) since))
+             ended (into {} (keep #(when (#{"report" "exit" "done"} (get % "event"))
+                                     [(get % "name") (get % "at" 0)]))
+                         events)
+             owns? #(and (= "start" (get % "event"))
+                         (= root (get % "worktree"))
+                         (seq (get % "files"))
+                         (>= (get ended (get % "name") since) since)
+                         (scope/in-spec-scope path (get % "files") root (get % "cwd" root)))]
+         (and (not-any? #(and (named? %) (wrote? %)) events)
+              (some #(and (not (named? %)) (or (wrote? %) (owns? %))) events)))))))
 
 (defn- digest-text! [^MessageDigest digest ^String s]
   (.update digest (.getBytes s StandardCharsets/UTF_8)))
