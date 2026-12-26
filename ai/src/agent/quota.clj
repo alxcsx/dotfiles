@@ -84,44 +84,40 @@
   (delay (http/client {:connect-timeout 1000 :follow-redirects :never
                        :proxy {:type :direct} :version :http1.1})))
 
-(defn omp-windows [env]
-  (let [reports (get (state/parse-json (run-probe env ["omp" "usage" "--json"])) "reports")
-        grouped (reduce
-                 (fn [g report]
-                   (let [name (get omp-providers (get report "provider"))]
-                     (if-not name
-                       g
-                       (let [windows (report-windows report)]
-                         (if (seq windows)
-                           (assoc g name (conj (get g name []) [report windows]))
-                           g)))))
-                 (ordered/ordered-map)
-                 reports)]
+(defn omp-pools
+  "Windows per pool from `omp usage --json`. With several accounts, each gets a
+  pool:account row and the pool itself is the account with most quota left.
+  Accounts omp cannot read (rejected login) get a row without windows."
+  [usage]
+  (let [entries (concat
+                 (for [report (get usage "reports")
+                       :let [windows (report-windows report)]
+                       :when (seq windows)]
+                   [(get report "provider") (get report "metadata") windows])
+                 (for [account (get usage "accountsWithoutUsage")]
+                   [(get account "provider") account []]))
+        worst (fn [windows] (apply min (map second windows)))]
     (reduce
-     (fn [found [name entries]]
-       (if (= 1 (count entries))
-         (assoc found name (second (first entries)))
-         (let [result
-               (reduce
-                (fn [{:keys [found best seen]} [idx [report windows]]]
-                  (let [base (account-label report (inc idx))
-                        count+ (inc (get seen base 0))
-                        seen (assoc seen base count+)
-                        label (if (> count+ 1) (str base "-" count+) base)
-                        found (assoc found (str name ":" label) windows)
-                        worst (apply min (map second windows))
-                        best (if (or (nil? best)
-                                     (> worst (apply min (map second best))))
-                               windows
-                               best)]
-                    {:found found :best best :seen seen}))
-                {:found found :best nil :seen (ordered/ordered-map)}
-                (map-indexed vector entries))
-               found (:found result)
-               best (:best result)]
-           (if best (assoc found name best) found))))
+     (fn [found [provider accounts]]
+       (if-let [pool (get omp-providers provider)]
+         (let [readable (filter seq (map peek accounts))
+               found (if (seq readable) (assoc found pool (apply max-key worst readable)) found)]
+           (if (= 1 (count accounts))
+             found
+             (reduce
+              (fn [found [index [_ account windows]]]
+                (let [base (str pool ":" (account-label account (inc index)))
+                      key (first (remove #(contains? found %)
+                                         (cons base (map #(str base "-" %) (iterate inc 2)))))]
+                  (assoc found key windows)))
+              found
+              (map-indexed vector accounts))))
+         found))
      (ordered/ordered-map)
-     grouped)))
+     (group-by first entries))))
+
+(defn omp-windows [env]
+  (omp-pools (state/parse-json (run-probe env ["omp" "usage" "--json"]))))
 
 (defn agy-windows [env]
   (let [data (state/parse-json (run-probe env ["agy" "usage" "--json"]))
@@ -372,21 +368,16 @@
       (throw (ex-info "probe failed" {:exit (:exit res)})))
     (:out res)))
 
-(defn- account-label [report index]
-  (let [raw (some (fn [k]
-                    (let [v (get report k)] (if (number? v) v (value/present v))))
-                  ["credentialId" "accountId" "email" "account" "id"])
-        raw-str (when (some? raw) (state/value-text raw))]
-    (if (or (nil? raw-str) (empty? (str/trim raw-str)))
-      (str index)
-      (let [text (str/trim raw-str)
-            text (if (str/includes? text "@")
-                   (first (str/split text #"@" 2))
-                   text)
-            replaced (str/replace text #"[^A-Za-z0-9._-]+" "-")
-            cleaned (-> (subs replaced 0 (min 16 (count replaced)))
-                        (str/replace #"^-+|-+$" ""))]
-        (if (empty? cleaned) (str index) cleaned)))))
+(defn- account-label
+  "Email name and plan, such as `ana-plus`; no spaces, since the board is read by column."
+  [account index]
+  (let [clean (fn [v] (-> (str v) (str/replace #"[^A-Za-z0-9._-]+" "-") (str/replace #"^-+|-+$" "")))
+        email (get account "email")
+        who (clean (if (value/present email)
+                     (first (str/split email #"@" 2))
+                     (or (get account "credentialId") index)))
+        plan (clean (some #(value/present (get account %)) ["planType" "plan" "orgName"]))]
+    (str/join "-" (remove str/blank? [who plan]))))
 
 (defn- report-windows [report]
   (reduce

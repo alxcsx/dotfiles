@@ -42,6 +42,21 @@
       (is (= "unknown" (get unknown "route")))
       (is (= "no usage data; check login" (get unknown "note"))))))
 
+(deftest omp-pools-name-accounts
+  (let [report (fn [email left]
+                 {"provider" "openai-codex" "metadata" {"email" email "planType" "plus"}
+                  "limits" [{"window" {"id" "7d"} "amount" {"remainingFraction" left}}]})
+        rejected {"provider" "openai-codex" "email" "bo@x.com" "orgName" "pro"}]
+    (testing "one account is only the pool"
+      (is (= {"codex" [["7d" 0.5 nil]]} (quota/omp-pools {"reports" [(report "ana@x.com" 0.5)]}))))
+    (testing "several accounts are named; the pool is the one with most left"
+      (is (= {"codex" [["7d" 0.9 nil]] "codex:ana-plus" [["7d" 0.5 nil]]
+              "codex:ana-plus-2" [["7d" 0.9 nil]] "codex:bo-pro" []}
+             (quota/omp-pools {"reports" [(report "ana@x.com" 0.5) (report "ana@y.com" 0.9)]
+                               "accountsWithoutUsage" [rejected]}))))
+    (testing "a rejected login alone gives no pool data"
+      (is (= {} (quota/omp-pools {"accountsWithoutUsage" [rejected]}))))))
+
 (deftest carry-over-drops-stale-accounts
   (let [prev {"codex" [["7d" 1 200]] "codex:a" [["7d" 1 200]] "codex:b" [["7d" 1 200]]
               "agy" [["5h" 0.5 200]] "claude" [["5h" 0.5 50]]}]
