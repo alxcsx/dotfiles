@@ -8,7 +8,6 @@
             [dot.os :as os]
             [dot.pkg :as pkg]
             [dot.step :as step]
-            [dot.systemd :as systemd]
             [dot.ui :as ui]))
 
 (declare manifest context unexpected ordered? write!)
@@ -51,8 +50,7 @@
               ["Install packages: tailscale openssh tmux yazi btop micro" "Enable tailscaled"
                "Sync or authenticate Tailscale" "Enable sshd" "Install logind server power config"
                "Reload systemd-logind" "Add consoleblank=60" "Install network submodule"
-               "Install backup submodule" "Install static-sites submodule"
-               "Configure STATIC_SITES_DOMAIN" "Symlink maint" "Shell module 'maint_console'"]]]]
+               "Install backup submodule" "Symlink maint" "Shell module 'maint_console'"]]]]
       (testing host
         (let [ctx (assoc (context root host module) :dry-run true)
               {:keys [requires install]} (manifest module)
@@ -153,23 +151,6 @@
           (is (= "fallback\n" (slurp (fs/file live))))
           (is (= "input\n" (slurp (fs/file config "hypr" "nested" "input.lua"))))
           (is (cleaned?)))))))
-
-(deftest static-sites-domain-follows-quadlet-install
-  (fs/with-temp-dir [root {}]
-    (let [ctx (context root "derby" "arch_server")
-          config (get-in ctx [:dirs :config])
-          actions (filter #(re-find #"static-sites|STATIC_SITES_DOMAIN" (:desc %))
-                          ((:install (manifest "arch_server")) ctx))
-          log (java.io.StringWriter.)]
-      (with-redefs [ui/ask-yn (constantly true) ui/ask-input (constantly "sites.example.test")
-                    systemd/user-bus? (constantly false)]
-        (is (zero? (:exit (binding [*err* log] (step/run-steps! :run ctx actions)))) (str log)))
-      (doseq [file ["static-sites.container" "site-uploads.container"]]
-        (is (fs/sym-link? (fs/path config "containers" "systemd" file))))
-      (let [env-file (fs/path config "static-sites" "env")]
-        (is (= "STATIC_SITES_DOMAIN=sites.example.test\n" (slurp (fs/file env-file))))
-        (is (= "rw-------" (java.nio.file.attribute.PosixFilePermissions/toString
-                            (fs/posix-file-permissions env-file))))))))
 
 (def ^:private repo (str (fs/canonicalize ".")))
 

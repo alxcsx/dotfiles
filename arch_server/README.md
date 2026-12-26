@@ -12,6 +12,9 @@ Base setup and optional server submodules for Linux hosts (`./dot install arch_s
 
 During interactive installation, the installer prompts `[y/N]` for each optional submodule below:
 
-- [network/](network/README.md) — Cloudflare dynamic DNS, public port probe, and temporary file sharing
+- [network/](network/README.md) — Cloudflare dynamic DNS and public port probe
 - [backup/](backup/README.md) — Restic off-site backups, read-only btrfs `@home` snapshots, and weekly hygiene scan
-- [static-sites/](static-sites/README.md) — Caddy + File Browser Next Podman Quadlets for Tailnet-only uploads and public static hosting
+- [healthguard/](healthguard/README.md) — Restarts labelled containers whose healthcheck is red
+
+Linked by hand, not by the installer: `bin/svc`, `caddy/`, `cloudflared/` and the app templates
+(see [SERVICES.md](SERVICES.md)).

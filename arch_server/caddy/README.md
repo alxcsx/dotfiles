@@ -17,6 +17,7 @@ never committed here.
 ```sh
 install -d -m700 ~/.config/server ~/.local/share/server/caddy/{data,config}
 install -m600 /dev/null ~/.config/server/cloudflare.env   # then add CF_API_TOKEN=...
+install -Dm600 /dev/null ~/services/static-sites/env      # then add STATIC_SITES_DOMAIN=...
 ln -sf ~/dotfiles/arch_server/caddy/caddy.container ~/.config/containers/systemd/caddy.container
 systemctl --user daemon-reload && systemctl --user enable --now caddy
 ```

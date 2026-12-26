@@ -12,7 +12,7 @@
              [dot.systemd :as systemd]
              [dot.ui :as ui]]})
 
-(declare configure-tailscale! kernel-steps optional-links submodule-step static-sites-steps)
+(declare configure-tailscale! kernel-steps submodule-step)
 
 (install
   (let [lid-source (str (here "10-server-lid.conf"))
@@ -28,13 +28,12 @@
        (sh "sudo" "install" "-Dm644" lid-source lid-target))
      (systemd/systemd-reload (ctx) {} "systemd-logind")
      (kernel-steps)
-     (submodule-step "network" "Cloudflare DDNS, WAN check, file share"
-                     "cloudflare-ddns" ["cloudflare-ddns.ts=cloudflare-ddns" "wan-check" "share"])
+     (submodule-step "network" "Cloudflare DDNS, WAN check"
+                     "cloudflare-ddns" ["cloudflare-ddns.ts=cloudflare-ddns" "wan-check"])
      (submodule-step "healthguard" "Restart unhealthy labelled containers"
                      "healthguard" ["healthguard"])
      (submodule-step "backup" "Restic off-site backup, btrfs snapshots, weekly scan"
                      "backup" ["backup.sh" "btrfs-snapshot.sh" "maintenance-scan.sh"])
-     (static-sites-steps)
      (link "maint_console/bin/maint" :into (bin))
      (shell-links "maint_console" maint)]))
 
@@ -65,44 +64,15 @@
           (sh-interactive "sudo" "mkinitcpio" "-P")
           exit)))))
 
-(defn- optional-links [name label ready? steps-fn]
-  (step (str "Install " name " submodule (" label ")")
-    :interactive true
-    :unless (ready?)
-    (when (ui/ask-yn (ctx) (str "Install " name " submodule (" label ")?") :n)
-      (run-now! (steps-fn)))))
-
 (defn- submodule-step [name label user-unit scripts]
   (let [src (here name)
         user-units [(str user-unit ".service") (str user-unit ".timer")]
         ready? #(and (every? (fn [entry] (link/linked? src entry (bin))) scripts)
                      (every? (fn [entry] (link/linked? src entry (units))) user-units))]
-    (optional-links name label ready?
-                    (fn []
-                      [(apply link/link-files src (bin) scripts)
-                       (apply link/link-files src (units) user-units)
-                       (systemd/systemd-reload (ctx) {:user? true})]))))
-
-(defn- static-sites-steps []
-  (let [quadlets (->> (fs/glob (here "static-sites") "*.container")
-                      (filter fs/regular-file?) sort)
-        dest (config "containers" "systemd")
-        env-file (config "static-sites" "env")
-        ready? #(and (seq quadlets)
-                     (every? (fn [file] (link/linked? (fs/parent file) (str (fs/file-name file)) dest)) quadlets))]
-    [(optional-links "static-sites" "Caddy + File Browser Quadlets" ready?
-                     (fn []
-                       [(mapv #(link % :to (fs/path dest (fs/file-name %))) quadlets)
-                        (systemd/systemd-reload (ctx) {:user? true})]))
-     (step "Configure STATIC_SITES_DOMAIN for static-sites"
-       :interactive true
-       :unless (fs/regular-file? env-file)
-       :when (ready?)
-       (if-let [domain (not-empty (ui/ask-input (ctx) "Static sites domain (sites served at <name>.<domain>)" ""))]
-         (do
-           (fs/create-dirs (fs/parent env-file))
-           (fs/create-file env-file {:posix-file-permissions "rw-------"})
-           (spit (str env-file) (str "STATIC_SITES_DOMAIN=" domain "\n")))
-         (binding [*out* *err*]
-           (println (str "Create " env-file " with STATIC_SITES_DOMAIN=<domain>; "
-                         "static-sites.service will not start without it")))))]))
+    (step (str "Install " name " submodule (" label ")")
+      :interactive true
+      :unless (ready?)
+      (when (ui/ask-yn (ctx) (str "Install " name " submodule (" label ")?") :n)
+        (run-now! [(apply link/link-files src (bin) scripts)
+                   (apply link/link-files src (units) user-units)
+                   (systemd/systemd-reload (ctx) {:user? true})])))))

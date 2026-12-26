@@ -7,7 +7,7 @@ One contract for every service on a server host, for humans and agents. Tool: `a
 
 | Kind | Home | Installed by |
 |---|---|---|
-| **Core / public** (Caddy, cloudflared, backup, network, generic app templates) | `dotfiles/arch_server/<name>/` | `./dot install`, Caddy snippets in `caddy/sites.d/<name>.caddy` |
+| **Core / public** (Caddy, cloudflared, backup, network, generic app templates) | `dotfiles/arch_server/<name>/` | `./dot install` (backup, network, healthguard); the rest linked by hand, see each README |
 | **Private** (anything not for the public repo; containerized or not; own repo, third-party or none) | `~/services/<name>/` on the host only | `svc` |
 
 `dotfiles` is public: never put hostnames, domains, service names, tokens or `env` files of private services there. Examples here use `example.com`.

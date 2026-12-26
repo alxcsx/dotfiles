@@ -1,6 +1,6 @@
 # Network Submodule
 
-Optional networking, dynamic DNS, and service-sharing helpers for Linux servers.
+Optional networking and dynamic DNS helpers for Linux servers.
 
 ## Contents
 
