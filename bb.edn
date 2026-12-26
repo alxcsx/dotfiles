@@ -23,7 +23,7 @@
                          (apply shell {:dir (str dir)} (str (fs/absolutize deno)) "test" "--no-prompt"
                                 (concat flags (map (fn [test] (str (fs/relativize dir test))) tests))))))}
   test:sh {:doc "Run shell test suites"
-           :task (shell "bash" "arch_server/test/svc_test.sh")}
+           :task (do (shell "bash" "arch_server/test/svc_test.sh") (shell "bash" "arch_server/test/healthguard_test.sh"))}
   ci {:doc "Run all CI checks"
       :task (do (run 'test)
                 (run 'test:deno)
