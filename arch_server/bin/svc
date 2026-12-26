@@ -8,7 +8,8 @@ UNITS=$HOME/.config/systemd/user
 TAILNET_IP=${TAILNET_IP:-$(tailscale ip -4 2>/dev/null | head -1 || true)}
 DOMAIN=${SVC_DOMAIN:-example.com}
 NEVER_EXPOSE=${SVC_NEVER_EXPOSE:-"58000 58001"}
-AUDIT_ALLOWLIST=${SVC_AUDIT_ALLOWLIST:-"sshd cockpit"}
+AUDIT_ALLOWLIST=${SVC_AUDIT_ALLOWLIST:-"sshd cockpit cloudflared tailscaled"}
+AUDIT_PORTS=${SVC_AUDIT_PORTS:-"22 546 5353 5355 8443 9090 41641"}  # rootless ss has no pid: allow by port (sshd, resolved LLMNR, cockpit)
 CADDY_TAILNET_PORT=${SVC_CADDY_TAILNET_PORT:-8446}
 
 die() { echo "svc: $*" >&2; exit 1; }
@@ -296,6 +297,8 @@ cmd_audit() { # audit live listeners, podman ports, tailscale serve, never-expos
     fi
     [ "$cls" = "loopback" ] && return
     is_allowlisted "$proc" && return
+    case " $AUDIT_PORTS " in *" $port "*) return 0;; esac
+    case $addr in *%tailscale0|fd7a:*|\[fd7a:*) return 0;; esac  # tailnet-only listeners (tailscaled / serve)
     scope=${decl_scope[$pp]:-}
     if [ -z "$scope" ]; then
       echo "FAIL audit: undeclared non-loopback listener $addr:$pp ($proc)"
@@ -336,7 +339,7 @@ cmd_audit() { # audit live listeners, podman ports, tailscale serve, never-expos
         if is_never_expose "$tport"; then
           echo "FAIL audit: tailscale serve forwards never-expose port $tport"
           bad=1
-        elif [ "$tport" != "$CADDY_TAILNET_PORT" ] && [ -z "${decl_scope[$tport/tcp]:-}" ] && [ -z "${decl_scope[$tport/udp]:-}" ]; then
+        elif [ "$tport" != "$CADDY_TAILNET_PORT" ] && [[ " $AUDIT_PORTS " != *" $tport "* ]] && [ -z "${decl_scope[$tport/tcp]:-}" ] && [ -z "${decl_scope[$tport/udp]:-}" ]; then
           echo "FAIL audit: undeclared tailscale serve target port $tport"
           bad=1
         fi
