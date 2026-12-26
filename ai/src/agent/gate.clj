@@ -325,7 +325,8 @@
   (when (seq (env "ASK_PARENT"))
     (let [msg (or (some #(value/present (get payload %)) ["last_assistant_message" "transcript_summary" "reason"])
                   "finished")]
-      (try (proc/run-process {:cmd [(state/join-path (state/tool-bin-dir) "ask") "--report"] :env env :dir (value/present (env "ASK_BASE")) :in msg
+      (try (proc/run-process {:cmd [(state/join-path (state/tool-bin-dir) "ask") "--report"] :env env
+                              :dir (value/present (env "ASK_BASE")) :in msg
                               :out :discard :err :discard}
                              nil)
            (catch IOException _ nil)))))
@@ -334,7 +335,8 @@
   "Claude Code's StopFailure hook: the turn ended on an API error."
   [env payload]
   (when (seq (env "ASK_PARENT"))
-    (try (proc/run-process {:cmd [(state/join-path (state/tool-bin-dir) "ask") "--failure"] :env env :dir (value/present (env "ASK_BASE"))
+    (try (proc/run-process {:cmd [(state/join-path (state/tool-bin-dir) "ask") "--failure"] :env env
+                            :dir (value/present (env "ASK_BASE"))
                             :in (json/generate-string
                                  {"name" (value-text (get payload "error"))
                                   "message" (str/join " " (keep #(value/present (value-text (get payload %)))
