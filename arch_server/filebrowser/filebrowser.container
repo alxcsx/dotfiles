@@ -1,0 +1,19 @@
+# File Browser (generic template). Instance paths in units/filebrowser.container.d/10-instance.conf:
+#   Volume=<files root>:/srv  Volume=<db dir>:/database  Volume=<config dir>:/config
+[Unit]
+Description=File Browser
+After=network-online.target
+
+[Container]
+# Pinned by digest (upstream publishes only :latest/:main). Bump deliberately.
+Image=ghcr.io/filebrowsernext/filebrowsernext@sha256:bbecfbb235a757aa8830e1420dc4ad784defee65807cd84f67013847057b0a27
+ContainerName=files
+UserNS=keep-id
+PublishPort=127.0.0.1:58111:8080
+Environment=FB_PORT=8080
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=default.target
