@@ -56,8 +56,9 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
   `ask --grade <child> pass|partial|fail` otherwise). Usage: `ask --stats --detail`.
 - `CHECKIN(<child>)`: an omp child has worked another 25 minutes and is still going. Progress looks
   right: do nothing. Drifting or looping: `ask --to <child> '<guidance>'`. Only a stuck or unneeded one: `ask --done <child>`.
-- Any child records milestones with `ask --progress '2/5 tests written'`. It never interrupts you:
-  read it in `ask --ls`, `agent-board` or the next `CHECKIN`.
+- Milestones come from the child's own todo list (omp, agy, opencode); never ask for them in a spec.
+  Read them in `ask --ls`, `agent-board` or the next `CHECKIN`; `ask --stats --milestones` shows time, pains and split.
+- Grade `partial`/`fail` with `--cause` (list in `ask --help`).
 - Model ranking (graded runs, 2026-12-26; re-tune from `ask --stats --detail`):
   - Code: `gpt-6.2-sol` first (83% pass, no fails). `deepseek-v4.1-flash` is cheaper (69%) but failed long
     ports: give it one concern with exact `files` and tests in `accept[]`.

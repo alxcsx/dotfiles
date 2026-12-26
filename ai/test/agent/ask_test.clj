@@ -121,6 +121,28 @@
                (dissoc (get-in (runs/modern-rows entries) [rid "progress"]) "at")))))
     (is (= {"note" "reading the parser"} (json/parse-string (ask/progress-packet "reading the parser"))))))
 
+(deftest native-todo-lists-and-subagents-are-journaled
+  (fs/with-temp-dir [root {}]
+    (let [ctx (ask/context (assoc (isolated-env root) "HC_TERMINAL_ID" "t1") {:cwd (str root)})
+          child {"name" "kid" "address" "t1" "parent" "boss" "labels" {"ask" "1"}}
+          omp {"phases" [{"name" "Build" "tasks" [{"content" "a" "status" "completed"}
+                                                  {"content" "x" "status" "abandoned"}]}
+                         {"name" "Verify" "tasks" [{"content" "b" "status" "in_progress"}]}]
+               "calls" 7 "errors" 2}
+          agy {"steps" [{"title" "one" "status" "done"} {"title" "two" "status" "done"}]}
+          sub {"subagent" {"id" "Echo" "agent" "task" "model" "m" "seconds" 8} "calls" 1 "errors" 0}]
+      (with-redefs [spec/run (fn [& _] {:exit 0 :out (json/generate-string child)})]
+        (doseq [packet [omp agy sub]]
+          (is (= 0 (ask/checkin ctx (json/generate-string packet)))))
+        (is (= 0 (ask/run-cli ["--grade" "kid" "partial" "--cause" "scope" "too" "wide"] ctx)))
+        (is (thrown? Exception (ask/run-cli ["--grade" "kid" "fail" "--cause" "mood"] ctx))))
+      (is (= [["progress" "b" 1 2 "Verify" 7 2 nil] ["progress" "two" 2 2 nil nil nil nil]
+              ["subagent" "Echo" nil nil nil 1 0 nil] ["grade" "too wide" nil nil nil nil nil "scope"]]
+             (map (comp (juxt #(get % "event") #(get % "text") #(get % "done") #(get % "total")
+                              #(get % "phase") #(get % "calls") #(get % "errors") #(get % "cause"))
+                        json/parse-string)
+                  (str/split-lines (read-text (state/history-path (:env ctx))))))))))
+
 (deftest permission-ipc
   (fs/with-temp-dir [root {}]
     (let [env {"HOME" (str root)

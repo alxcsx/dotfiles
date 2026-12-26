@@ -1,0 +1,4 @@
+# Overlay for omp children started by `ask`: their native todo list is the
+# milestone feed (see trackMilestones in extensions/agent-gate.ts).
+todo:
+  eager: preferred
