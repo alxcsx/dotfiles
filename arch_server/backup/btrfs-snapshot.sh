@@ -48,16 +48,17 @@ fi
 btrfs subvolume snapshot -r "$TOP/@home" "$snap" >/dev/null
 echo "created $snap"
 
-# Retention. Snapshots share blocks, so age is the only thing worth bounding.
-find "$DEST" -mindepth 1 -maxdepth 1 -type d -name 'home-*' -mtime "+$KEEP_DAYS" \
-  -exec sh -c '
-    rc=0
-    for old do
-      if btrfs subvolume delete "$old" >/dev/null; then
-        printf "pruned %s\n" "$old"
-      else
-        rc=1
-      fi
-    done
-    exit "$rc"
-  ' sh {} +
+# Retention. Age comes from the name: a snapshot inherits the mtime of /home, so
+# find -mtime would prune brand-new ones.
+printf -v cutoff '%(%Y-%m-%d_%H%M)T' "$((EPOCHSECONDS - KEEP_DAYS * 86400))"
+rc=0
+for old in "$DEST"/home-????-??-??_????; do
+  [ -d "$old" ] || continue
+  [[ "${old##*/}" < "home-$cutoff" ]] || continue
+  if btrfs subvolume delete "$old" >/dev/null; then
+    echo "pruned $old"
+  else
+    rc=1
+  fi
+done
+exit "$rc"
