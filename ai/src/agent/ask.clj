@@ -220,6 +220,11 @@
                             (str preview "… (full report: " saved1 ")")
                             text)
                   parent-info (spawn/terminal ctx (get own-info "parent"))
+                  ;; Before sending, so no FAILED can follow the report.
+                  _ (try
+                      (fs/create-dirs (fs/parent marker))
+                      (fs/spit marker (str (long ((:now-fn ctx)))))
+                      (catch Exception _ nil))
                   delivered (if (some? parent-info)
                               (zero? (:exit (spec/run ctx [(:hc ctx) "send"
                                                            (get own-info "parent")
@@ -231,12 +236,6 @@
                                           ". Do not retry; stop now."))
                             p)
                           saved1)]
-              (try
-                (let [mp (fs/path marker)
-                      parent (fs/parent mp)]
-                  (when parent (fs/create-dirs parent))
-                  (fs/spit marker (str (long ((:now-fn ctx))))))
-                (catch Exception _ nil))
               (let [labels (or (get own-info "labels") {})
                     provider (quota/quota-row (or (get labels "agent") "")
                                               (or (get labels "model") ""))
@@ -367,6 +366,8 @@
                        (if (= "exited" kind)
                          "It is gone; start the task again if it is still needed."
                          (str "It is idle: ask --to " name " '<guidance>' | ask --done " name))))
+            ;; Again: a hook may have kept the child busy all this while.
+            (fs/spit (watch/told-path (:env ctx) name) kind)
             4))))))
 
 (defn- watch-child

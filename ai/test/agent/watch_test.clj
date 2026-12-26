@@ -17,6 +17,9 @@
     (is (= ["stalled" "stalled"] (map #(get % "kind") calls)))
     (is (str/includes? (get (first calls) "message") "No model selected"))))
 
+(deftest a-told-failure-is-not-told-again-when-the-child-exits
+  (is (= ["stalled"] (map #(get % "kind") (:calls (watch! (concat (repeat 9 (in-state "idle")) [nil nil nil])))))))
+
 (deftest leaves-healthy-children-alone-and-ends
   (doseq [looks [(concat (repeat 3 (in-state "working")) [::reported])
                  (concat (repeat 40 (in-state "blocked")) [::reported])
