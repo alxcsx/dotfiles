@@ -7,7 +7,7 @@
 
 (declare write-text!)
 
-(deftest agent-argv-builds-omp-and-agy-commands
+(deftest agent-argv-builds-each-agents-command
   (let [ctx {:env {} :which-fn (constantly "/bin/agent")}]
     (is (= ["/bin/agent" "--model" "llamacpp/local-code" "task"]
            (spawn/agent-argv ctx "omp" "local-code" "" "task")))
@@ -17,6 +17,9 @@
            (spawn/agent-argv ctx "agy" "hydrogen" "xhigh" "task")))
     (is (= ["/bin/agent" "--model" "gpt-oss-120b-medium" "-i" "task"]
            (spawn/agent-argv ctx "agy" "gpt-oss" "" "task")))
+    (is (= ["env" "OPENCODE_FLAGS=todo" "OPENCODE_CONFIG_CONTENT={\"model\":\"opencode/free\"}"
+            "/bin/agent" "--standalone" "--prompt" "task"]
+           (spawn/agent-argv ctx "opencode" "opencode/free" "high" "task")))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"blocked"
                           (spawn/agent-argv ctx "omp" "beam-free" "" "task")))))
 

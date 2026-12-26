@@ -9,6 +9,8 @@
             ["claude:opus" ["claude" "--model" "opus"]]
             ["omp" ["omp"]]
             ["agy:hydrogen" ["agy" "--model" "gemini-4-hydrogen-medium"]]
-            ["opencode:opencode/free" ["opencode" "--model" "opencode/free"]]]
+            ["opencode:opencode/free" ["env" "OPENCODE_FLAGS=todo"
+                                        "OPENCODE_CONFIG_CONTENT={\"model\":\"opencode/free\"}"
+                                        "opencode" "--standalone"]]]
            (map (juxt #(get % "id") #(get % "argv"))
                 (models/choices roles ["github-copilot"]))))))

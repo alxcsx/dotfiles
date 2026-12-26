@@ -1,84 +1,104 @@
-// Route OpenCode tool calls and session idle events through bin/agent-gate.
+// Route OpenCode (v2) tool calls, final replies and model errors through bin/agent-gate and `ask`.
 // @ts-nocheck
+import { homedir } from "node:os";
 import { resolve as resolvePath } from "node:path";
 import { callGate, runJsonCli } from "../../lib/agent-cli.ts";
 
-export const AgentGatePlugin = async ({ client, directory }) => {
-  const failed = new Set();
-  return {
-    "tool.execute.before": async (input, output) => {
-      const name = String(input?.tool ?? "");
-      const args = output?.args ?? {};
-      const cwd = String(args.cwd || directory || process.cwd());
-      let payload;
-      if (name === "bash" || name === "shell") {
-        payload = { tool_name: "bash", tool_input: { command: String(args.command ?? "") }, cwd };
-      } else {
-        const rawPath = args.filePath ?? args.file_path ?? args.path;
-        const toolInput =
-          typeof rawPath === "string" && rawPath
-            ? { ...args, path: rawPath.startsWith("~") ? rawPath : resolvePath(cwd, rawPath) }
-            : args;
-        payload = { tool_name: name, tool_input: toolInput, cwd };
+export default {
+  id: "agent-gate",
+  setup: async (ctx) => {
+    const directory = ctx.location.directory;
+    // A rejected execute.before hook blocks that call, so a broken gate denies too.
+    await ctx.tool.hook("execute.before", async ({ tool, input }) => {
+      // Code Mode programs write files (Bun.write) without passing through this hook.
+      if (tool === "execute" && process.env.ASK_PARENT) {
+        throw new Error("execute is off for delegated children; call the other tools directly.");
       }
-      const decision = await callGate("opencode", payload);
+      const decision = await callGate("opencode", gatePayload(tool, input, directory));
       if (decision?.permissionDecision === "deny") {
         throw new Error(decision.permissionDecisionReason ?? "Blocked by agent-gate");
       }
-    },
-    event: async ({ event }) => {
-      if (process.env.ASK_PARENT) await reportFailure(client, event, failed);
-      if (event?.type !== "session.idle" || !process.env.ASK_PARENT) return;
-      // A failed turn was reported as such; the next one may report again.
-      if (failed.delete(event.properties.sessionID)) return;
-      const path = { id: event.properties.sessionID };
-      const { data: session } = await client.session.get({ path, throwOnError: true });
-      if (session.parentID) return;
+    });
+    if (!process.env.ASK_PARENT) return;
 
-      const { data: messages } = await client.session.messages({ path, query: { limit: 10 }, throwOnError: true });
-      for (let i = messages.length - 1; i >= 0; i--) {
-        const { info, parts } = messages[i];
-        if (info.role === "user") break;
-        if (info.role !== "assistant" || info.error || !info.time.completed) continue;
-        const text = parts
-          .filter((part) => part.type === "text" && !part.synthetic && !part.ignored)
-          .map((part) => part.text)
-          .join("\n")
-          .trim();
-        if (text) {
-          await callGate("opencode", { last_assistant_message: text }, "stop");
-          break;
-        }
-      }
-    },
-  };
+    // Runs only after a successful turn; failed ones arrive as session.execution.failed.
+    await ctx.session.hook("experimental.idle", (event) => logged(() => reportReply(ctx, event)));
+    await ctx.session.hook("retry", stopHopelessRetry);
+    const events = new AbortController();
+    logged(() => reportFailures(ctx, events.signal));
+    return () => events.abort();
+  },
 };
 
-// A delegated child tells `ask` about a model error; `ask` decides what happens next.
-// opencode retries quota and outage errors forever, so a long retry counts as one.
-async function reportFailure(client, event, failed) {
-  const { sessionID, error, status } = event?.properties ?? {};
-  let packet;
-  if (event?.type === "session.error" && error && error.name !== "MessageAbortedError") {
-    const { message, statusCode, responseHeaders, responseBody } = error.data ?? {};
-    packet = {
-      name: error.name,
-      status: statusCode,
-      message: [message, responseBody?.slice(0, 500)].filter(Boolean).join(" "),
-      retry_after: responseHeaders?.["retry-after"],
-    };
-  } else if (event?.type === "session.status" && status?.type === "retry") {
-    const wait = status.next - Date.now();
-    if (status.attempt < 3 && wait < 120_000 && !/free usage|quota|usage limit/i.test(status.message)) return;
-    packet = { name: "retry", message: status.message, ...(wait > 120_000 && { reset: status.next / 1000 }) };
+function gatePayload(tool, input, directory) {
+  const args = input && typeof input === "object" ? input : {};
+  const cwd = resolvePath(directory, String(args.workdir || ".").replace(/^~(?=\/|$)/, homedir()));
+  if (tool === "shell") {
+    return { tool_name: "bash", tool_input: { command: String(args.command ?? "") }, cwd };
   }
-  if (!packet || failed.has(sessionID)) return;
-  failed.add(sessionID);
-  if (sessionID) {
-    const { data: session } = await client.session.get({ path: { id: sessionID }, throwOnError: true });
-    if (session.parentID) return;
-    // The replacement must not share the tree with a child that is still retrying.
-    if (packet.name === "retry") await client.session.abort({ path: { id: sessionID } });
+  const toolInput = { ...args };
+  if (typeof args.path === "string" && args.path && !args.path.startsWith("~")) {
+    toolInput.path = resolvePath(cwd, args.path);
   }
-  await runJsonCli("ask", ["--failure"], packet, "ignore");
+  if (args.patchText !== undefined) toolInput.patch = String(args.patchText);
+  return { tool_name: tool, tool_input: toolInput, cwd };
+}
+
+async function reportReply(ctx, { sessionID, background }) {
+  // Its own background work wakes the session again, and this hook with it.
+  if (background.some((job) => job.sessionID === sessionID)) return;
+  if (await isSubagent(ctx, sessionID)) return;
+  const text = lastReply(await ctx.session.context({ sessionID }));
+  // Without a text the gate reports a plain "finished", so the parent never waits in vain.
+  await callGate("opencode", text ? { last_assistant_message: text } : {}, "stop");
+}
+
+function lastReply(messages) {
+  for (const message of messages.toReversed()) {
+    if (message.type === "user") return;
+    if (message.type !== "assistant" || message.error) continue;
+    const text = message.content
+      .filter((part) => part.type === "text")
+      .map((part) => part.text)
+      .join("\n")
+      .trim();
+    if (text) return text;
+  }
+}
+
+// opencode retries quota and outage errors for very long; fail the turn so `ask` can move the task.
+function stopHopelessRetry(event) {
+  const { decision, attempt, error } = event;
+  if (!decision.retry) return;
+  const quota = /free usage|quota|usage limit/i.test(error.message);
+  if (attempt >= 3 || decision.delay >= 120_000 || quota) event.decision = { retry: false };
+}
+
+async function reportFailures(ctx, signal) {
+  for await (const event of ctx.event.subscribe({ types: ["session.execution.failed"], signal })) {
+    const { sessionID, error } = event.data;
+    await logged(async () => {
+      if (await isSubagent(ctx, sessionID)) return;
+      const packet = {
+        name: error.type,
+        status: error.status,
+        message: [error.message, error.response?.body.slice(0, 500)].filter(Boolean).join(" "),
+        retry_after: error.retryAfterMs && error.retryAfterMs / 1000,
+      };
+      await runJsonCli("ask", ["--failure"], packet, "ignore");
+    });
+  }
+}
+
+async function isSubagent(ctx, sessionID) {
+  return Boolean((await ctx.session.get({ sessionID })).parentID);
+}
+
+// A rejected session hook would crash the turn it only observes.
+async function logged(work) {
+  try {
+    await work();
+  } catch (error) {
+    if (error?.name !== "AbortError") console.error("agent-gate:", error);
+  }
 }

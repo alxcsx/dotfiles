@@ -176,7 +176,7 @@
                            (into ["--max-cost" (env-string env "ASK_MAX_COST" "")]))))]
         (cond
           (= agent "agy") (conj argv "-i" task)
-          (= agent "opencode") (conj argv "--prompt" task)
+          (= agent "opencode") (conj (models/opencode-argv exe model) "--prompt" task)
           :else (conj argv task))))))
 
 (defn hc [ctx & args]

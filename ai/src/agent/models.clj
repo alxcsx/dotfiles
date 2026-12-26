@@ -50,6 +50,16 @@
                 (str "opencode/" id)))
             (sort-by key (get-in catalog ["opencode" "models"]))))))
 
+(defn opencode-argv
+  "The TUI has no model flag. A private server (--standalone) reads the model from this
+  env, and keeps the tools in the caller's sandbox instead of the shared background service.
+  The todo list, which feeds a child's milestones, is behind a flag."
+  [exe model]
+  (into (cond-> ["env" "OPENCODE_FLAGS=todo"]
+          (value/present model)
+          (conj (str "OPENCODE_CONFIG_CONTENT=" (state/json-string {"model" model}))))
+        [exe "--standalone"]))
+
 (defn choices
   "Agents to start work with: claude and omp on their defaults, then every enabled roles.json model."
   [roles off]
@@ -63,8 +73,10 @@
             "id" id
             "agent" agent
             "model" (or model "default")
-            "argv" (cond-> [agent]
-                     model (into ["--model" (model-id agent model "")]))
+            "argv" (if (= agent "opencode")
+                     (opencode-argv agent model)
+                     (cond-> [agent]
+                       model (into ["--model" (model-id agent model "")])))
             ;; Herdr types the first message for the others.
             "prompt_flag" (get {"agy" "-i" "opencode" "--prompt"} agent))))))
 
