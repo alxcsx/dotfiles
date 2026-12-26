@@ -9,6 +9,8 @@
             [malli.core :as m]
             [malli.error :as me]))
 
+(def sandbox-levels ["offline" "on" "off"])
+
 (declare die run project-key project-root spec-problems git)
 
 (def ^:private report-max-lines 15)
@@ -195,6 +197,7 @@
    ["out_of_scope" {:optional true} (choice-field "out_of_scope" ["prompt" "deny"])]
    ["effort" {:optional true}
     (choice-field "effort" ["none" "off" "minimal" "low" "medium" "high" "xhigh" "max" "auto"])]
+   ["sandbox" {:optional true} (choice-field "sandbox" sandbox-levels)]
    ["report_max_lines" {:optional true}
     (field-schema "report_max_lines must be a positive integer"
                   (fn [v] (and (integer? v) (pos? v))))]
@@ -205,7 +208,7 @@
 
 (def ^:private field-order
   ["goal" "workspace" "sudo_reason" "autoallow" "needs_sudo"
-   "out_of_scope" "effort" "report_max_lines" "context" "files" "accept" "criteria"])
+   "out_of_scope" "effort" "sandbox" "report_max_lines" "context" "files" "accept" "criteria"])
 
 (defn- accept-syntax-problems [ctx commands]
   (mapcat

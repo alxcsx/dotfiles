@@ -83,7 +83,7 @@
                :which-fn (fn [cmd] (str "/bin/" cmd))}
           big-spec {"goal" "g" "files" ["a" "b"]}
           route (fn [target] (first (#'spawn/route-task ctx target [] big-spec {"local" {} "free" {}})))
-          argv (fn [model] (#'spawn/child-argv ctx "omp" model "" "task" {} false "" {}))]
+          argv (fn [model] (#'spawn/child-argv ctx "omp" model "" "task" {} "off" "" {}))]
       (write-text! (fs/path root "agents" "roles.json")
                    (json/generate-string {"local" {"agents" ["opencode:opencode/x-free" "omp:opencode-go/flash"
                                                              "omp:llamacpp/local-fast"]}}))
@@ -94,6 +94,24 @@
       (is (some #{"--offline"} (argv "local-code")))
       (is (some #(str/ends-with? % "omp/local.yml") (argv "llamacpp/local-code")))
       (is (not-any? #{"--offline"} (argv "opencode-go/flash"))))))
+
+(deftest sandbox-level-comes-from-flag-spec-then-role
+  (let [ctx {:platform "linux" :which-fn (fn [cmd] (str "/bin/" cmd))}
+        level (fn [ctx agent model sudo & wanted] (#'spawn/sandbox-level ctx agent model sudo wanted))]
+    (is (= "off" (level ctx "omp" "local-code" "" "off" "on" "offline")))
+    (is (= "on" (level ctx "omp" "local-code" "" "" "on" "offline")))
+    (is (= "offline" (level ctx "omp" "local-code" "" "" nil "offline")))
+    (is (= "on" (level ctx "omp" "x/y" "" "" nil nil)))
+    (is (= "off" (level ctx "agy" "hydrogen" "" "on")) "on is best effort")
+    (doseq [[ctx agent model sudo] [[ctx "omp" "x/y" ""]
+                                    [ctx "agy" "hydrogen" ""]
+                                    [ctx "omp" "local-code" "reason"]
+                                    [(assoc ctx :platform "macos") "omp" "local-code" ""]
+                                    [(assoc ctx :which-fn (constantly nil)) "omp" "local-code" ""]]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no offline sandbox"
+                            (level ctx agent model sudo "offline"))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unknown sandbox"
+                          (level ctx "omp" "local-code" "" "none")))))
 
 (deftest local-overlay-disables-every-cloud-provider
   (let [read-yaml #(yaml/parse-string (slurp (str (fs/path ai-dir "omp" %))))

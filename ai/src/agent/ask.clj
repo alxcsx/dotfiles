@@ -39,7 +39,10 @@
        "  ask [options] <role|agent[:model]> <task...>   start a named child for one task\n"
        "  ask [options] <role|agent[:model]> --spec <file.json>\n"
        "      --effort <level>   --sudo <reason>   --keep (stay open after reporting)\n"
-       "      --no-sandbox (omp and claude children are sandboxed on Linux unless elevation is declared)\n"
+       "      --sandbox <level>  overrides the spec's `sandbox`, then the role's; Linux, not agy:\n"
+       "         offline  as `on`, without network except this machine's llama.cpp (default for `local`)\n"
+       "         on       writes only to the project, secrets hidden, network open (default)\n"
+       "         off      no sandbox (also --no-sandbox, and what --sudo implies)\n"
        "  ask auto <task...>               let the judge model choose the role\n"
        "  ask --to <child> <text...>       follow up with one of your children\n"
        "  ask --reply <text...>            (child) report to your parent\n"
@@ -78,7 +81,8 @@
    "--sudo" [:sudo 1]
    "--for" [:review-of 2]
    "--keep" [:keep 0 true]
-   "--no-sandbox" [:sandbox 0 false]})
+   "--sandbox" [:sandbox 1]
+   "--no-sandbox" [:sandbox 0 "off"]})
 
 (defn -main [& argv]
   (try
@@ -98,7 +102,7 @@
 (defn run-cli [argv ctx]
   (loop [argv (vec argv)
          {:keys [effort sudo keep sandbox review-of] :as opts}
-         {:effort "" :sudo "" :keep false :sandbox true :review-of ""}]
+         {:effort "" :sudo "" :keep false :sandbox "" :review-of ""}]
     (require-cli-args argv 1)
     (let [flag (first argv)
           args (subvec argv 1)]

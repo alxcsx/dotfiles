@@ -18,9 +18,3 @@ modelRoles:
   judge: llamacpp/local-fast
   slow: llamacpp/local-fast
   vision: llamacpp/local-fast
-web_search:
-  enabled: false
-fetch:
-  enabled: false
-browser:
-  enabled: false

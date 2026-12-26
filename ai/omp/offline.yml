@@ -1,0 +1,7 @@
+# Overlay for omp children in the offline sandbox: tools that could only fail there.
+web_search:
+  enabled: false
+fetch:
+  enabled: false
+browser:
+  enabled: false

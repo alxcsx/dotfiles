@@ -16,7 +16,7 @@
 
 (declare start-watcher! launch! record-launch! pick agent-argv partition-colon env-string quota* route-task spawn-parent
          child-task child-context warn! env-argv-strings child-argv launch-child!
-         record-start! print-ungraded ungraded-recent local-model?)
+         record-start! print-ungraded ungraded-recent local-model? sandbox-level)
 
 (def ^:private max-children 3)
 (def ^:private max-respawns 3)
@@ -63,6 +63,7 @@
                (or (value/present (get spec "sudo_reason"))
                    (when (true? (get spec "needs_sudo")) "declared in spec"))
                sudo)
+        sandbox (sandbox-level ctx agent model sudo [sandbox (get spec "sandbox") (get role-cfg "sandbox")])
         root (spec/project-root ctx)
         run-id ((:token-hex ctx) 16)
         project (fs/file-name root)
@@ -91,7 +92,7 @@
       (record-launch! ctx run-id (assoc request "target" target))
       (launch-child! ctx name own keep labels child-env argv (some? (seq (get spec "accept"))))
       (record-start! ctx name own labels project routed spec text)
-      (println (str "started " name " (" agent (if (value/present model) (str ":" model) "") "); "
+      (println (str "started " name " (" agent (if (value/present model) (str ":" model) "") "), sandbox " sandbox "; "
                     "its reply arrives as REPORT(" name ")"))
       [name (str agent ":" model)])))
 
@@ -373,20 +374,40 @@
 (defn- local-model? [agent model]
   (and (= agent "omp") (str/starts-with? (models/model-id agent (or model "") "") "llamacpp/")))
 
+(defn- sandbox-level
+  "The first level named in `wanted` (flag, spec, role), else on. `on` drops to off where
+  it cannot work; `offline` is a promise, so it stops the launch instead."
+  [ctx agent model sudo wanted]
+  (let [level (or (some value/present wanted) "on")
+        blocker (cond
+                  (= agent "agy") "agy cannot run in it"
+                  (value/present sudo) "elevation needs to leave it"
+                  (not= "linux" (:platform ctx)) "it needs Linux"
+                  (nil? ((:which-fn ctx) "bwrap")) "bwrap is not installed")]
+    (when-not (some #{level} spec/sandbox-levels)
+      (spec/die (str "unknown sandbox '" level "' (use " (str/join ", " spec/sandbox-levels) ")")))
+    (when (= level "offline")
+      (when-let [why (or blocker
+                         (when-not (local-model? agent model) "it only reaches omp's llamacpp models")
+                         (when (nil? ((:which-fn ctx) "socat")) "socat is not installed"))]
+        (spec/die (str "no offline sandbox for " agent ":" model ": " why))))
+    (if blocker "off" level)))
+
 (defn- child-argv [ctx agent model effort task role-cfg sandbox sudo ask-ctx]
   (let [argv (agent-argv ctx agent model effort task)
         argv (if (= agent "omp")
                (cond-> (insert-at-1 (apply-role-profile ctx argv role-cfg) "--config" (omp-overlay ctx "child.yml"))
                  (local-model? agent model)
-                 (insert-at-1 "--offline" "--config" (omp-overlay ctx "local.yml")))
+                 (insert-at-1 "--offline" "--config" (omp-overlay ctx "local.yml"))
+                 (= sandbox "offline")
+                 (insert-at-1 "--config" (omp-overlay ctx "offline.yml")))
                argv)
-        linux? (= (:platform ctx) "linux")
-        sandbox? (and sandbox (not= agent "agy") (not (value/present sudo))
-                      linux? (some? ((:which-fn ctx) "bwrap")))]
-    (if sandbox?
+        linux? (= (:platform ctx) "linux")]
+    (if (not= sandbox "off")
       (into (cond-> [(str (fs/path (:bin-dir ctx) "agent-sandbox"))
                      "--workspace" (get ask-ctx "ASK_WORKSPACE")]
               (= "1" (get ask-ctx "ASK_READONLY")) (conj "--readonly")
+              (= sandbox "offline") (conj "--offline")
               true (conj "--"))
             argv)
       (let [sp ((:which-fn ctx) "setpriv")

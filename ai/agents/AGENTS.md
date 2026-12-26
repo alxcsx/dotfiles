@@ -37,8 +37,11 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 - Elevation: warn first, then one reviewed idempotent `privileged-request run "reason and rollback"`.
 - Start from `.agents/INDEX.md` only when the task needs history; open only what you need.
 - Small models (roles.json `quick`/`free`/`local`) only run well-scoped tasks, never design.
-- `ask local` uses only this machine's llama.cpp models and fails rather than fall back to the cloud: for private
-  or offline work. Its report still reaches the caller. `free` may use free cloud models.
+- `ask local` uses only this machine's llama.cpp models and fails rather than fall back to the cloud.
+  Its report still reaches the caller. `free` may use free cloud models.
+- Sandbox: `ask --sandbox offline|on|off ...` or `"sandbox"` in the spec. `offline` (default for `local`): no network,
+  for private data. `on` (default elsewhere): project-only writes, network open. `off`: full access, when the task
+  needs files or services outside the project.
 - Reports: at most 15 lines, `file:line` refs, what changed, what to test.
 - Everything you mention must be clickable. Files: full path from the current folder, always with a slash,
   plus the line (`ai/src/agent/spawn.clj:19`, `./README.md:3`); absolute if outside it. Never a bare

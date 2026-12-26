@@ -11,15 +11,16 @@
            [java.lang Process]
            [java.nio.charset StandardCharsets]))
 
-(declare eprintln try-parse-json pjoin current-cwd decode-utf8 now-seconds
+(declare start-model-bridge! eprintln try-parse-json pjoin current-cwd decode-utf8 now-seconds
          filtered-ask-env outbox-json-paths unlink-ignore home-refusal? supervise!)
 
 (def usage
   (str "Run a delegated agent under bubblewrap (Linux), brokering its messages.\n\n"
-       "  agent-sandbox --workspace <dir> [--readonly] -- <command...>\n\n"
+       "  agent-sandbox --workspace <dir> [--readonly] [--offline] -- <command...>\n\n"
        "Inside: the filesystem is read-only except the project, the harness state and\n"
        "caches; /tmp is private; credentials and the whole runtime directory (D-Bus,\n"
-       "systemd, ssh/gpg agents, Herdr) are hidden. The network stays open.\n"
+       "systemd, ssh/gpg agents, Herdr) are hidden. The network stays open,\n"
+       "unless --offline: then only llama.cpp on this machine can be reached.\n"
        "With no Herdr socket, the child drops reports and permission requests into an\n"
        "outbox, and this process, outside the sandbox, forwards them."))
 
@@ -94,7 +95,20 @@
       (catch Exception _
         (str (fs/normalize (fs/absolutize p)))))))
 
-(defn bwrap-argv [ctx workspace readonly outbox command]
+(def ^:private model-port 58000)
+
+(defn- model-socket [outbox] (pjoin (str outbox) "llama.sock"))
+
+(defn- behind-bridge
+  "`command`, with llama.cpp's usual address served from the outbox socket: a
+  sandbox without network has a loopback of its own."
+  [outbox command]
+  (into ["sh" "-c" "socat \"$1\" \"$2\" 2>/dev/null & shift 2; exec \"$@\"" "sh"
+         (str "TCP-LISTEN:" model-port ",bind=127.0.0.1,fork,reuseaddr")
+         (str "UNIX-CONNECT:" (model-socket outbox))]
+        command))
+
+(defn bwrap-argv [ctx workspace readonly offline outbox command]
   (let [env (:env ctx)
         runtime (get env "XDG_RUNTIME_DIR")
         mode (if readonly "--ro-bind" "--bind")
@@ -109,6 +123,8 @@
           (concat
            [["bwrap" "--die-with-parent" "--unshare-pid" "--ro-bind" "/" "/"
              "--dev" "/dev" "--proc" "/proc" "--tmpfs" "/tmp"]
+            ;; Sockets in /run (D-Bus, tailscaled, resolved) would reach the network for the child.
+            (when offline ["--unshare-net" "--tmpfs" "/run"])
             (when (and runtime (not= "" runtime)) ["--tmpfs" runtime])]
            (keep (fn [path]
                    (cond
@@ -124,7 +140,7 @@
             ["--unsetenv" "SSH_AUTH_SOCK"]
             ["--unsetenv" "DBUS_SESSION_BUS_ADDRESS"]
             ["--chdir" (or (:cwd ctx) (current-cwd)) "--"]
-            command]))))
+            (if offline (behind-bridge outbox command) command)]))))
 
 ;; ---------------------------------------------------------------------------
 ;; JSON normalization
@@ -330,6 +346,7 @@
         (when (and split (>= split 2))
           {:workspace (nth argv 1)
            :readonly (boolean (some #(= "--readonly" %) (subvec argv 0 split)))
+           :offline (boolean (some #(= "--offline" %) (subvec argv 0 split)))
            :command (subvec argv (inc split))})))))
 
 (defn run-cli!
@@ -340,7 +357,7 @@
                    :env env
                    :bin (or (:bin options) (state/tool-bin-dir))
                    :now-fn (or (:now-fn options) #(/ (System/currentTimeMillis) 1000.0)))]
-    (if-let [{:keys [workspace readonly command]} (parse-args argv)]
+    (if-let [{:keys [workspace readonly offline command]} (parse-args argv)]
       (let [ws (resolve-path workspace)
             bwrap (which-bwrap env)]
         (cond
@@ -353,8 +370,11 @@
           (not (fs/which "perl"))
           (do (eprintln "agent-sandbox: perl is not installed") 1)
 
+          (and offline (not (proc/which-in env "socat")))
+          (do (eprintln "agent-sandbox: socat is not installed, needed for --offline") 1)
+
           :else
-          (supervise! ctx bwrap ws readonly command)))
+          (supervise! ctx bwrap ws readonly offline command)))
       (do (eprintln usage) 1))))
 
 (defn -main [& args]
@@ -468,7 +488,7 @@
 
 (defn- supervise!
   "Spawn bwrap and relay the child's requests until it exits; returns the child's exit code."
-  [{:keys [env] :as ctx} bwrap workspace readonly command]
+  [{:keys [env] :as ctx} bwrap workspace readonly offline command]
   (let [state-outbox (state/outbox-dir env)
         _ (fs/create-dirs state-outbox)
         outbox (make-temp-dir state-outbox)
@@ -478,7 +498,8 @@
         cleanup (make-cleanup ctx env outbox child-proc requests reported)]
     (exit-on-signal! "HUP" cleanup)
     (exit-on-signal! "TERM" cleanup)
-    (let [argv (bwrap-argv ctx workspace readonly outbox command)
+    (let [bridge (when offline (start-model-bridge! env outbox))
+          argv (bwrap-argv ctx workspace readonly offline outbox command)
           child (:proc (bp/process {:cmd (into [bwrap] (rest argv))
                                     :in :inherit :out :inherit :err :inherit
                                     :env env}))]
@@ -491,4 +512,12 @@
         (relay! ctx outbox workspace requests reported)
         (.waitFor ^Process child)
         (finally
+          (when bridge (bp/destroy-tree bridge))
           (cleanup))))))
+
+(defn- start-model-bridge!
+  "Outside the sandbox: hand connections on the outbox socket to llama.cpp, nothing else."
+  [env outbox]
+  (bp/process {:cmd ["socat" (str "UNIX-LISTEN:" (model-socket outbox) ",fork,mode=600")
+                     (str "TCP:127.0.0.1:" model-port)]
+               :in "" :out :discard :err :discard :env env :shutdown bp/destroy-tree}))

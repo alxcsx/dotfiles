@@ -14,6 +14,7 @@
     "accept": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "Shell commands only (run with bash -c; must exit 0). Prose requirements go in criteria." },
     "criteria": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Human-checked requirements; shown to the agent and the reviewer, never executed." },
     "effort": { "type": "string", "enum": ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"], "description": "Optional reasoning/thinking effort level for the agent." },
+    "sandbox": { "type": "string", "enum": ["offline", "on", "off"], "description": "offline: no network but the local llama.cpp (omp llamacpp models only). on: project-only writes, network open. off: full access. Default: the role's, else on." },
     "needs_sudo": { "type": "boolean", "default": false, "description": "Declare up front if the task may require privileged-request elevation." },
     "sudo_reason": { "type": "string", "minLength": 1, "description": "Short reason why elevated privileges may be needed; implies needs_sudo." },
     "report_max_lines": { "type": "integer", "minimum": 1, "default": 15 }
