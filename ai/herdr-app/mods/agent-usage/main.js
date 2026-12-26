@@ -85,13 +85,18 @@ export default class AgentUsage extends View {
   }
 }
 
-// Accounts with a limit to watch, and any that is in trouble. `codex` repeats the account with most quota left.
+const isInactive = (row) => row.state === "disabled" || row.state === "unknown";
+
+// Accounts with a limit to watch, and any that ran out. `codex` repeats the account with most quota left.
 function meteredRows(rows) {
-  const hasAccounts = rows.some((row) => row.name.startsWith("codex:"));
-  return rows.filter((row) => row.state !== "disabled"
-    && !(hasAccounts && row.name === "codex")
+  const active = rows.filter((row) => !isInactive(row));
+  const hasAccounts = active.some((row) => row.name.startsWith("codex:"));
+  return active.filter((row) => !(hasAccounts && row.name === "codex")
     && (row.windows?.length || row.state !== "ok"));
 }
+
+// Disabled and unknown accounts go last; the rest keep their order.
+const inactiveLast = (rows) => [...rows].sort((a, b) => isInactive(a) - isInactive(b));
 
 function cell(row) {
   const t = theme();
@@ -128,7 +133,7 @@ function details(data, error) {
       .child(div().flex_1().font_semibold().text_color(t.foreground).child("Usage"))
       .child(div().text_size(11).text_color(t.dim).child(`Economy: ${data?.economy ?? "unknown"}`)))
     .when(!data, (el) => el.child(div().text_color(t.dim).child(error || "Loading usage…")))
-    .children((data?.rows ?? []).map((row) => v_flex()
+    .children(inactiveLast(data?.rows ?? []).map((row) => v_flex()
       .flex_none()
       .gap(2)
       .child(h_flex()
