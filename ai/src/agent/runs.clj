@@ -297,6 +297,11 @@
   (let [report (latest-event entries ["report"])
         end (latest-event entries ["done" "exit"])
         grade (latest-event entries ["grade"])
+        progress (latest-event entries ["progress"])
+        row (if progress
+              (assoc row "progress" (state/omap "text" (get progress "text") "done" (get progress "done")
+                                                "total" (get progress "total") "at" (entry-at progress)))
+              row)
         row (if start
               (let [row (merge-canonical (assoc row "started_at" started-at) start run-fields)]
                 (if (nil? (get row "task"))

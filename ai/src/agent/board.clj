@@ -31,7 +31,9 @@
            ["runs" "runs"
             (fn [r] (str (state/value-text (get r "name"))
                          "  " (state/value-text (or (get r "grade") (get r "state"))) "  "
-                         (text/first-n (value/present (get r "task")) 100)))]
+                         (text/first-n (value/present (get r "task")) 100)
+                         (when-let [{:strs [text done total]} (get r "progress")]
+                           (str "  [" (when total (str done "/" total " ")) (text/first-n text 80) "]"))))]
            ["waiting on you" "waiting"
             (fn [w] (str (state/value-text (get w "name")) "  [" (state/value-text (get w "kind"))
                          "]  " (text/first-n (get w "message") 120)))]

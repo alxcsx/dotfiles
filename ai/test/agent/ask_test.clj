@@ -1,5 +1,6 @@
 (ns agent.ask-test
   (:require [agent.ask :as ask]
+            [agent.runs :as runs]
             [agent.spec :as spec]
             [agent.state :as state]
             [babashka.fs :as fs]
@@ -83,6 +84,42 @@
                   "reason" "terminal_gone"}}
                (set reaped)))
         (is (= 2 (count reaped)))))))
+
+(deftest checkin-goes-through-the-outbox-or-to-the-parent
+  (fs/with-temp-dir [root {}]
+    (let [env (assoc (isolated-env root) "HC_TERMINAL_ID" "t1")
+          packet "{\"minutes\":25,\"note\":\"3 calls\\nlast: bash\"}"
+          outbox (fs/create-dirs (fs/path root "outbox"))
+          sent (atom [])
+          child {"name" "kid" "address" "t1" "parent" "boss" "labels" {"ask" "1"}}]
+      (is (= 0 (ask/checkin (ask/context (assoc env "ASK_OUTBOX" (str outbox)) {:cwd (str root)}) packet)))
+      (is (= [packet] (map read-text (fs/glob outbox "checkin-*.json"))))
+      (with-redefs [spec/run (fn [_ [_ command & args] & _]
+                               (when (= "send" command) (swap! sent conj (vec args)))
+                               {:exit 0 :out (json/generate-string child)})]
+        (is (= 0 (ask/checkin (ask/context env {:cwd (str root)}) packet))))
+      (is (= 1 (count @sent)))
+      (is (= "boss" (ffirst @sent)))
+      (is (str/starts-with? (second (first @sent))
+                            "CHECKIN(kid): still working after 25m. 3 calls last: bash")))))
+
+(deftest progress-is-journaled-and-quoted-by-the-next-checkin
+  (fs/with-temp-dir [root {}]
+    (let [ctx (ask/context (assoc (isolated-env root) "HC_TERMINAL_ID" "t1") {:cwd (str root)})
+          rid "progress-run-0123456789"
+          sent (atom [])
+          child {"name" "kid" "address" "t1" "parent" "boss" "labels" {"ask" "1" "run_id" rid}}]
+      (with-redefs [spec/run (fn [_ [_ command & args] & _]
+                               (when (= "send" command) (swap! sent conj (last args)))
+                               {:exit 0 :out (json/generate-string child)})]
+        (is (= 0 (ask/run-cli ["--progress" "2/5 tests" "written"] ctx)))
+        (is (empty? @sent))
+        (is (= 0 (ask/checkin ctx "{\"minutes\":25,\"note\":\"9 calls.\"}"))))
+      (is (str/includes? (first @sent) "Progress: 2/5 tests written. 9 calls."))
+      (let [entries (map json/parse-string (str/split-lines (read-text (state/history-path (:env ctx)))))]
+        (is (= {"text" "tests written" "done" 2 "total" 5}
+               (dissoc (get-in (runs/modern-rows entries) [rid "progress"]) "at")))))
+    (is (= {"note" "reading the parser"} (json/parse-string (ask/progress-packet "reading the parser"))))))
 
 (deftest permission-ipc
   (fs/with-temp-dir [root {}]

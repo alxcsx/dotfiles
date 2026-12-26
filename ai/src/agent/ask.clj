@@ -15,14 +15,15 @@
             [babashka.process :as bp]
             [clojure.string :as str]
             [flatland.ordered.map :as ordered])
-  (:import [java.nio.charset StandardCharsets]
+  (:import [java.io IOException]
+           [java.nio.charset StandardCharsets]
            [java.nio.file CopyOption Files StandardCopyOption]
            [java.security SecureRandom]
            [java.util HexFormat]))
 
 (declare print-disabled run-cli context require-cli-args dispatch-cli system-env
          reported-marker move-replace! close-later save-handoff-report refresh-quota
-         active-run reap-terminals unique-terminal record-gone! reap-idle!
+         latest-progress active-run reap-terminals unique-terminal record-gone! reap-idle!
          is-active-task mono-seconds random-hex linux-platform?)
 
 (def ^:private report-chars 1200)
@@ -38,7 +39,8 @@
        "  ask auto <task...>               let the judge model choose the role\n"
        "  ask --to <child> <text...>       follow up with one of your children\n"
        "  ask --reply <text...>            (child) report to your parent\n"
-       "  ask --ls                         your live children\n"
+       "  ask --progress [n/m] <text...>   (child) record progress; does not interrupt your parent\n"
+       "  ask --ls                         your live children and their latest progress\n"
        "  ask --wait [child]               wait until your children (or one child) stop working\n"
        "  ask --done <child>|--all         close children\n"
        "  ask --prune                      close done/idle children and remove finished terminals\n"
@@ -53,6 +55,8 @@
        "  ask --sync                       regenerate omp's model roles from roles.json\n"
        "\n"
        "Roles are listed in agents/roles.json; the first candidate with quota wins.\n"
+       "omp children send CHECKIN(<child>) every 25 minutes of work and keep going\n"
+       "(ASK_CHECKIN_MINUTES, 0 = never; ASK_MAX_TIME=<duration> adds a hard stop).\n"
        "A child belongs to the terminal and git project that started it, ends with its\n"
        "parent, and is closed and removed once it has reported."))
 
@@ -254,6 +258,46 @@
                 (when (not= "1" (get-in own-info ["labels" "keep"]))
                   (close-later ctx (get own-info "address")))
                 (if delivered 0 3)))))))))
+
+(defn checkin
+  "Record a child's packet; the child keeps going. `text` is JSON:
+  {note, done, total} is progress, journaled without waking the parent;
+  {minutes, note} asks the parent for guidance and quotes the last progress."
+  [ctx text]
+  (let [env (:env ctx)
+        outbox (value/present (get env "ASK_OUTBOX"))]
+    (if outbox
+      (let [token ((:token-hex ctx) 4)
+            draft (str (fs/path outbox (str ".checkin-" token)))]
+        (fs/spit draft text)
+        (move-replace! draft (str (fs/path outbox (str "checkin-" token ".json"))))
+        0)
+      (let [{:strs [minutes note done total]} (state/parse-json! text)
+            {:strs [name address parent labels]} (spawn/terminal ctx (spawn/me ctx))
+            name (or (value/present name) address)
+            note (slice-code-points (str/join " " (text/split-whitespace (str note))) 0 300)
+            rid (trusted-run-id ctx labels true)]
+        (when-not (and (= "1" (get labels "ask")) (value/present parent))
+          (spec/die "this terminal is not a delegated child"))
+        (if (nil? minutes)
+          (do (apply spec/log ctx "progress" name note "run_id" rid
+                     (when (and (int? done) (int? total)) ["done" done "total" total]))
+              0)
+          (let [progress (get (latest-progress ctx) name)]
+            (spec/log ctx "checkin" name note "minutes" minutes "run_id" rid)
+            (:exit (spec/run ctx [(:hc ctx) "send" parent
+                                  (str "CHECKIN(" name "): still working after " minutes "m. "
+                                       (when progress (str "Progress: " progress ". ")) note
+                                       " — it continues unless you steer: ask --to " name
+                                       " '<guidance>' | ask --done " name)]))))))))
+
+(defn progress-packet
+  "Packet for `ask --progress [n/m] <text>`."
+  [text]
+  (let [[_ done total note] (re-matches #"(?s)\s*(\d{1,4})/(\d{1,4})(?:\s+(.*))?" text)]
+    (state/json-string (if done
+                         (state/omap "note" (or note "") "done" (parse-long done) "total" (parse-long total))
+                         (state/omap "note" text)))))
 
 (defn close-tasks
   "Close terminals, log done events, and print closed names."
@@ -460,18 +504,27 @@
                             :inherit true}
                            nil)))
 
+(defn- latest-progress
+  "Child name -> its newest progress as text, `n/m note`."
+  [ctx]
+  (into {} (for [{:strs [event name text done total]} (try (spawn/read-history ctx) (catch IOException _ nil))
+                 :when (= event "progress")]
+             [name (str/trim (str (when total (str done "/" total " ")) text))])))
+
 (defn- list-children [ctx]
-  (doseq [t (spawn/children ctx)]
+  (doseq [:let [progress (latest-progress ctx)]
+          t (spawn/children ctx)]
     (let [labels (get t "labels")]
       (println (str (state/value-text (get t "name")) "\t"
                     (state/value-text (get labels "agent")) ":" (state/value-text (get labels "model" ""))
-                    "\tturn " (state/value-text (get t "turn"))))))
+                    "\tturn " (state/value-text (get t "turn"))
+                    (when-let [p (get progress (get t "name"))] (str "\t" p))))))
   (spawn/print-ungraded ctx "")
   0)
 
 (defn- wait-cli [ctx child]
-  (let [target (if child (get (own-child ctx child) "address") "--children")
-        {:keys [exit out err]} (spec/run ctx [(:hc ctx) "wait" target])
+  (let [target (if child [(get (own-child ctx child) "address")] ["--children" "all"])
+        {:keys [exit out err]} (spec/run ctx (into [(:hc ctx) "wait"] target))
         out (trim-whitespace out)]
     (when-not (zero? exit)
       (spec/die (or (not-empty (trim-whitespace err)) out)))
@@ -495,6 +548,8 @@
     (case flag
       "--reply" (do (require-cli-args args 1) (report ctx (str/join " " args)))
       "--report" (report ctx (slurp *in*))
+      "--checkin" (checkin ctx (slurp *in*))
+      "--progress" (do (require-cli-args args 1) (checkin ctx (progress-packet (str/join " " args))))
       "--to" (do (require-cli-args args 2)
                  (spawn/hc ctx "send" (get (own-child ctx arg1) "address") (str/join " " (next args)))
                  0)

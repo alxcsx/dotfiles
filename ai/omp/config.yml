@@ -1,10 +1,10 @@
 modelRoles:
   plan: openai-codex/gpt-6.2-sol:high
   advisor: openai-codex/gpt-6.2-sol:high
-  task: opencode-go/deepseek-v4.1-flash:auto
+  task: openai-codex/gpt-6.2-sol:auto
   smol: llamacpp/local-code:high
   commit: llamacpp/local-fast:low
-  default: opencode-go/deepseek-v4.1-flash
+  default: openai-codex/gpt-6.2-sol
   judge: opencode-go/jev-1.13-free
   slow: openai-codex/gpt-6.2-sol:auto
   vision: openai-codex/gpt-6.2-sol
@@ -37,19 +37,15 @@ retry:
     advisor:
       - opencode-go/deepseek-v4-pro:high
     task:
-      - openai-codex/gpt-6.2-sol:auto
-      - openai-codex/gpt-6.1-terra:auto
+      - opencode-go/deepseek-v4.1-flash:auto
     default:
-      - openai-codex/gpt-6.2-sol
-      - openai-codex/gpt-6.1-terra
+      - opencode-go/deepseek-v4.1-flash
     commit:
       - opencode-go/deepseek-v4.1-flash:low
       - openai-codex/gpt-6.2-sol:low
-      - openai-codex/gpt-6.1-terra:low
     smol:
       - opencode-go/deepseek-v4.1-flash:high
       - openai-codex/gpt-6.2-sol:high
-      - openai-codex/gpt-6.1-terra:high
     slow:
       - opencode-go/deepseek-v4-pro:auto
 symbolPreset: nerd

@@ -2,14 +2,12 @@
   "implement": {
     "when": "Write or change code: add a feature, fix a straightforward bug, write tests, refactor.",
     "agents": [
-      "omp:opencode-go/deepseek-v4.1-flash",
       "omp:openai-codex/gpt-6.2-sol",
+      "omp:opencode-go/deepseek-v4.1-flash",
       "agy:hydrogen",
-      "omp:github-copilot/mai-code-2",
       "agy:neon",
       "opencode:opencode/deepseek-v4.1-flash-free",
-      "omp:openai-codex/gpt-6.1-terra",
-      "omp:github-copilot/mai-code-2-flash"
+      "omp:github-copilot/mai-code-2"
     ]
   },
   "hard": {
@@ -39,7 +37,7 @@
       "opencode:opencode/deepseek-v4.1-flash-free",
       "opencode:opencode/hy4-flash-free",
       "omp:llamacpp/local-code",
-      "omp:github-copilot/mai-code-2-flash"
+      "omp:opencode-go/deepseek-v4.1-flash"
     ],
     "disable": [
       "mcp:chrome-devtools"
@@ -52,7 +50,7 @@
       "opencode:opencode/hy4-flash-free",
       "agy:hydrogen",
       "omp:llamacpp/local-fast",
-      "omp:github-copilot/mai-code-2-flash"
+      "omp:opencode-go/deepseek-v4.1-flash"
     ],
     "disable": [
       "mcp:chrome-devtools"
@@ -74,8 +72,7 @@
     "when": "Frontend, UI, CSS, design polish, accessibility, layout, typography, or browser debugging.",
     "agents": [
       "omp:openai-codex/gpt-6.2-sol",
-      "agy:hydrogen",
-      "omp:github-copilot/mai-code-2-flash"
+      "agy:hydrogen"
     ],
     "skills": "better-*,build-design,state-machine,variant,break,teardown,explain-interface,interface-review",
     "only_mcp": "chrome-devtools"
