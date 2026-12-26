@@ -61,6 +61,13 @@
        ;; ZDOTDIR/.zshrc links into this repo; the bin symlink below puts opencode on PATH.
        :install-cmd ["https://opencode.ai/install" "--no-modify-path"]})
      (mkdir (bin))
+     ;; Copies the package manager owns are updated with the system.
+     (step "Update Claude Code"
+       :when (fs/executable? (bin "claude"))
+       (sh (bin "claude") "update"))
+     (step "Update Antigravity CLI (agy)"
+       :when (fs/executable? (bin "agy"))
+       (sh (bin "agy") "update"))
      (step "Symlink opencode to bin"
        :when (and (fs/executable? opencode-src) (not (fs/exists? opencode-dest)))
        (sh "ln" "-s" opencode-src opencode-dest))
@@ -280,8 +287,10 @@
 (defn- update-opencode! [ctx]
   (let [bin-path (or (some-> (exec/which "opencode") str)
                      (str (fs/path (get-in ctx [:dirs :home]) ".opencode" "bin" "opencode")))]
-    (exec/run-command! ctx [bin-path "upgrade"] {})
-    0))
+    ;; v1 only moves to v2 when told to; v2 has no --major.
+    (exec/run-command! ctx (cond-> [bin-path "upgrade"]
+                             (str/starts-with? (str (out bin-path "--version")) "1.") (conj "--major"))
+                       {})))
 
 (defn- herdr-installed? [_]
   (which "herdr"))
