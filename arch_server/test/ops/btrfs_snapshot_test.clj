@@ -9,20 +9,26 @@
     (fs/with-temp-dir [root {}]
       (let [stub (fs/path root "stub")
             log (str (fs/path root "log"))
-            old (mapv #(str (fs/path root %)) ["home-old one" "home-old two"])
-            env {"PATH" (str root ":" (System/getenv "PATH"))
-                 "FIXTURE" (str root) "LOG" log "REAL_FIND" (str (fs/which "find"))}
-            run! (fn [mode]
+            top (str (fs/path root "top"))
+            snapshots (fs/create-dirs (fs/path top "snapshots"))
+            snapshot #(str (fs/path snapshots %))
+            old (mapv snapshot ["home-2020-01-01_0000" "home-2020-01-01_0015"])
+            recent (snapshot (str "home-" (.format (java.time.LocalDateTime/now)
+                                                   (java.time.format.DateTimeFormatter/ofPattern "yyyy-MM-dd_0000"))))
+            script (str (fs/path root "script.sh"))
+            env {"PATH" (str root ":" (System/getenv "PATH")) "LOG" log}
+            run! (fn []
                    (spit log "")
-                   (let [result @(proc/process {:cmd ["bash" "arch_server/backup/btrfs-snapshot.sh"]
-                                                :extra-env (assoc env "MODE" mode) :out :string :err :string})]
+                   (let [result @(proc/process {:cmd ["bash" script]
+                                                :extra-env env :out :string :err :string})]
                      (assoc result :events (fs/read-all-lines log))))]
+        (spit script (str/replace (slurp "arch_server/backup/btrfs-snapshot.sh")
+                                  #"(?m)^TOP=\S+" (str "TOP=" top)))
         (spit (str stub) "#!/bin/sh
 case ${0##*/} in
-  mountpoint) [ \"$MODE\" = scan-error ] ;;
+  mountpoint) exit 1 ;;
   mkdir|mount) exit 0 ;;
   umount) printf 'unmount\\n' >>\"$LOG\" ;;
-  find) shift; [ \"$MODE\" != scan-error ] && exec \"$REAL_FIND\" \"$FIXTURE\" \"$@\"; exit 3 ;;
   btrfs)
     case $2 in
       snapshot) exit 0 ;;
@@ -34,19 +40,17 @@ case ${0##*/} in
 esac
 ")
         (fs/set-posix-file-permissions stub "rwx------")
-        (doseq [name ["mountpoint" "mkdir" "mount" "umount" "find" "btrfs"]]
+        (doseq [name ["mountpoint" "mkdir" "mount" "umount" "btrfs"]]
           (fs/create-sym-link (fs/path root name) stub))
-        (let [{:keys [exit out events]} (run! "no-expiry")]
+        (let [{:keys [exit out events]} (run!)]
           (is (zero? exit))
-          (is (re-find #"^created /mnt/btrfs/snapshots/home-\d{4}-\d{2}-\d{2}_\d{4}\n$" out))
+          (is (re-find #"^created .*/snapshots/home-\d{4}-\d{2}-\d{2}_\d{4}\n$" out))
           (is (= ["unmount"] events)))
-        (doseq [path old] (fs/create-dir path))
-        (apply proc/shell "touch" "-d" "10 days ago" old)
-        (let [{:keys [exit out events]} (run! "delete-error")]
+        ;; A snapshot inherits the mtime of /home: only the date in its name counts.
+        (doseq [path (conj old recent)] (fs/create-dir path))
+        (proc/shell "touch" "-d" "10 days ago" recent)
+        (let [{:keys [exit out events]} (run!)]
           (is (pos? exit))
           (is (= (set old) (set (butlast events))))
           (is (= "unmount" (last events)))
-          (is (= [(str "pruned " (second events))] (filter #(str/starts-with? % "pruned ") (str/split-lines out)))))
-        (let [{:keys [exit events]} (run! "scan-error")]
-          (is (pos? exit))
-          (is (empty? events)))))))
+          (is (= [(str "pruned " (second events))] (filter #(str/starts-with? % "pruned ") (str/split-lines out)))))))))
