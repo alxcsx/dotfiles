@@ -235,6 +235,20 @@
     (catch Exception _
       ["out" "local" "daemon not responding"])))
 
+(defn carry-over
+  "Keep the last windows of pools whose probe failed. Account rows (pool:account)
+  are dropped once their pool has fresh data: that login was removed or rejected."
+  [fresh prev now]
+  (reduce
+   (fn [m [k windows]]
+     (if (and (not (contains? fresh k))
+              (not (contains? fresh (first (str/split k #":" 2))))
+              (some (fn [[_ _ reset]] (or (not (number? reset)) (> reset now))) windows))
+       (assoc m k windows)
+       m))
+   fresh
+   prev))
+
 (defn collect [env refresh?]
   (let [cache (state/quota-path env)
         [prev prev-age]
@@ -260,18 +274,7 @@
                    (mapv deref probe-futures))
             now (proc/now-seconds)
             found (if (and (map? prev) (seq prev) (< prev-age 3600))
-                    (reduce
-                     (fn [m [k windows]]
-                       (if (and (not (contains? m k))
-                                (seq windows)
-                                (some (fn [w]
-                                        (let [r (nth w 2)]
-                                          (or (not (number? r)) (> r now))))
-                                      windows))
-                         (assoc m k windows)
-                         m))
-                     fresh
-                     prev)
+                    (carry-over fresh prev now)
                     fresh)]
         (state/write-json! cache found)
         (state/append-jsonl! (state/quota-history-path env)
