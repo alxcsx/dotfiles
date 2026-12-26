@@ -7,20 +7,26 @@
 (deftest cli-parsing
   (is (= {:workspace "/w/project"
           :readonly false
+          :offline false
           :command ["echo" "hi"]}
          (sandbox/parse-args ["--workspace" "/w/project" "--" "echo" "hi"])))
   (is (= {:workspace "/w/project"
           :readonly true
+          :offline false
           :command ["true"]}
          (sandbox/parse-args ["--workspace" "/w/project" "--readonly" "--" "true"])))
   (is (= {:workspace "/w/project"
           :readonly false
+          :offline false
           :command ["--readonly" "true"]}
          (sandbox/parse-args ["--workspace" "/w/project" "--" "--readonly" "true"])))
   (is (= {:workspace "/w/project"
           :readonly true
+          :offline false
           :command []}
          (sandbox/parse-args ["--workspace" "/w/project" "--readonly" "--"])))
+  (is (= {:workspace "/w" :readonly true :offline true :command ["true"]}
+         (sandbox/parse-args ["--workspace" "/w" "--readonly" "--offline" "--" "true"])))
   (is (nil? (sandbox/parse-args [])))
   (is (nil? (sandbox/parse-args ["--help"])))
   (is (nil? (sandbox/parse-args ["run" "--workspace" "/w" "--" "true"])))
@@ -34,12 +40,21 @@
           module (fs/path workspace "ai")
           paths (mapv #(str (fs/create-dirs (fs/path module %))) ["bin" "src" "omp"])
           ctx {:env {"HOME" (str root)} :bin (first paths) :cwd workspace}
-          argv (sandbox/bwrap-argv ctx workspace false (fs/path root "outbox") ["true"])
+          argv (sandbox/bwrap-argv ctx workspace false false (fs/path root "outbox") ["true"])
           mounts (vec (partition 3 1 argv))
           workspace-bind (.indexOf mounts ["--bind" workspace workspace])]
       (is (not (neg? workspace-bind)))
       (doseq [path paths]
         (is (< workspace-bind (.indexOf mounts ["--ro-bind" path path])) path)))))
+
+(deftest offline-cuts-the-network-and-its-sockets
+  (let [argv (fn [offline]
+               (sandbox/bwrap-argv {:env {"HOME" "/h"} :bin "/b/bin" :cwd "/w"} "/w" false offline "/o" ["true"]))
+        pairs (set (partition 2 1 (argv true)))]
+    (is (some #{"--unshare-net"} (argv true)))
+    (is (contains? pairs ["--tmpfs" "/run"]))
+    (is (some #{"UNIX-CONNECT:/o/llama.sock"} (argv true)))
+    (is (not-any? #{"--unshare-net" "/run"} (argv false)))))
 
 (deftest reads-only-bounded-regular-messages
   (fs/with-temp-dir [root {}]

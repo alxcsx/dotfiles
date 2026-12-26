@@ -49,6 +49,7 @@
       "omp:llamacpp/local-general",
       "omp:llamacpp/local-fast"
     ],
+    "sandbox": "offline",
     "disable": [
       "mcp:chrome-devtools"
     ]
