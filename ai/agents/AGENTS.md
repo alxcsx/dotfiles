@@ -23,7 +23,7 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 - Large or parallel work: one spec, one child, one review at the end.
 - Review (different model family) only for schema, auth, concurrency and
   migration changes, or one batch review before a release. Not per change.
-- Full suites never run locally: derby runs them after each push (`just ci`).
+- Full suites never run locally: CI runs them after each push (`just ci`).
 - Unfinished work only: pipe `# Title`, goal, state, decisions and next steps
   (≤30 lines) to `agent-context save <task-slug>` in the task folder. Share the path; no INDEX.md edits.
 - `agent-context handoff [keywords...]`: prefer topic, else sole or closest unique folder match.
