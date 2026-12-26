@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# exo-healthguard — restart an app test instance whose healthcheck has gone red.
+# healthguard — restart a container whose healthcheck has gone red, if opted in by label.
 #
 # Why this exists: docker/podman restarts on *exit*, not on *unhealthy*. When an extension
 # crashes the native runner the BEAM stays alive (`--no-halt`) with every listener drained,
@@ -7,21 +7,24 @@
 #
 # Capped on purpose: a restart throws away /tmp uploads, so an uncapped guard turns
 # "upload a bad extension" into a one-minute wiper that eats the upload each time. After CAP
-# restarts in an hour it stops and says so on Telegram instead of looping (logged to the journal).
+# restarts in an hour it stops and says so in the journal instead of looping (logged to the journal).
 set -uo pipefail
 
-INSTANCES=${INSTANCES:-exoforge1 exoforge2 exoforge3 exoforge4}
+LABEL=${HEALTHGUARD_LABEL:-io.server.healthguard=true}   # opt-in label
 CAP=${CAP:-3}                                    # restarts per instance per hour
-STATE=${STATE:-$HOME/.local/state/exo-healthguard}
+STATE=${STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/healthguard}
 export PATH="/usr/local/bin:/usr/bin:/bin"
 
 mkdir -p "$STATE"
 log() { printf '%s %s\n' "$(date -Is)" "$*"; }
 
-# Alerts go to the journal only (the Telegram/hermes route was removed).
-notify() { log "ALERT: $1"; }
+# Alerts go to the journal; optional HEALTHGUARD_NOTIFY_CMD receives the message on stdin.
+notify() {
+  log "ALERT: $1"
+  if [ -n "${HEALTHGUARD_NOTIFY_CMD:-}" ]; then printf '%s\n' "$1" | $HEALTHGUARD_NOTIFY_CMD || true; fi
+}
 
-for name in $INSTANCES; do
+for name in $(podman ps --filter "label=$LABEL" --format '{{.Names}}' 2>/dev/null); do
   read -r run health <<<"$(podman inspect -f \
     '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' \
     "$name" 2>/dev/null)" || continue

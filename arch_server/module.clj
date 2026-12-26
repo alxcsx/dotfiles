@@ -30,6 +30,8 @@
      (kernel-steps)
      (submodule-step "network" "Cloudflare DDNS, WAN check, file share"
                      "cloudflare-ddns" ["cloudflare-ddns.ts=cloudflare-ddns" "wan-check" "share"])
+     (submodule-step "healthguard" "Restart unhealthy labelled containers"
+                     "healthguard" ["healthguard"])
      (submodule-step "backup" "Restic off-site backup, btrfs snapshots, weekly scan"
                      "backup" ["backup.sh" "btrfs-snapshot.sh" "maintenance-scan.sh"])
      (static-sites-steps)

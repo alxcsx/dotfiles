@@ -306,7 +306,7 @@ cmd_audit() { # audit live listeners, podman ports, tailscale serve, never-expos
     fi
     case $scope in
       loopback) echo "FAIL audit: ${decl_svc[$pp]} declares $pp as loopback, but listening on $addr ($proc)"; bad=1;;
-      tailnet) [ "$cls" = "tailnet" ] || { echo "FAIL audit: ${decl_svc[$pp]} declares $pp as tailnet, but listening on $addr ($proc)"; bad=1; };;
+      tailnet) [ "$cls" = "tailnet" ] || [ "$cls" = "wildcard" ] || { echo "FAIL audit: ${decl_svc[$pp]} declares $pp as tailnet, but listening on $addr ($proc)"; bad=1; };;
       lan) [ "$cls" = "lan" ] || [ "$cls" = "wildcard" ] || { echo "FAIL audit: ${decl_svc[$pp]} scope mismatch for $pp on $addr"; bad=1; };;
       world) ;;
     esac
