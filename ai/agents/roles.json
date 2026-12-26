@@ -31,13 +31,23 @@
       "mcp:chrome-devtools"
     ]
   },
-  "local": {
-    "when": "Small, well-scoped code edit, docstring, or single-function test where local reasoning is enough.",
+  "free": {
+    "when": "Small, well-scoped code edit, docstring, or single-function test that a small free model can handle.",
     "agents": [
       "opencode:opencode/deepseek-v4.1-flash-free",
       "opencode:opencode/hy4-flash-free",
+      "omp:llamacpp/local-code"
+    ],
+    "disable": [
+      "mcp:chrome-devtools"
+    ]
+  },
+  "local": {
+    "when": "Private or offline work that must stay on this machine's llama.cpp models. Only by name, never chosen by auto.",
+    "agents": [
       "omp:llamacpp/local-code",
-      "omp:opencode-go/deepseek-v4.1-flash"
+      "omp:llamacpp/local-general",
+      "omp:llamacpp/local-fast"
     ],
     "disable": [
       "mcp:chrome-devtools"

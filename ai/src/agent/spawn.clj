@@ -16,7 +16,7 @@
 
 (declare start-watcher! launch! record-launch! pick agent-argv partition-colon env-string quota* route-task spawn-parent
          child-task child-context warn! env-argv-strings child-argv launch-child!
-         record-start! print-ungraded ungraded-recent)
+         record-start! print-ungraded ungraded-recent local-model?)
 
 (def ^:private max-children 3)
 (def ^:private max-respawns 3)
@@ -113,8 +113,9 @@
                       (when-let [twin (models/free-twin @catalog model)] ["opencode" twin])))]
     (if (contains? roles target)
       (let [candidates (for [id (get-in roles [target "agents"])
-                             :let [[_ model :as listed] (partition-colon id)
-                                   twin (free-twin model)]
+                             :let [[agent model :as listed] (partition-colon id)]
+                             :when (or (not= target "local") (local-model? agent model))
+                             :let [twin (free-twin model)]
                              candidate (if twin [twin listed] [listed])]
                          [candidate (or (= candidate twin) (str/ends-with? model "-free"))])]
         (or
@@ -293,15 +294,17 @@
   (let [auto? (= target "auto")
         routed (cond auto? "auto" (contains? roles target) "role" :else "explicit")
         target (if auto?
-                 (classify ctx (if spec (get spec "goal") (str/join " " args)) roles)
+                 (classify ctx (if spec (get spec "goal") (str/join " " args))
+                           ;; The judge is a cloud model, so `local` is only ever asked for by name.
+                           (dissoc roles "local"))
                  target)
-        upgrade? (and (#{"quick" "local"} target) spec
+        upgrade? (and (#{"quick" "free"} target) spec
                       (or (> (count (get spec "files" [])) 1)
                           (> (text/code-point-count (get spec "goal" "")) 400)))
         chosen (if upgrade? "implement" target)]
     (when upgrade?
       (warn! (str "ask: spec too big for '" target "' (>1 file or long goal); using 'implement'")))
-    (when (and spec (not (seq (get spec "files"))) (#{"implement" "hard" "local"} chosen))
+    (when (and spec (not (seq (get spec "files"))) (#{"implement" "hard" "free" "local"} chosen))
       (warn! (str "ask: warning: read-only spec (no files[]) sent to '"
                   chosen "'; consider 'review' or 'review-deep'")))
     [chosen (if upgrade? (str routed "+upgraded") routed)]))
@@ -364,13 +367,18 @@
       (value/present skills) (insert-at-1 (str "--skills=" skills))
       (value/present only_mcp) (insert-at-1 (str "--only-mcp=" only_mcp)))))
 
-(defn- omp-child-config [ctx]
-  (str (fs/path (fs/parent (fs/absolutize (:bin-dir ctx))) "omp" "child.yml")))
+(defn- omp-overlay [ctx file]
+  (str (fs/path (fs/parent (fs/absolutize (:bin-dir ctx))) "omp" file)))
+
+(defn- local-model? [agent model]
+  (and (= agent "omp") (str/starts-with? (models/model-id agent (or model "") "") "llamacpp/")))
 
 (defn- child-argv [ctx agent model effort task role-cfg sandbox sudo ask-ctx]
   (let [argv (agent-argv ctx agent model effort task)
         argv (if (= agent "omp")
-               (insert-at-1 (apply-role-profile ctx argv role-cfg) "--config" (omp-child-config ctx))
+               (cond-> (insert-at-1 (apply-role-profile ctx argv role-cfg) "--config" (omp-overlay ctx "child.yml"))
+                 (local-model? agent model)
+                 (insert-at-1 "--offline" "--config" (omp-overlay ctx "local.yml")))
                argv)
         linux? (= (:platform ctx) "linux")
         sandbox? (and sandbox (not= agent "agy") (not (value/present sudo))

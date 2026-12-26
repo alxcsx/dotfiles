@@ -1,0 +1,26 @@
+# Overlay for omp children on a llama.cpp model: nothing falls back to a cloud
+# model. Disables every provider in config.yml's enabledProviders but llamacpp.
+disabledProviders:
+  - github-copilot
+  - openai-codex
+  - opencode-go
+  - openrouter
+retry:
+  modelFallback: false
+# local-fast is the one model every machine profile has.
+modelRoles:
+  default: llamacpp/local-fast
+  plan: llamacpp/local-fast
+  advisor: llamacpp/local-fast
+  task: llamacpp/local-fast
+  smol: llamacpp/local-fast
+  commit: llamacpp/local-fast
+  judge: llamacpp/local-fast
+  slow: llamacpp/local-fast
+  vision: llamacpp/local-fast
+web_search:
+  enabled: false
+fetch:
+  enabled: false
+browser:
+  enabled: false

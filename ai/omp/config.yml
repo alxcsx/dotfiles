@@ -44,6 +44,7 @@ retry:
       - opencode-go/deepseek-v4.1-flash:low
       - openai-codex/gpt-6.2-sol:low
     smol:
+      - llamacpp/local-fast:high
       - opencode-go/deepseek-v4.1-flash:high
       - openai-codex/gpt-6.2-sol:high
     slow:

@@ -13,7 +13,7 @@
    :plan    [["hard"] "high"]
    :slow    [["hard"] "auto"]
    :advisor [["hard"] "high"]
-   :smol    [["local" "implement"] "high"]
+   :smol    [["free" "quick" "implement"] "high"]
    :commit  [["quick" "implement"] "low"]
    :vision  [["ui"] nil]})
 
