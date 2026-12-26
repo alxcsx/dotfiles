@@ -20,6 +20,16 @@
         ]
       }
     ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agent-gate --client claude --event stop-failure"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

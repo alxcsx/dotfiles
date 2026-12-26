@@ -1,6 +1,7 @@
 (ns agent.ask
   "Delegate to a child agent in Herdr core (hc)."
   (:require [agent.acceptance :as acceptance]
+            [agent.cooldown :as cooldown]
             [agent.disabled :as disabled]
             [agent.gate-io :as gate-io]
             [agent.proc :as proc]
@@ -17,11 +18,11 @@
             [flatland.ordered.map :as ordered])
   (:import [java.io IOException]
            [java.nio.charset StandardCharsets]
-           [java.nio.file CopyOption Files StandardCopyOption]
+           [java.nio.file CopyOption FileAlreadyExistsException Files StandardCopyOption]
            [java.security SecureRandom]
            [java.util HexFormat]))
 
-(declare todo-progress print-disabled run-cli context require-cli-args dispatch-cli system-env
+(declare drop-packet! respawn-failed! todo-progress print-disabled run-cli context require-cli-args dispatch-cli system-env
          reported-marker move-replace! close-later save-handoff-report refresh-quota
          latest-progress active-run reap-terminals unique-terminal record-gone! reap-idle!
          is-active-task mono-seconds random-hex linux-platform?)
@@ -61,6 +62,9 @@
        "Roles are listed in agents/roles.json; the first candidate with quota wins.\n"
        "omp children send CHECKIN(<child>) every 25 minutes of work and keep going\n"
        "(ASK_CHECKIN_MINUTES, 0 = never; ASK_MAX_TIME=<duration> adds a hard stop).\n"
+       "A child whose model fails sends FAILED(<child>): quota and outage errors restart\n"
+       "the task on the next model, and the failed one is skipped until its reset time\n"
+       "(30 minutes if unknown; ask --disabled lists it, ask --enable <agent:model> clears it).\n"
        "A child belongs to the terminal and git project that started it, ends with its\n"
        "parent, and is closed and removed once it has reported."))
 
@@ -273,11 +277,7 @@
   (let [env (:env ctx)
         outbox (value/present (get env "ASK_OUTBOX"))]
     (if outbox
-      (let [token ((:token-hex ctx) 4)
-            draft (str (fs/path outbox (str ".checkin-" token)))]
-        (fs/spit draft text)
-        (move-replace! draft (str (fs/path outbox (str "checkin-" token ".json"))))
-        0)
+      (drop-packet! ctx outbox "checkin" text)
       (let [packet (state/parse-json! text)
             {:strs [minutes note done total subagent]} (merge packet (todo-progress packet))
             counts (mapcat (fn [k] (when (nat-int? (get packet k)) [k (get packet k)])) ["calls" "errors"])
@@ -313,6 +313,51 @@
                                        (when progress (str "Progress: " progress ". ")) note
                                        " — it continues unless you steer: ask --to " name
                                        " '<guidance>' | ask --done " name)]))))))))
+
+(defn failure
+  "Handle a child's model error, JSON {name, status, message, reset, retry_after, kind}:
+  skip the model for a while and tell the parent. Quota and outage errors also restart
+  the task on the next model and close this child. Returns 0 when this child is done, else 4."
+  [ctx text]
+  (if-let [outbox (value/present (get-in ctx [:env "ASK_OUTBOX"]))]
+    (drop-packet! ctx outbox "failure" text)
+    (let [packet (state/parse-json! text)
+          {:strs [name address parent labels]} (spawn/terminal ctx (spawn/me ctx))
+          _ (when-not (and (= "1" (get labels "ask")) (value/present parent))
+              (spec/die "this terminal is not a delegated child"))
+          name (or (value/present name) address)
+          model (str (get labels "agent") ":" (get labels "model"))
+          kind (cooldown/kind packet)
+          message (slice-code-points
+                   (str/join " " (text/split-whitespace (str (get packet "name") " " (get packet "message")))) 0 300)
+          until (cooldown/until ((:now-fn ctx)) packet)
+          rid (trusted-run-id ctx labels true)
+          marker (reported-marker ctx name)
+          tell (fn [outcome]
+                 (spec/run ctx [(:hc ctx) "send" parent
+                                (str "FAILED(" name "): " kind " error on " model ": " message " — " outcome)]))]
+      (when (#{"quota" "outage" "login"} kind)
+        (cooldown/record! ctx model kind until message))
+      (if (fs/exists? marker)
+        0
+        (let [{:keys [started reason handled]} (when (#{"quota" "outage"} kind)
+                                                 (respawn-failed! ctx parent rid marker))]
+          (cond
+            handled 0
+            started
+            (let [[new-name new-model] started]
+              (spec/log ctx "exit" name message "reason" "respawned" "kind" kind
+                        "respawned_as" new-name "run_id" rid)
+              (tell (str "restarted as " new-name " (" new-model "); nothing to do"))
+              (close-later ctx address)
+              0)
+            :else
+            (do
+              (spec/log ctx "failure" name message "kind" kind "run_id" rid)
+              (tell (str (when reason (str "not restarted: " reason ". "))
+                         (when (= "login" kind) (str "Log in again, then ask --enable " model ". "))
+                         "It is idle: ask --to " name " '<guidance>' | ask --done " name))
+              4)))))))
 
 (defn todo-progress
   "Progress of a native todo list, or nil when the packet has none: omp sends
@@ -436,6 +481,34 @@
 (defn- reported-marker [ctx name]
   (state/join-path (state/reported-dir (:env ctx))
                    (str/replace (str name) #"[^A-Za-z0-9._-]+" "_")))
+
+(defn- drop-packet!
+  "Leave a packet for the process outside the sandbox."
+  [ctx outbox prefix text]
+  (let [token ((:token-hex ctx) 4)
+        draft (str (fs/path outbox (str "." prefix "-" token)))]
+    (fs/spit draft text)
+    (move-replace! draft (str (fs/path outbox (str prefix "-" token ".json"))))
+    0))
+
+(defn- respawn-failed!
+  "Start a failed child's task again. The report marker is claimed first, so a child
+  is replaced once and cannot report as well. Returns {:started [name model]}, {:reason why}
+  or {:handled true} when another call claimed it."
+  [ctx parent rid marker]
+  (let [launch (when rid (state/read-json (state/launch-path (:env ctx) rid)))
+        claimed (when launch
+                  (fs/create-dirs (fs/parent marker))
+                  (try (fs/create-file marker) (catch FileAlreadyExistsException _ nil)))]
+    (cond
+      (nil? launch) {:reason "its launch was not recorded"}
+      (nil? claimed) {:handled true}
+      :else
+      (try
+        {:started (spawn/respawn ctx parent launch)}
+        (catch Exception e
+          (fs/delete-if-exists marker)
+          {:reason (or (::spec/message (ex-data e)) (ex-message e))})))))
 
 (defn- move-replace! [from to]
   ;; fs/move interprets an existing directory as a destination container.
@@ -591,6 +664,7 @@
       "--reply" (do (require-cli-args args 1) (report ctx (str/join " " args)))
       "--report" (report ctx (slurp *in*))
       "--checkin" (checkin ctx (slurp *in*))
+      "--failure" (failure ctx (slurp *in*))
       "--progress" (do (require-cli-args args 1) (checkin ctx (progress-packet (str/join " " args))))
       "--to" (do (require-cli-args args 2)
                  (spawn/hc ctx "send" (get (own-child ctx arg1) "address") (str/join " " (next args)))
@@ -607,10 +681,14 @@
                     0)
       "--stats" (stats-cli ctx args)
       ("--disable" "--enable") (do (require-cli-args args 1)
+                                   (when (= flag "--enable") (cooldown/clear! ctx arg1))
                                    (print-disabled (disabled/set-disabled! (:bin-dir ctx) arg1 (= flag "--disable")))
                                    0)
       "--sync" (do (disabled/sync! (:bin-dir ctx)) 0)
-      "--disabled" (do (print-disabled (disabled/entries (:bin-dir ctx))) 0)
+      "--disabled" (do (print-disabled (disabled/entries (:bin-dir ctx)))
+                       (doseq [entry (vals (cooldown/active ctx))]
+                         (println (str "cooling down: " (cooldown/describe entry))))
+                       0)
       "--ls" (list-children ctx)
       "--wait" (wait-cli ctx arg1)
       "--done" (do (require-cli-args args 1)

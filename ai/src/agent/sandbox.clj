@@ -51,6 +51,8 @@
 (defn writable-paths [env]
   [(pjoin (state/home env) ".omp")
    (pjoin (state/data-home env) "omp")
+   (pjoin (state/data-home env) "opencode")
+   (pjoin (state/state-home env) "opencode")
    (state/claude-config-dir env)
    (pjoin (state/home env) ".claude")
    (pjoin (state/home env) ".gemini")
@@ -194,6 +196,17 @@
                       20000)
     (catch Exception _ nil)))
 
+(defn forward-failure!
+  "Hand a child's model error to ask --failure outside the sandbox. True when the
+  task moved to another child, so this one owes no report."
+  [ctx text]
+  (try
+    (zero? (:exit (proc/run-process {:cmd [(pjoin (:bin ctx) "ask") "--failure"] :in text
+                                     :out :discard :err :discard
+                                     :env (filtered-ask-env (:env ctx) nil nil)}
+                                    120000)))
+    (catch Exception _ false)))
+
 (defn forward-request!
   "Validate and forward one outbox permission request. Returns its id or nil."
   [ctx workspace text]
@@ -289,6 +302,9 @@
 
                 (str/starts-with? name "checkin-")
                 (do (forward-checkin! ctx text) false)
+
+                (str/starts-with? name "failure-")
+                (do (when (forward-failure! ctx text) (swap! reported conj true)) false)
 
                 :else
                 (do

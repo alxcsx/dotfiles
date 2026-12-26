@@ -108,4 +108,10 @@
       (is (= ["5h" 0.75 "7d" 0.5] [label left week-label week-left]))
       (is (= [12 4 0 50] [(.getMonthValue midnight) (.getDayOfMonth midnight) (.getHour midnight) (.getMinute midnight)]))
       (is (= 21 (.getHour evening)))
+      (let [out (str "Current session: 22% used · 3h 38m of 5h · resets Dec 26, 3:50pm (UTC)\n"
+                     "Current week (all models): 8% used · day 1 of 7 · resets Jan 1, 2027, 9pm (UTC)")
+            found (with-redefs [proc/run-process (fn [_ _] {:exit 0 :out (json/generate-string {"result" out})})]
+                    (get (quota/claude-windows {"HOME" (str root)}) "claude"))]
+        (is (every? number? (map last found)))
+        (is (= [15 21] (map #(.getHour (zdt (last %))) found))))
       (is (nil? (get-in (windows "nonsense" "Dec 4, 9pm (UTC)") [0 2]))))))

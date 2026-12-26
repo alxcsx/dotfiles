@@ -65,6 +65,14 @@
 (defn reported-dir [env]
   (join-path (agents-dir env) "reported"))
 
+(defn cooldown-dir [env]
+  (join-path (agents-dir env) "cooldowns"))
+
+(defn launch-path
+  "What `ask` was asked to start for a run, kept to start it again elsewhere."
+  [env run-id]
+  (join-path (agents-dir env) "launches" (str run-id ".json")))
+
 (defn context-dir [env]
   (join-path (agents-dir env) "context"))
 

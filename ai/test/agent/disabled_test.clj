@@ -28,7 +28,7 @@
 (deftest toggling-updates-omp-and-routing
   (fs/with-temp-dir [root {}]
     (let [{:keys [bin config]} (fixture! root)
-          ctx {:bin-dir bin :env {} :which-fn (constantly "/bin/agent")}
+          ctx {:bin-dir bin :env {"HOME" (str root)} :now-fn (constantly 1000) :which-fn (constantly "/bin/agent")}
           rows {"copilot" "ok" "omp" "ok"}]
       (is (= ["omp" "omp" "github-copilot/mai"] (spawn/pick ctx "omp" rows)))
       (is (= ["github-copilot"] (disabled/set-disabled! bin "copilot" true)))

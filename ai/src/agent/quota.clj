@@ -152,8 +152,8 @@
               (and dir (fs/directory? dir)) (assoc "CLAUDE_CONFIG_DIR" dir))
         out (state/parse-json (run-probe env ["claude" "-p" "/usage" "--output-format" "json" "--no-session-persistence"]))
         result (get out "result")
-        patterns [["5h" #"Current session: ([0-9]+(?:\.[0-9]+)?)% used(?: · resets ([^\n]+))?"]
-                  ["7d" #"Current week \(all models\): ([0-9]+(?:\.[0-9]+)?)% used(?: · resets ([^\n]+))?"]]
+        patterns [["5h" #"Current session: ([0-9]+(?:\.[0-9]+)?)% used(?:[^\n]*? · resets ([^\n]+))?"]
+                  ["7d" #"Current week \(all models\): ([0-9]+(?:\.[0-9]+)?)% used(?:[^\n]*? · resets ([^\n]+))?"]]
         windows (reduce
                  (fn [acc [label pat]]
                    (let [matcher (re-matcher pat result)]
@@ -438,7 +438,7 @@
             (throw e)))))))
 
 (defn- claude-reset [text]
-  (let [m (re-find #"(?U)\A(\w{3}) (\d+), (\d+)(?::(\d+))?(am|pm) \(([^)]+)\)" (str text))]
+  (let [m (re-find #"(?U)\A(\w{3}) (\d+),(?: \d{4},)? (\d+)(?::(\d+))?(am|pm) \(([^)]+)\)" (str text))]
     (if-not m
       nil
       (let [[_ month day hour minute half zone] m
