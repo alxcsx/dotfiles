@@ -42,6 +42,16 @@
       (is (= "unknown" (get unknown "route")))
       (is (= "no usage data; check login" (get unknown "note"))))))
 
+(deftest carry-over-drops-stale-accounts
+  (let [prev {"codex" [["7d" 1 200]] "codex:a" [["7d" 1 200]] "codex:b" [["7d" 1 200]]
+              "agy" [["5h" 0.5 200]] "claude" [["5h" 0.5 50]]}]
+    (testing "a pool with fresh data drops its old account rows; a failed probe keeps its pool"
+      (is (= {"codex" [["7d" 0.8 200]] "agy" [["5h" 0.5 200]]}
+             (quota/carry-over {"codex" [["7d" 0.8 200]]} prev 100))))
+    (testing "account rows survive while their whole pool is missing"
+      (is (= #{"codex" "codex:a" "codex:b" "agy"}
+             (set (keys (quota/carry-over {} prev 100))))))))
+
 (deftest quota-snapshot-and-age
   (fs/with-temp-dir [root {}]
     (let [env {"HOME" (str root) "XDG_STATE_HOME" (str (fs/path root "state"))}
