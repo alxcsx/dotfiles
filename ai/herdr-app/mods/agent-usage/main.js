@@ -11,8 +11,6 @@ const CELLS = 6;
 const NAMES = {
   omp: "OpenCode",
   codex: "Codex",
-  "codex:1": "Codex 1",
-  "codex:2": "Codex 2",
   copilot: "Copilot",
   agy: "Gemini",
   "agy-3p": "AGY Claude",
@@ -87,11 +85,11 @@ export default class AgentUsage extends View {
   }
 }
 
-// Accounts with a limit to watch, and any that is in trouble. `codex` repeats the numbered account in use.
+// Accounts with a limit to watch, and any that is in trouble. `codex` repeats the account with most quota left.
 function meteredRows(rows) {
-  const numbered = rows.some((row) => row.name.startsWith("codex:"));
+  const hasAccounts = rows.some((row) => row.name.startsWith("codex:"));
   return rows.filter((row) => row.state !== "disabled"
-    && !(numbered && row.name === "codex")
+    && !(hasAccounts && row.name === "codex")
     && (row.windows?.length || row.state !== "ok"));
 }
 
@@ -179,7 +177,8 @@ function meter(percent, color, t) {
 
 const note = (text) => div().w("48%").text_size(11).text_color(theme().dim).child(text);
 
-const displayName = (row) => (Object.hasOwn(NAMES, row.name) ? NAMES[row.name] : null) ?? row.display_name ?? row.name;
+// Account rows (codex:ana-plus) show only the account: the cell is too narrow for both.
+const displayName = (row) => row.name.split(":")[1] ?? (Object.hasOwn(NAMES, row.name) ? NAMES[row.name] : null) ?? row.display_name ?? row.name;
 
 function visible(root) {
   const sidebar = find(root, "sidebar");
