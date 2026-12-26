@@ -235,39 +235,39 @@
                             (println (str "ask: parent unreachable; report saved to " p
                                           ". Do not retry; stop now."))
                             p)
-                          saved1)]
-              (let [labels (or (get own-info "labels") {})
-                    provider (quota/quota-row (or (get labels "agent") "")
-                                              (or (get labels "model") ""))
-                    _ (refresh-quota ctx)
-                    scope-match (re-find #"(?m)^SCOPE: outside files\[\]: (.*)$" text)
-                    scope-out (if scope-match
-                                (count (str/split (nth scope-match 1) #", " -1))
-                                (when (str/includes? text "SCOPE ok") 0))
-                    rid (trusted-run-id ctx labels true)
-                    snap (quota/quota-snapshot ctx provider)
-                    extra (state/omap
-                           "turns" (get own-info "turn")
-                           "accept_s" accept-s
-                           "quota" (when (seq snap) snap)
-                           "quota_age_s" (quota/quota-age ctx)
-                           "pool" provider
-                           "delivered" delivered
-                           "report_path" saved
-                           "scope_out" scope-out
-                           "run_id" rid
-                           "acceptance" acceptance)
-                    extra-kvs (mapcat (fn [[k v]] (when (some? v) [k v])) extra)
-                    _ (apply spec/log ctx "report" name text (concat checks-kvs extra-kvs))
-                    verdict (re-find #"(?mi)^VERDICT (pass|partial|fail)\b(.*)$" text)]
-                (when (and verdict (value/present (get env "ASK_REVIEWS")))
-                  (spec/log ctx "grade" (get env "ASK_REVIEWS")
-                            (trim-whitespace (nth verdict 2))
-                            "grade" (str/lower-case (nth verdict 1))
-                            "by" name))
-                (when (not= "1" (get-in own-info ["labels" "keep"]))
-                  (close-later ctx (get own-info "address")))
-                (if delivered 0 3)))))))))
+                          saved1)
+                  labels (or (get own-info "labels") {})
+                  provider (quota/quota-row (or (get labels "agent") "")
+                                            (or (get labels "model") ""))
+                  _ (refresh-quota ctx)
+                  scope-match (re-find #"(?m)^SCOPE: outside files\[\]: (.*)$" text)
+                  scope-out (if scope-match
+                              (count (str/split (nth scope-match 1) #", " -1))
+                              (when (str/includes? text "SCOPE ok") 0))
+                  rid (trusted-run-id ctx labels true)
+                  snap (quota/quota-snapshot ctx provider)
+                  extra (state/omap
+                         "turns" (get own-info "turn")
+                         "accept_s" accept-s
+                         "quota" (when (seq snap) snap)
+                         "quota_age_s" (quota/quota-age ctx)
+                         "pool" provider
+                         "delivered" delivered
+                         "report_path" saved
+                         "scope_out" scope-out
+                         "run_id" rid
+                         "acceptance" acceptance)
+                  extra-kvs (mapcat (fn [[k v]] (when (some? v) [k v])) extra)
+                  _ (apply spec/log ctx "report" name text (concat checks-kvs extra-kvs))
+                  verdict (re-find #"(?mi)^VERDICT (pass|partial|fail)\b(.*)$" text)]
+              (when (and verdict (value/present (get env "ASK_REVIEWS")))
+                (spec/log ctx "grade" (get env "ASK_REVIEWS")
+                          (trim-whitespace (nth verdict 2))
+                          "grade" (str/lower-case (nth verdict 1))
+                          "by" name))
+              (when (not= "1" (get-in own-info ["labels" "keep"]))
+                (close-later ctx (get own-info "address")))
+              (if delivered 0 3))))))))
 
 (defn checkin
   "Record a child's packet; the child keeps going. `text` is JSON:
