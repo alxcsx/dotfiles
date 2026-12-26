@@ -54,6 +54,16 @@
               "codex:ana-plus-2" [["7d" 0.9 nil]] "codex:bo-pro" []}
              (quota/omp-pools {"reports" [(report "ana@x.com" 0.5) (report "ana@y.com" 0.9)]
                                "accountsWithoutUsage" [rejected]}))))
+    (testing "metadata names the plan and account of each row, without bare UUIDs"
+      (is (= {"codex" {"plan" "plus" "account" "ana@x.com"}
+              "codex:ana-plus" {"plan" "plus" "account" "ana@x.com"}
+              "codex:bo-pro" {"plan" "pro" "account" "bo@x.com"}}
+             (:accounts (meta (quota/omp-pools {"reports" [(report "ana@x.com" 0.5)]
+                                                "accountsWithoutUsage" [rejected]})))))
+      (is (= {"codex" {"plan" "plus" "account" nil}}
+             (:accounts (meta (quota/omp-pools
+                               {"reports" [(assoc-in (report nil 0.5) ["metadata" "accountId"]
+                                                     "91c26d5f-b253-4af1-b2c2-615a1695dbd7")]}))))))
     (testing "a rejected login alone gives no pool data"
       (is (= {} (quota/omp-pools {"accountsWithoutUsage" [rejected]}))))))
 

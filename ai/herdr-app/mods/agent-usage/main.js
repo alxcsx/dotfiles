@@ -79,7 +79,7 @@ export default class AgentUsage extends View {
       .accessibility_label("Agent usage")
       .tooltip(this.error || "Usage and reset times")
       .on_click(() => {
-        if (data) openOverlay({ mod: "agent-usage", kind: "popup", width: 330, height: detailsHeight(data) });
+        if (data) openOverlay({ mod: "agent-usage", kind: "popup", width: 420, height: detailsHeight(data) });
       })
       .children(cells);
   }
@@ -110,7 +110,7 @@ function cell(row) {
     .gap(3)
     .child(h_flex()
       .h(16)
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(displayName(row)))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(providerName(row)))
       .child(div()
         .flex_none()
         .text_size(11)
@@ -141,7 +141,7 @@ function details(data, error) {
       .child(h_flex()
         .h(18)
         .gap(8)
-        .child(div().flex_none().text_color(t.foreground).child(displayName(row)))
+        .child(div().flex_none().text_color(t.foreground).child(fullName(row)))
         .child(div()
           .flex_1()
           .min_w(0)
@@ -184,8 +184,18 @@ function meter(percent, color, t) {
 
 const note = (text) => div().w("48%").text_size(11).text_color(theme().dim).child(text);
 
-// Account rows (codex:ana-plus) show only the account: the cell is too narrow for both.
-const displayName = (row) => row.name.split(":")[1] ?? (Object.hasOwn(NAMES, row.name) ? NAMES[row.name] : null) ?? row.display_name ?? row.name;
+const providerName = (row) => {
+  const pool = row.name.split(":")[0];
+  return Object.hasOwn(NAMES, pool) ? NAMES[pool] : row.display_name ?? pool;
+};
+
+// <Provider> :: <plan> (<account>), with whatever is known. "OpenCode Go" becomes "OpenCode :: Go".
+function fullName(row) {
+  const provider = providerName(row);
+  const plan = row.plan?.startsWith(`${provider} `) ? row.plan.slice(provider.length + 1) : row.plan;
+  const rest = [plan, row.account && `(${row.account})`].filter(Boolean).join(" ");
+  return rest ? `${provider} :: ${rest}` : provider;
+}
 
 function visible(root) {
   const sidebar = find(root, "sidebar");
