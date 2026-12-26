@@ -7,7 +7,9 @@ One contract for every service on a server host, for humans and agents. Tool: `a
 
 | Kind | Home | Installed by |
 |---|---|---|
-| **Core / public** (Caddy, cloudflared, backup, network, generic app templates) | `dotfiles/arch_server/<name>/` | `./dot install` (backup, network, healthguard); the rest linked by hand, see each README |
+| **Core services** (Caddy, cloudflared) | `dotfiles/arch_server/services/<name>/` | linked by hand, see each README |
+| **Samples** (generic app templates) | `dotfiles/arch_server/services/samples/<app>/` | symlinked from a private service's `units/` |
+| **Host tools** (backup, network, healthguard) | `dotfiles/arch_server/<name>/` | `./dot install` |
 | **Private** (anything not for the public repo; containerized or not; own repo, third-party or none) | `~/services/<name>/` on the host only | `svc` |
 
 `dotfiles` is public: never put hostnames, domains, service names, tokens or `env` files of private services there. Examples here use `example.com`.
@@ -28,7 +30,7 @@ README.md      (optional) anything a human or agent needs that the manifest can'
 
 Everything we write goes in `units/`, `bin/`, `site.caddy`, `ingress.yml`, `service.conf`, `env*`. Everything
 the upstream ships stays in `app/`. Generic apps can symlink `units/<x>.container` to a template in
-`dotfiles/arch_server/<app>/` and put host-specific mounts/env in `units/<x>.container.d/10-instance.conf`.
+`dotfiles/arch_server/services/samples/<app>/` and put host-specific mounts/env in `units/<x>.container.d/10-instance.conf`.
 
 ## `service.conf` keys
 

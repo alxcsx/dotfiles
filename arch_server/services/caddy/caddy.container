@@ -10,7 +10,7 @@ Network=host
 # machine-wide secrets: CF_API_TOKEN (DNS edit, one zone only). Shared with cloudflare-ddns.
 EnvironmentFile=%h/.config/server/cloudflare.env
 EnvironmentFile=%h/services/static-sites/env
-Volume=%h/dotfiles/arch_server/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,Z
+Volume=%h/dotfiles/arch_server/services/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,Z
 Volume=%h/files/static-sites:/srv:ro
 Volume=%h/services:/etc/caddy/services:ro
 Volume=%h/.local/share/server/caddy/data:/data

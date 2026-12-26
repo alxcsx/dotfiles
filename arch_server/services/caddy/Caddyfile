@@ -1,5 +1,5 @@
 # The host's single Caddy (host network). One site block per project; projects own only their
-# upstream port, never a proxy. Add a project = add ~/services/<name>/site.caddy (see ../SERVICES.md).
+# upstream port, never a proxy. Add a project = add ~/services/<name>/site.caddy (see ../../SERVICES.md).
 {
 	admin off
 	auto_https disable_redirects

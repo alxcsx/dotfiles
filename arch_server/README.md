@@ -16,5 +16,6 @@ During interactive installation, the installer prompts `[y/N]` for each optional
 - [backup/](backup/README.md) — Restic off-site backups, read-only btrfs `@home` snapshots, and weekly hygiene scan
 - [healthguard/](healthguard/README.md) — Restarts labelled containers whose healthcheck is red
 
-Linked by hand, not by the installer: `bin/svc`, `caddy/`, `cloudflared/` and the app templates
+Linked by hand, not by the installer: `bin/svc`, [services/](services/) (Caddy, cloudflared) and the app templates
+in [services/samples/](services/samples/) (File Browser, Glance, Jellyfin)
 (see [SERVICES.md](SERVICES.md)).
