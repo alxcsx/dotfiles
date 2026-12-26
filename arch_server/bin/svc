@@ -7,16 +7,47 @@ QUADLET=$HOME/.config/containers/systemd
 UNITS=$HOME/.config/systemd/user
 TAILNET_IP=${TAILNET_IP:-$(tailscale ip -4 2>/dev/null | head -1 || true)}
 DOMAIN=${SVC_DOMAIN:-example.com}
+NEVER_EXPOSE=${SVC_NEVER_EXPOSE:-"58000 58001"}
+AUDIT_ALLOWLIST=${SVC_AUDIT_ALLOWLIST:-"sshd cockpit"}
+CADDY_TAILNET_PORT=${SVC_CADDY_TAILNET_PORT:-8446}
 
 die() { echo "svc: $*" >&2; exit 1; }
-load() { # load <name> -> sources service.conf into NAME KIND RUN PORT HOST EXPOSE BACKUP DESC
+load() { # load <name> -> sources service.conf
   local d=$ROOT/$1; [ -f "$d/service.conf" ] || die "$1: no $d/service.conf"
-  NAME= KIND= RUN= PORT= HOST= EXPOSE=none BACKUP= DESC=; . "$d/service.conf"
+  NAME= DESC= KIND= RUN= TIMERS= PORTS= BACKUP= PORT= HOST= EXPOSE=
+  # shellcheck disable=SC1090
+  . "$d/service.conf"
   [ "$NAME" = "$1" ] || die "$1: NAME in service.conf is '$NAME', must match folder"
   DIR=$d
 }
 all() { for f in "$ROOT"/*/service.conf; do [ -f "$f" ] && basename "$(dirname "$f")"; done; }
 caddy_check() { podman exec caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; }
+
+svc_unit() {
+  case $1 in *.service|*.timer|*.socket|*.target|*.path) echo "$1";; *) echo "$1.service";; esac
+}
+timer_unit() {
+  case $1 in *.timer) echo "$1";; *) echo "$1.timer";; esac
+}
+unit_dest() {
+  case $1 in
+    *.container|*.volume|*.network|*.pod|*.container.d|*.volume.d|*.network.d|*.pod.d) echo "$QUADLET";;
+    *) echo "$UNITS";;
+  esac
+}
+caddy_hosts() {
+  [ -f "$1" ] || return 0
+  awk '
+    /^[[:space:]]*(#|$|\(|\})/ { next }
+    /\{[[:space:]]*$/ {
+      for (i = 1; i <= NF; i++) {
+        t = $i; if (t == "{") break
+        sub(/^https?:\/\//, "", t); sub(/:[0-9]+$/, "", t); sub(/,$/, "", t)
+        if (t ~ /^[a-zA-Z0-9*.-]+\.[a-zA-Z0-9-]+$/) print t
+      }
+    }
+  ' "$1"
+}
 
 cmd_new() { # new <name> <kind> [port] [host]
   local n=${1:?name} k=${2:?kind: container|systemd|static|external} p=${3:-} h=${4:-}
@@ -24,19 +55,23 @@ cmd_new() { # new <name> <kind> [port] [host]
   [[ $n =~ ^[a-z][a-z0-9-]*$ ]] || die "name must match [a-z][a-z0-9-]*"
   local d=$ROOT/$n; [ ! -e "$d" ] || die "$d exists"
   mkdir -p "$d"/{units,data}; install -m600 /dev/null "$d/env"
-  local expose=none; [ -n "$h" ] && expose=tailnet
+  local ports="" run=""
+  case $k in container|systemd) run=$n;; esac
+  if [ -n "$p" ]; then
+    local scope=loopback; if [ -n "$h" ]; then scope=tailnet; fi
+    ports="web:${p}/tcp:${scope}"
+  fi
   cat > "$d/service.conf" <<C
 NAME=$n
 DESC="TODO one line"
 KIND=$k
-RUN=$n            # unit to start: quadlet base name or foo.service; empty for static/external
-PORT=$p           # loopback port the app listens on (unique across the host; see 'svc list')
-HOST=$h           # fqdn, e.g. $n.$DOMAIN ; empty = not routed
-EXPOSE=$expose    # none | tailnet (Caddy via tailscale serve) | cloudflared (public; add ingress by hand)
-BACKUP="data"     # paths relative to this folder, added to ~/.config/restic/paths by 'svc link'
+RUN="$run"          # space-separated units to start; empty for static/external
+TIMERS=""           # space-separated timer units (e.g. "$n-backup")
+PORTS="$ports"      # space-separated name:port/proto:scope (loopback|tailnet|lan|world)
+BACKUP="data"       # paths relative to this folder, added to ~/.config/restic/paths by 'svc link'
 C
   if [ -n "$h" ] && [ -n "$p" ]; then cat > "$d/site.caddy" <<C
-https://$h:8446 {
+https://$h:$CADDY_TAILNET_PORT {
 	import tailnet
 	reverse_proxy 127.0.0.1:$p
 }
@@ -44,57 +79,328 @@ C
   fi
   case $k in
     container) printf '[Unit]\nDescription=%s\n\n[Container]\nImage=TODO\nContainerName=%s\nPublishPort=127.0.0.1:%s:TODO\nEnvironmentFile=%%h/services/%s/env\nVolume=%%h/services/%s/data:/data:Z\n\n[Service]\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n' "$n" "$n" "${p:-TODO}" "$n" "$n" > "$d/units/$n.container";;
-    systemd) printf '[Unit]\nDescription=%s\n\n[Service]\nWorkingDirectory=%%h/services/%s\nEnvironmentFile=%%h/services/%s/env\nExecStart=TODO\nRestart=on-failure\nRuntimeMaxSec=infinity\n\n[Install]\nWantedBy=default.target\n' "$n" "$n" "$n" > "$d/units/$n.service";;
+    systemd) printf '[Unit]\nDescription=%s\n\n[Service]\nWorkingDirectory=%%h/services/%s\nEnvironmentFile=%%h/services/%s/env\nExecStart=TODO\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n' "$n" "$n" "$n" > "$d/units/$n.service";;
   esac
   echo "created $d — edit service.conf, units/, env; then: svc link $n && svc up $n"
-  [ -n "$h" ] && echo "DNS: A record $h -> ${TAILNET_IP:-<tailnet ip>} (Cloudflare, DNS only) if not wildcard"
+  if [ -n "$h" ]; then echo "DNS: A record $h -> ${TAILNET_IP:-<tailnet ip>} (Cloudflare, DNS only) if not wildcard"; fi
 }
 
-cmd_link() { # link <name>: symlink units, register backup, validate caddy
+cmd_link() { # link <name>: symlink units & drop-ins, fix env* perms, register backup, validate caddy
   load "$1"; mkdir -p "$QUADLET" "$UNITS"
-  [ ! -f "$DIR/env" ] || [ "$(stat -c %a "$DIR/env")" = 600 ] || { chmod 600 "$DIR/env"; echo "env -> 0600"; }
-  for u in "$DIR"/units/*; do [ -e "$u" ] || continue
-    case $u in *.container|*.volume|*.network|*.pod) t=$QUADLET;; *) t=$UNITS;; esac
+  local f u t b l
+  for f in "$DIR"/env "$DIR"/env.*; do
+    [ -f "$f" ] || continue
+    [ "$(stat -c %a "$f")" = 600 ] || { chmod 600 "$f"; echo "$(basename "$f") -> 0600"; }
+  done
+  for u in "$DIR"/units/*; do
+    [ -e "$u" ] || continue
+    t=$(unit_dest "$u")
     ln -sfn "$u" "$t/$(basename "$u")"; echo "linked $(basename "$u") -> $t"
   done
   touch "$RESTIC_PATHS"
-  for b in $BACKUP; do l="~/services/$NAME/$b"; grep -qxF "$l" "$RESTIC_PATHS" || { echo "$l" >> "$RESTIC_PATHS"; echo "backup += $l"; }; done
+  for b in $BACKUP; do
+    l="~/services/$NAME/$b"
+    grep -qxF "$l" "$RESTIC_PATHS" || { echo "$l" >> "$RESTIC_PATHS"; echo "backup += $l"; }
+  done
   systemctl --user daemon-reload
   if [ -f "$DIR/site.caddy" ]; then
     if caddy_check; then echo "caddy: config valid; apply with: systemctl --user restart caddy"
     else die "caddy config invalid (podman exec caddy caddy validate ...); fix $DIR/site.caddy"; fi
   fi
 }
-cmd_unlink() { load "$1"; for u in "$DIR"/units/*; do [ -e "$u" ] || continue
-  rm -f "$QUADLET/$(basename "$u")" "$UNITS/$(basename "$u")"; done; systemctl --user daemon-reload; echo "unlinked $NAME (data and backup entries kept)"; }
-cmd_up() { load "$1"; [ -n "$RUN" ] || die "$NAME has no RUN unit"; local u=${RUN%.service}
-  systemctl --user enable "$u.service" 2>/dev/null || true; systemctl --user start "$u.service"; systemctl --user --no-pager status "$u.service" | head -5; }
-cmd_list() {
-  printf '%-14s %-9s %-6s %-8s %-28s %s\n' NAME KIND PORT EXPOSE HOST STATE
-  for n in $(all); do load "$n"; s=-
-    [ -n "$RUN" ] && s=$(systemctl --user is-active "${RUN%.service}.service" 2>/dev/null || true)
-    printf '%-14s %-9s %-6s %-8s %-28s %s\n' "$NAME" "$KIND" "${PORT:--}" "$EXPOSE" "${HOST:--}" "$s"
+
+cmd_unlink() {
+  load "$1"
+  local u
+  for u in "$DIR"/units/*; do
+    [ -e "$u" ] || [ -L "$u" ] || continue
+    rm -f "$QUADLET/$(basename "$u")" "$UNITS/$(basename "$u")"
+  done
+  systemctl --user daemon-reload
+  echo "unlinked $NAME (data and backup entries kept)"
+}
+
+cmd_up() {
+  load "$1"; [ -n "$RUN$TIMERS" ] || die "$NAME has no RUN or TIMERS"
+  local r u
+  for r in $RUN; do u=$(svc_unit "$r")
+    systemctl --user enable "$u" 2>/dev/null || true
+    systemctl --user start "$u"
+    systemctl --user --no-pager status "$u" | head -5
+  done
+  for r in $TIMERS; do u=$(timer_unit "$r")
+    systemctl --user enable "$u" 2>/dev/null || true
+    systemctl --user start "$u"
+    systemctl --user --no-pager status "$u" | head -5
   done
 }
+
+cmd_down() {
+  load "$1"; [ -n "$RUN$TIMERS" ] || die "$NAME has no RUN or TIMERS"
+  local r u
+  for r in $TIMERS; do u=$(timer_unit "$r"); systemctl --user stop "$u" 2>/dev/null || true; done
+  for r in $RUN; do u=$(svc_unit "$r"); systemctl --user stop "$u" 2>/dev/null || true; done
+}
+
+cmd_status() {
+  load "$1"; [ -n "$RUN$TIMERS" ] || die "$NAME has no RUN or TIMERS"
+  local r u
+  for r in $RUN; do u=$(svc_unit "$r"); systemctl --user --no-pager status "$u" || true; done
+  for r in $TIMERS; do u=$(timer_unit "$r"); systemctl --user --no-pager status "$u" || true; done
+}
+
+cmd_list() {
+  printf '%-12s %-9s %-28s %-26s %s\n' NAME KIND PORTS HOSTS STATE
+  local n ports hosts states r u st
+  for n in $(all); do load "$n"
+    ports=$(echo "$PORTS" | tr ' ' ','); [ -n "$ports" ] || ports=-
+    hosts=$(caddy_hosts "$DIR/site.caddy" | paste -sd, -); [ -n "$hosts" ] || hosts=-
+    states=""
+    for r in $RUN; do u=$(svc_unit "$r")
+      st=$(systemctl --user is-active "$u" 2>/dev/null || true)
+      states="${states:+$states,}${r}:${st:-unknown}"
+    done
+    for r in $TIMERS; do u=$(timer_unit "$r")
+      st=$(systemctl --user is-active "$u" 2>/dev/null || true)
+      states="${states:+$states,}${u}:${st:-unknown}"
+    done
+    [ -n "$states" ] || states=-
+    printf '%-12s %-9s %-28s %-26s %s\n' "$NAME" "$KIND" "$ports" "$hosts" "$states"
+  done
+}
+
+has_timeout_cap() {
+  local unit_file=$1 base; base=$(basename "$unit_file")
+  local files=("$unit_file") d="$DIR/units/$base.d"
+  if [ -d "$d" ]; then for f in "$d"/*.conf; do [ -f "$f" ] && files+=("$f"); done; fi
+  local line
+  line=$(grep -hE '^[[:space:]]*(TimeoutStartSec|RuntimeMaxSec)=' "${files[@]}" 2>/dev/null | tail -1 || true)
+  [ -n "$line" ] || return 1
+  local val=${line#*=}; val=${val// /}
+  [ -n "$val" ] && [ "$val" != "infinity" ]
+}
+
 cmd_check() { # lint every service; exit 1 on any problem
-  local bad=0 seen=" "; e() { echo "FAIL $NAME: $*"; bad=1; }
+  local bad=0 seen=" " n
+  e() { echo "FAIL $NAME: $*"; bad=1; }
   for n in $(all); do load "$n"
     [ -n "$DESC" ] && [ "$DESC" != "TODO one line" ] || e "DESC not set"
     case $KIND in container|systemd|static|external) ;; *) e "bad KIND '$KIND'";; esac
-    case $EXPOSE in none|tailnet|cloudflared) ;; *) e "bad EXPOSE '$EXPOSE'";; esac
-    if [ -n "$PORT" ]; then case $seen in *" $PORT "*) e "port $PORT used twice";; esac; seen="$seen$PORT "; fi
-    [ "$EXPOSE" = none ] || { [ -n "$HOST" ] && [ -n "$PORT" ] || e "EXPOSE=$EXPOSE needs HOST and PORT"; }
-    [ "$EXPOSE" != tailnet ] || [ -f "$DIR/site.caddy" ] || e "EXPOSE=tailnet needs site.caddy"
-    [ ! -f "$DIR/env" ] || [ "$(stat -c %a "$DIR/env")" = 600 ] || e "env must be 0600"
-    grep -rIl 'TODO' "$DIR/units" "$DIR/site.caddy" 2>/dev/null | sed "s|^|FAIL $NAME: unfinished TODO in |" | grep . && bad=1 || true
-    for u in "$DIR"/units/*; do [ -e "$u" ] || continue; b=$(basename "$u")
-      for t in "$QUADLET" "$UNITS"; do [ ! -e "$t/$b" ] || [ "$(readlink -f "$t/$b")" = "$(readlink -f "$u")" ] || e "$t/$b is not our symlink"; done
-      [ -e "$QUADLET/$b" ] || [ -e "$UNITS/$b" ] || e "$b not linked (svc link $NAME)"
+    [ -z "$PORT$HOST$EXPOSE" ] || e "legacy PORT/HOST/EXPOSE must be replaced by PORTS and site.caddy"
+
+    local pspec pname pnum pproto pscope pp
+    for pspec in $PORTS; do
+      if [[ ! $pspec =~ ^([a-z0-9-]+):([0-9]+)/(tcp|udp):(loopback|tailnet|lan|world)$ ]]; then
+        e "bad PORTS entry '$pspec' (expected name:port/proto:scope)"; continue
+      fi
+      pnum=${BASH_REMATCH[2]}; pproto=${BASH_REMATCH[3]}
+      [ "$pnum" -ge 1 ] && [ "$pnum" -le 65535 ] || e "port out of range in '$pspec'"
+      pp="$pnum/$pproto"
+      case $seen in *" $pp "*) e "port $pp used twice";; esac
+      seen="$seen$pp "
     done
-    for b in $BACKUP; do grep -qxF "~/services/$NAME/$b" "$RESTIC_PATHS" 2>/dev/null || e "backup path $b not in restic paths (svc link $NAME)"; done
+
+    local f
+    for f in "$DIR"/env "$DIR"/env.*; do
+      [ -f "$f" ] || continue
+      [ "$(stat -c %a "$f")" = 600 ] || e "$(basename "$f") must be 0600"
+    done
+
+    grep -RIl 'TODO' "$DIR/units" "$DIR/site.caddy" "$DIR/ingress.yml" 2>/dev/null | sed "s|^|FAIL $NAME: unfinished TODO in |" | grep . && bad=1 || true
+
+    local u b t timer_targets=" "
+    for r in $TIMERS; do timer_targets="$timer_targets${r%.timer}.service "; done
+    for u in "$DIR"/units/*.timer; do
+      [ -e "$u" ] || continue
+      b=$(basename "$u" .timer)
+      local tu; tu=$(grep -hE '^[[:space:]]*Unit=' "$u" 2>/dev/null | tail -1 | cut -d= -f2- || true)
+      timer_targets="$timer_targets${tu:-$b.service} "
+    done
+
+    for u in "$DIR"/units/*; do
+      if [ -L "$u" ] && [ ! -e "$u" ]; then e "broken symlink $(basename "$u")"; continue; fi
+      [ -e "$u" ] || continue
+      b=$(basename "$u")
+      t=$(unit_dest "$u")
+      [ -e "$t/$b" ] || e "$b not linked (svc link $NAME)"
+      [ ! -e "$t/$b" ] || [ "$(readlink -f "$t/$b")" = "$(readlink -f "$u")" ] || e "$t/$b is not our symlink"
+
+      case $b in *.service)
+        if grep -qE '^[[:space:]]*Type=oneshot([[:space:]]|$)' "$u" 2>/dev/null || [[ "$timer_targets" == *" $b "* ]]; then
+          has_timeout_cap "$u" || e "$b (oneshot/timer-run) missing TimeoutStartSec= or RuntimeMaxSec="
+        fi
+      ;; esac
+    done
+
+    for b in $BACKUP; do
+      grep -qxF "~/services/$NAME/$b" "$RESTIC_PATHS" 2>/dev/null || e "backup path $b not in restic paths (svc link $NAME)"
+    done
   done
   caddy_check || { echo "FAIL caddy: validate failed"; bad=1; }
-  [ $bad = 0 ] && echo "ok: $(all | wc -l) services"; exit $bad
+  if [ $bad = 0 ]; then echo "ok: $(all | wc -l) services"; fi
+  exit $bad
 }
+
+is_allowlisted() {
+  local proc=$1 a
+  for a in $AUDIT_ALLOWLIST; do
+    case $proc in "$a"|"$a"-*) return 0;; esac
+  done
+  return 1
+}
+is_never_expose() {
+  local port=$1 p
+  for p in $NEVER_EXPOSE; do [ "$port" = "$p" ] && return 0; done
+  return 1
+}
+classify_addr() {
+  local addr=${1%\%*}
+  addr=${addr#[}; addr=${addr%]}
+  case $addr in
+    127.*|::1) echo "loopback";;
+    100.*) echo "tailnet";;
+    0.0.0.0|::|\*) echo "wildcard";;
+    192.168.*|10.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*) echo "lan";;
+    *) echo "world";;
+  esac
+}
+
+cmd_audit() { # audit live listeners, podman ports, tailscale serve, never-expose, ufw rules
+  local bad=0 n pspec
+  declare -A decl_scope decl_svc
+  for n in $(all); do load "$n"
+    for pspec in $PORTS; do
+      if [[ $pspec =~ ^([a-z0-9-]+):([0-9]+)/(tcp|udp):(loopback|tailnet|lan|world)$ ]]; then
+        local pp="${BASH_REMATCH[2]}/${BASH_REMATCH[3]}"
+        decl_scope[$pp]=${BASH_REMATCH[4]}
+        decl_svc[$pp]=$NAME
+      fi
+    done
+    if [ -f "$DIR/site.caddy" ]; then
+      for p in $NEVER_EXPOSE; do
+        if grep -qE ":$p([^0-9]|$)" "$DIR/site.caddy"; then
+          echo "FAIL audit: $NAME/site.caddy references never-expose port $p"
+          bad=1
+        fi
+      done
+    fi
+  done
+
+  check_listener() {
+    local proto=$1 addr=$2 port=$3 proc=$4 cls pp scope
+    cls=$(classify_addr "$addr")
+    pp="$port/$proto"
+    if is_never_expose "$port" && [ "$cls" != "loopback" ]; then
+      echo "FAIL audit: never-expose port $pp listening on $addr ($proc)"
+      bad=1; return
+    fi
+    [ "$cls" = "loopback" ] && return
+    is_allowlisted "$proc" && return
+    scope=${decl_scope[$pp]:-}
+    if [ -z "$scope" ]; then
+      echo "FAIL audit: undeclared non-loopback listener $addr:$pp ($proc)"
+      bad=1; return
+    fi
+    case $scope in
+      loopback) echo "FAIL audit: ${decl_svc[$pp]} declares $pp as loopback, but listening on $addr ($proc)"; bad=1;;
+      tailnet) [ "$cls" = "tailnet" ] || { echo "FAIL audit: ${decl_svc[$pp]} declares $pp as tailnet, but listening on $addr ($proc)"; bad=1; };;
+      lan) [ "$cls" = "lan" ] || [ "$cls" = "wildcard" ] || { echo "FAIL audit: ${decl_svc[$pp]} scope mismatch for $pp on $addr"; bad=1; };;
+      world) ;;
+    esac
+  }
+
+  # 1. ss -ltnup
+  while read -r proto state _ _ local_ep _ rest; do
+    case $proto in tcp|udp) ;; *) continue;; esac
+    local addr=${local_ep%:*} port=${local_ep##*:}
+    local proc="-"
+    if [[ $rest =~ \"([^\"]+)\" ]]; then proc=${BASH_REMATCH[1]}; fi
+    check_listener "$proto" "$addr" "$port" "$proc"
+  done < <(ss -ltnupH 2>/dev/null || ss -ltnup 2>/dev/null | tail -n +2 || true)
+
+  # 2. podman port -a
+  if command -v podman >/dev/null 2>&1; then
+    while read -r line; do
+      [ -n "$line" ] || continue
+      if [[ $line =~ ^([^[:space:]]+[[:space:]]+)?([0-9]+)/(tcp|udp)[[:space:]]*-\>[[:space:]]*([^[:space:]]+):([0-9]+) ]]; then
+        check_listener "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}" "podman"
+      fi
+    done < <(podman port -a 2>/dev/null || true)
+  fi
+
+  # 3. tailscale serve status
+  if command -v tailscale >/dev/null 2>&1; then
+    while read -r line; do
+      if [[ $line =~ (127\.0\.0\.1|localhost|\[::1\]):([0-9]+) ]]; then
+        local tport=${BASH_REMATCH[2]}
+        if is_never_expose "$tport"; then
+          echo "FAIL audit: tailscale serve forwards never-expose port $tport"
+          bad=1
+        elif [ "$tport" != "$CADDY_TAILNET_PORT" ] && [ -z "${decl_scope[$tport/tcp]:-}" ] && [ -z "${decl_scope[$tport/udp]:-}" ]; then
+          echo "FAIL audit: undeclared tailscale serve target port $tport"
+          bad=1
+        fi
+      fi
+    done < <(tailscale serve status 2>/dev/null || true)
+  fi
+
+  # 4. ufw check (read-only; print privileged-request text for world/lan ports lacking a rule)
+  local ufw_out=""
+  if command -v ufw >/dev/null 2>&1; then
+    ufw_out=$(ufw status 2>/dev/null || true)
+  fi
+  for pp in "${!decl_scope[@]}"; do
+    local scope=${decl_scope[$pp]} svc=${decl_svc[$pp]} port=${pp%/*} proto=${pp#*/}
+    case $scope in
+      world)
+        if ! echo "$ufw_out" | grep -qE "^$port/$proto[[:space:]]+ALLOW"; then
+          echo "ACTION $svc: privileged-request run \"ufw allow $port/$proto comment '$svc' (rollback: ufw delete allow $port/$proto)\""
+        fi
+        ;;
+      lan)
+        if ! echo "$ufw_out" | grep -qE "^$port/$proto[[:space:]]+ALLOW"; then
+          echo "ACTION $svc: privileged-request run \"ufw allow from 192.168.1.0/24 to any port $port proto $proto comment '$svc' (rollback: ufw delete allow from 192.168.1.0/24 to any port $port proto $proto)\""
+        fi
+        ;;
+    esac
+  done
+
+  if [ $bad = 0 ]; then echo "audit ok"; fi
+  exit $bad
+}
+
+cmd_ingress() { # assemble ~/services/cloudflared/config.yml from fragments, validate, restart
+  local cf_dir="$ROOT/cloudflared"
+  local base="$cf_dir/base.yml"
+  local cfg="$cf_dir/config.yml"
+  local tmp="$cf_dir/config.yml.tmp"
+  [ -f "$base" ] || die "missing $base (tunnel: and credentials-file:)"
+  mkdir -p "$cf_dir"
+  {
+    cat "$base"
+    echo "ingress:"
+    local frag
+    for frag in "$ROOT"/*/ingress.yml; do
+      [ -f "$frag" ] || continue
+      cat "$frag"
+    done
+    if ! grep -qE 'http_status:404' "$ROOT"/*/ingress.yml 2>/dev/null; then
+      echo "  - service: http_status:404"
+    fi
+  } > "$tmp"
+
+  if cloudflared tunnel --config "$tmp" ingress validate >/dev/null 2>&1; then
+    mv "$tmp" "$cfg"
+    systemctl --user restart cloudflared.service
+    echo "ingress: validated $cfg and restarted cloudflared.service"
+  else
+    rm -f "$tmp"
+    die "cloudflared ingress validate failed (existing $cfg untouched)"
+  fi
+}
+
 c=${1:-}; shift || true
-case $c in new|link|unlink|up|list|check) "cmd_$c" "$@";; *) echo "usage: svc new <name> <container|systemd|static|external> [port] [host] | link|unlink|up <name> | list | check"; exit 2;; esac
+case $c in
+  new|link|unlink|up|down|status|list|check|audit|ingress) "cmd_$c" "$@";;
+  *) echo "usage: svc new <name> <container|systemd|static|external> [port] [host] | link|unlink|up|down|status <name> | list | check | audit | ingress"; exit 2;;
+esac
