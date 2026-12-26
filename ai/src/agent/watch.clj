@@ -15,6 +15,7 @@
 
 (def poll-seconds 15)
 (def ^:private error-seconds 30)
+(def ^:private told-slack 10)
 (def ^:private gone-polls 3)
 (def ^:private max-seconds 86400)
 
@@ -73,10 +74,10 @@
         seen (assoc seen :misses misses :active active :busy busy :sent sent :turn (or turn (:turn seen)))
         quiet (- now active)
         ;; The agent's own failure hook may run a little before hc shows the end of the turn.
-        told? (and told (>= told (- active (* 2 poll-seconds))))]
+        told? (and told (>= told (- active told-slack)))]
     (cond
       (or reported? orphan?) [seen :stop]
-      (or (= :finished state) (>= misses gone-polls)) [seen :gone]
+      (or (= :finished state) (>= misses gone-polls)) [seen (if told? :stop :gone)]
       (= :missing state) [seen nil]
       (and (= "working" state) (pos? checkin-s) (>= (- now busy) (* checkin-s (inc sent))))
       [(update seen :sent inc) :checkin]
