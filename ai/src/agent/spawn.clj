@@ -3,6 +3,7 @@
   (:require [agent.cooldown :as cooldown]
             [agent.disabled :as disabled]
             [agent.models :as models]
+            [agent.proc :as proc]
             [agent.quota :as quota]
             [agent.spec :as spec]
             [agent.state :as state]
@@ -13,7 +14,7 @@
             [clojure.string :as str])
   (:import [java.io IOException]))
 
-(declare launch! record-launch! pick agent-argv partition-colon env-string quota* route-task spawn-parent
+(declare start-watcher! launch! record-launch! pick agent-argv partition-colon env-string quota* route-task spawn-parent
          child-task child-context warn! env-argv-strings child-argv launch-child!
          record-start! print-ungraded ungraded-recent)
 
@@ -72,7 +73,7 @@
         name (str slug "-" ((:token-hex ctx) 4))
         text (if spec (spec/spec-task spec) (str/join " " args))
         summary (text/slice-code-points (str/join " " (text/split-whitespace (if spec (get spec "goal") text))) 0 120)
-        task (cond-> (child-task text agent review_of sudo)
+        task (cond-> (child-task text review_of sudo)
                (pos? attempt)
                (str "\nAnother agent began this task and stopped on a model error. Check "
                     "`git status` and `git diff` for its partial work and continue from there."))]
@@ -88,7 +89,7 @@
                              "keep" (if keep "1" "0") "where" (str project " / " role))]
       ;; Before the launch: the child may fail at once.
       (record-launch! ctx run-id (assoc request "target" target))
-      (launch-child! ctx name own keep labels child-env argv)
+      (launch-child! ctx name own keep labels child-env argv (some? (seq (get spec "accept"))))
       (record-start! ctx name own labels project routed spec text)
       (println (str "started " name " (" agent (if (value/present model) (str ":" model) "") "); "
                     "its reply arrives as REPORT(" name ")"))
@@ -122,7 +123,8 @@
             (some
              (fn [[[agent model :as candidate] free]]
                (when (and (ready? candidate)
-                          (or free (some #{(get rows (quota/quota-row agent model) "unknown")} wanted)))
+                          (or free (some #{(get rows (quota/quota-row agent model) "unknown")} wanted))
+                          (not (models/unknown? ctx agent model)))
                  [target agent model]))
              candidates))
           [["ok" "low"] ["unknown"]])
@@ -148,6 +150,8 @@
             (when-let [entry (get cooling (str agent ":" model))]
               (spec/die (str "cooling down after an error: " (cooldown/describe entry)
                              "; use a role to pick another, or ask --enable " (get entry "id"))))
+            (when (models/unknown? ctx agent model)
+              (spec/die (str "'" agent "' does not offer the model '" model "' (see `" agent " models`)")))
             (when (and (= (get rows (quota/quota-row agent model)) "out")
                        (not (str/ends-with? model "-free")))
               (spec/die (str "'" target "' is out of quota (see agent-quota); use a role to pick another")))
@@ -314,12 +318,8 @@
                        "); ask --done one first"))))
     own))
 
-(defn- child-task [text agent review-of sudo]
+(defn- child-task [text review-of sudo]
   (cond-> text
-    (= agent "agy")
-    (str "\nWhen finished, run `ask --reply '<short report>'` with BypassSandbox: true "
-         "(hc socket is outside the sandbox).")
-
     (value/present review-of)
     (str "\nYou are grading the work of '" review-of "'. Start your report with one line "
          "`VERDICT pass|partial|fail <reason>` (pass: meets the goal, no defects; "
@@ -398,7 +398,7 @@
           (do ((:sleep-fn ctx) 0.2)
               (recur (inc i))))))))
 
-(defn- launch-child! [ctx name own keep labels child-env argv]
+(defn- launch-child! [ctx name own keep labels child-env argv accept?]
   (let [command (into [(:hc ctx) "run" "--bg" (if keep "--keep" "--rm")
                        "--name" name "--parent" own "--cwd" (:cwd ctx)]
                       (concat (mapcat (fn [[k v]] (when (value/present v) ["--label" (str k "=" v)])) labels)
@@ -406,6 +406,7 @@
         done (spec/run ctx command)]
     (when-not (zero? (:exit done))
       (spec/die (str "could not start child: " (text/trim-whitespace (:err done)))))
+    (start-watcher! ctx name (get labels "agent") accept?)
     (when (= "agy" (get labels "agent"))
       (confirm-agy-trust ctx name))
     (when (and (some? ((:which-fn ctx) "herdr-app"))
@@ -414,6 +415,21 @@
         (when (map? child)
           (spec/run ctx ["herdr-app" "do" "terminal.keep" "--terminal"
                          (get child "address") "--place" "tab"]))))))
+
+(defn- start-watcher!
+  "A detached `ask --watch` tells the parent when the child stalls; see agent.watch."
+  [ctx name agent accept?]
+  (let [env (:env ctx)
+        ;; accept[] runs after the turn, for up to :check-seconds, while the child looks idle.
+        idle-s (+ 60 (if accept? (:check-seconds ctx) 0))
+        ;; omp's extension sends its own check-ins, with the tool calls so far.
+        checkin-m (if (= "omp" agent) "0" (env-string env "ASK_CHECKIN_MINUTES" "25"))]
+    (try
+      (proc/detach! {:cmd [(fs/path (:bin-dir ctx) "ask") "--watch" name idle-s checkin-m]
+                     :env (into {} (remove (fn [[k _]] (str/starts-with? (str k) "ASK_"))) env)
+                     :dir (spec/resolve-dir ctx (:cwd ctx))})
+      (catch Exception e
+        (warn! (str "ask: no watcher for " name " (" (ex-message e) "); a stall will go unnoticed"))))))
 
 (defn- record-launch!
   "Keep what was asked, for respawn; launches older than a week are dropped."

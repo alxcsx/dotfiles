@@ -21,11 +21,12 @@
   {401 "login" 403 "login" 402 "quota" 429 "quota" 404 "outage" 408 "outage"})
 
 (defn kind
-  "quota, login, outage, deadline or error (not the model's availability)."
+  "quota, login, outage, deadline, stalled, exited or error (the last four say nothing
+  about the model's availability)."
   [{:strs [name status message] :as packet}]
   (let [said (str name " " message)
         status (number status)]
-    (or (when (= "deadline" (get packet "kind")) "deadline")
+    (or (#{"deadline" "stalled" "exited"} (get packet "kind"))
         (some (fn [[kind pattern]] (when (re-find pattern said) kind)) kind-patterns)
         (get status-kinds (some-> status long))
         (when (and status (>= status 500)) "outage")

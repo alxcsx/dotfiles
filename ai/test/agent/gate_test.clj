@@ -1,5 +1,7 @@
 (ns agent.gate-test
-  (:require [agent.gate-io :as gate-io]
+  (:require [agent.gate :as gate]
+            [agent.gate-io :as gate-io]
+            [agent.proc :as agent-proc]
             [babashka.fs :as fs]
             [babashka.process :as proc]
             [cheshire.core :as json]
@@ -51,6 +53,26 @@
       (spit (str calls) "{\"write\":9223372036854775808}")
       (is (str/includes? (get (write-with-limit "1") "permissionDecisionReason")
                          "9223372036854775809 write calls")))))
+
+(deftest agy-stop-hands-over-the-last-reply-or-the-error
+  (fs/with-temp-dir [root {}]
+    (let [transcript (str (fs/path root "transcript.jsonl"))
+          calls (atom [])
+          steps [{"type" "PLANNER_RESPONSE" "content" "old"} {"type" "USER_INPUT" "content" "go"}
+                 {"type" "PLANNER_RESPONSE" "content" "the answer"} {"type" "GENERIC" "content" "tool"}
+                 {"type" "PLANNER_RESPONSE" "content" ""}]
+          stop! (fn [payload] (#'gate/agy-output {"ASK_PARENT" "boss"} (assoc payload "transcriptPath" transcript) "stop"))]
+      (spit transcript "")
+      (spit (str (fs/path root "transcript_full.jsonl")) (str/join "\n" (map json/generate-string steps)))
+      (with-redefs-fn {#'agent-proc/run-process (fn [{:keys [cmd in]} _] (swap! calls conj [(last cmd) in]) {:exit 0})}
+        (fn []
+          (is (= {} (stop! {"terminationReason" "NO_TOOL_CALL" "fullyIdle" true})))
+          (stop! {"terminationReason" "NO_TOOL_CALL" "fullyIdle" false})
+          (stop! {"terminationReason" "USER_CANCELED"})
+          (stop! {"terminationReason" "ERROR" "error" "quota"})))
+      (is (= [["--report" "the answer"]] (butlast @calls)))
+      (is (= "--failure" (first (last @calls))))
+      (is (str/includes? (second (last @calls)) "quota")))))
 
 (deftest gate-io-files-and-message
   (fs/with-temp-dir [root {}]

@@ -23,6 +23,16 @@
   (let [res (run-process (merge {:in :closed :out :string :err :string} opts) timeout-ms)]
     {:exit (:exit res) :out (or (:out res) "") :err (or (:err res) "")}))
 
+(defn detach!
+  "Start a command in its own session after `delay` seconds; it outlives this process
+  and the terminal. Returns the process."
+  [{:keys [cmd env dir delay] :or {delay 0}}]
+  (bp/process {:cmd (into ["perl" "-MPOSIX=setsid" "-e"
+                           "setsid() > 0 or exit 1; sleep shift; exec {$ARGV[0]} @ARGV;"
+                           "--" (str delay)]
+                          (map str) cmd)
+               :env env :dir dir :in :closed :out :discard :err :discard}))
+
 (defn now-seconds []
   (let [i (java.time.Instant/now)]
     (+ (.getEpochSecond i) (/ (double (.getNano i)) 1e9))))

@@ -12,8 +12,8 @@
             [agent.text :as text :refer [code-point-count slice-code-points split-lines-or-empty trim-whitespace]]
             [agent.value :as value]
             [agent.verify :as verify]
+            [agent.watch :as watch]
             [babashka.fs :as fs]
-            [babashka.process :as bp]
             [clojure.string :as str]
             [flatland.ordered.map :as ordered])
   (:import [java.io IOException]
@@ -22,7 +22,8 @@
            [java.security SecureRandom]
            [java.util HexFormat]))
 
-(declare drop-packet! respawn-failed! todo-progress print-disabled run-cli context require-cli-args dispatch-cli system-env
+(declare failure* watch-child
+         drop-packet! respawn-failed! todo-progress print-disabled run-cli context require-cli-args dispatch-cli system-env
          reported-marker move-replace! close-later save-handoff-report refresh-quota
          latest-progress active-run reap-terminals unique-terminal record-gone! reap-idle!
          is-active-task mono-seconds random-hex linux-platform?)
@@ -60,11 +61,13 @@
        "  ask --sync                       regenerate omp's model roles from roles.json\n"
        "\n"
        "Roles are listed in agents/roles.json; the first candidate with quota wins.\n"
-       "omp children send CHECKIN(<child>) every 25 minutes of work and keep going\n"
+       "Children send CHECKIN(<child>) every 25 minutes of work and keep going\n"
        "(ASK_CHECKIN_MINUTES, 0 = never; ASK_MAX_TIME=<duration> adds a hard stop).\n"
        "A child whose model fails sends FAILED(<child>): quota and outage errors restart\n"
        "the task on the next model, and the failed one is skipped until its reset time\n"
        "(30 minutes if unknown; ask --disabled lists it, ask --enable <agent:model> clears it).\n"
+       "A child that sits idle or ends without a report sends FAILED(<child>) as well: each\n"
+       "has a watcher that reads its hc state, costs no tokens and ends with it.\n"
        "A child belongs to the terminal and git project that started it, ends with its\n"
        "parent, and is closed and removed once it has reported."))
 
@@ -321,43 +324,61 @@
   [ctx text]
   (if-let [outbox (value/present (get-in ctx [:env "ASK_OUTBOX"]))]
     (drop-packet! ctx outbox "failure" text)
-    (let [packet (state/parse-json! text)
-          {:strs [name address parent labels]} (spawn/terminal ctx (spawn/me ctx))
-          _ (when-not (and (= "1" (get labels "ask")) (value/present parent))
-              (spec/die "this terminal is not a delegated child"))
-          name (or (value/present name) address)
-          model (str (get labels "agent") ":" (get labels "model"))
-          kind (cooldown/kind packet)
-          message (slice-code-points
-                   (str/join " " (text/split-whitespace (str (get packet "name") " " (get packet "message")))) 0 300)
-          until (cooldown/until ((:now-fn ctx)) packet)
-          rid (trusted-run-id ctx labels true)
-          marker (reported-marker ctx name)
-          tell (fn [outcome]
-                 (spec/run ctx [(:hc ctx) "send" parent
-                                (str "FAILED(" name "): " kind " error on " model ": " message " — " outcome)]))]
-      (when (#{"quota" "outage" "login"} kind)
-        (cooldown/record! ctx model kind until message))
-      (if (fs/exists? marker)
-        0
-        (let [{:keys [started reason handled]} (when (#{"quota" "outage"} kind)
-                                                 (respawn-failed! ctx parent rid marker))]
-          (cond
-            handled 0
-            started
-            (let [[new-name new-model] started]
-              (spec/log ctx "exit" name message "reason" "respawned" "kind" kind
-                        "respawned_as" new-name "run_id" rid)
-              (tell (str "restarted as " new-name " (" new-model "); nothing to do"))
-              (close-later ctx address)
-              0)
-            :else
-            (do
-              (spec/log ctx "failure" name message "kind" kind "run_id" rid)
-              (tell (str (when reason (str "not restarted: " reason ". "))
-                         (when (= "login" kind) (str "Log in again, then ask --enable " model ". "))
-                         "It is idle: ask --to " name " '<guidance>' | ask --done " name))
-              4)))))))
+    (let [{:strs [parent labels] :as child} (spawn/terminal ctx (spawn/me ctx))]
+      (when-not (and (= "1" (get labels "ask")) (value/present parent))
+        (spec/die "this terminal is not a delegated child"))
+      (failure* ctx child (state/parse-json! text)))))
+
+(defn- failure* [ctx {:strs [name address parent labels]} packet]
+  (let [name (or (value/present name) address)
+        model (str (get labels "agent") ":" (get labels "model"))
+        kind (cooldown/kind packet)
+        message (slice-code-points
+                 (str/join " " (text/split-whitespace (str (get packet "name") " " (get packet "message")))) 0 300)
+        until (cooldown/until ((:now-fn ctx)) packet)
+        rid (trusted-run-id ctx labels true)
+        marker (reported-marker ctx name)
+        tell (fn [outcome]
+               (spec/run ctx [(:hc ctx) "send" parent
+                              (str "FAILED(" name "): " kind " error on " model ": " message " — " outcome)]))]
+    (when (#{"quota" "outage" "login"} kind)
+      (cooldown/record! ctx model kind until message))
+      ;; First of all, so the watcher does not tell the parent again.
+    (fs/create-dirs (fs/parent marker))
+    (fs/spit (watch/told-path (:env ctx) name) kind)
+    (if (fs/exists? marker)
+      0
+      (let [{:keys [started reason handled]} (when (#{"quota" "outage"} kind)
+                                               (respawn-failed! ctx parent rid marker))]
+        (cond
+          handled 0
+          started
+          (let [[new-name new-model] started]
+            (spec/log ctx "exit" name message "reason" "respawned" "kind" kind
+                      "respawned_as" new-name "run_id" rid)
+            (tell (str "restarted as " new-name " (" new-model "); nothing to do"))
+            (close-later ctx address)
+            0)
+          :else
+          (do
+            (spec/log ctx "failure" name message "kind" kind "run_id" rid)
+            (tell (str (when reason (str "not restarted: " reason ". "))
+                       (when (= "login" kind) (str "Log in again, then ask --enable " model ". "))
+                       (if (= "exited" kind)
+                         "It is gone; start the task again if it is still needed."
+                         (str "It is idle: ask --to " name " '<guidance>' | ask --done " name))))
+            4))))))
+
+(defn- watch-child
+  "Body of the detached `ask --watch <child> <idle seconds> <check-in minutes>`."
+  [ctx name idle-s checkin-m]
+  (watch/run ctx
+             {:name name :idle-s (parse-long idle-s) :checkin-m (or (parse-double checkin-m) 0)
+              :marker (reported-marker ctx name)
+              :fail! (fn [child packet] (failure* ctx child packet))
+              :checkin! (fn [child packet]
+                          (checkin (assoc-in ctx [:env "HC_TERMINAL_ID"] (get child "address"))
+                                   (state/json-string packet)))}))
 
 (defn todo-progress
   "Progress of a native todo list, or nil when the packet has none: omp sends
@@ -517,12 +538,8 @@
 
 (defn- close-later [ctx address]
   (try
-    (bp/process {:cmd ["perl" "-MPOSIX=setsid" "-e"
-                       "setsid() > 0 or exit 1; sleep 3; exec {$ARGV[0]} @ARGV;"
-                       "--" (:hc ctx) "kill" (str address)]
-                 :env (:env ctx)
-                 :dir (spec/resolve-dir ctx (:cwd ctx))
-                 :in :closed :out :discard :err :discard})
+    (proc/detach! {:cmd [(:hc ctx) "kill" address] :delay 3
+                   :env (:env ctx) :dir (spec/resolve-dir ctx (:cwd ctx))})
     (catch Exception _ nil)))
 
 (defn- save-handoff-report [ctx name text]
@@ -684,6 +701,7 @@
                                    (when (= flag "--enable") (cooldown/clear! ctx arg1))
                                    (print-disabled (disabled/set-disabled! (:bin-dir ctx) arg1 (= flag "--disable")))
                                    0)
+      "--watch" (do (require-cli-args args 3) (apply watch-child ctx (take 3 args)))
       "--sync" (do (disabled/sync! (:bin-dir ctx)) 0)
       "--disabled" (do (print-disabled (disabled/entries (:bin-dir ctx)))
                        (doseq [entry (vals (cooldown/active ctx))]

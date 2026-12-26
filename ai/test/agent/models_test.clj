@@ -1,5 +1,7 @@
 (ns agent.models-test
   (:require [agent.models :as models]
+            [agent.spec :as spec]
+            [babashka.fs :as fs]
             [clojure.test :refer [deftest is]]))
 
 (deftest choices
@@ -10,7 +12,22 @@
             ["omp" ["omp"]]
             ["agy:hydrogen" ["agy" "--model" "gemini-4-hydrogen-medium"]]
             ["opencode:opencode/free" ["env" "OPENCODE_FLAGS=todo"
-                                        "OPENCODE_CONFIG_CONTENT={\"model\":\"opencode/free\"}"
-                                        "opencode" "--standalone"]]]
+                                       "OPENCODE_CONFIG_CONTENT={\"model\":\"opencode/free\"}"
+                                       "opencode" "--standalone"]]]
            (map (juxt #(get % "id") #(get % "argv"))
                 (models/choices roles ["github-copilot"]))))))
+
+(deftest unknown-models-are-rejected-only-by-a-readable-list
+  (fs/with-temp-dir [root {}]
+    (let [ctx {:env {"HOME" (str root)} :now-fn (constantly 100000) :which-fn identity}
+          reads (atom 0)
+          outs {"omp" "{\"models\":[{\"selector\":\"p/good\"},{\"selector\":\"llamacpp/local-code\"}]}"
+                "agy" "Fetching available models...\ngemini-4-hydrogen-low\tHydrogen\n"
+                "opencode" ""}
+          unknown? (fn [agent model] (models/unknown? ctx agent model))]
+      (with-redefs [spec/run (fn [_ [exe] & _] (swap! reads inc) {:exit 0 :out (outs exe)})]
+        (is (not-any? #(apply unknown? %)
+                      [["omp" "p/good"] ["omp" "p/good:high"] ["omp" "local-code"] ["omp" "fuzzy"] ["omp" ""]
+                       ["agy" "hydrogen"] ["claude" "nope"] ["opencode" "opencode/any"]]))
+        (is (= 3 @reads) "each list is cached; an empty one is not")
+        (is (every? #(apply unknown? %) [["omp" "p/bad"] ["agy" "neon"] ["agy" "nope"]]))))))
