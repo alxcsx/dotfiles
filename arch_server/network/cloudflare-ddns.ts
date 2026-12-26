@@ -1,4 +1,4 @@
-#!/usr/bin/env -S deno run --allow-net=api.cloudflare.com,api.ipify.org,ipv4.icanhazip.com,1.1.1.1:443 --allow-env=HOME "--allow-read=${HOME}/.config/cloudflare-ddns/env" --no-prompt --no-config --ext=ts
+#!/usr/bin/env -S deno run --allow-net=api.cloudflare.com,api.ipify.org,ipv4.icanhazip.com,1.1.1.1:443 --allow-env=HOME "--allow-read=${HOME}/.config/cloudflare-ddns/env,${HOME}/.config/server/cloudflare.env" --no-prompt --no-config --ext=ts
 import { lookup } from "node:dns/promises";
 import { isIPv4 } from "node:net";
 import { parseEnv } from "node:util";
@@ -28,15 +28,20 @@ async function main(args: string[]): Promise<void> {
     selftest();
     return;
   }
-  const path = `${Deno.env.get("HOME")}/.config/cloudflare-ddns/env`;
-  const text = await Deno.readTextFile(path).catch((error) => {
+  const home = Deno.env.get("HOME");
+  const path = `${home}/.config/cloudflare-ddns/env`;
+  // The shared machine token (also used by Caddy) comes first; the local file may override it.
+  const shared = await Deno.readTextFile(`${home}/.config/server/cloudflare.env`)
+    .catch(() => "");
+  const local = await Deno.readTextFile(path).catch((error) => {
     if (error instanceof Deno.errors.NotFound) {
       throw new Error(
-        `config missing: ${path}\ncreate it with CF_API_TOKEN, CF_ZONE, CF_RECORD (chmod 600)`,
+        `config missing: ${path}\ncreate it with CF_ZONE, CF_RECORD (chmod 600)`,
       );
     }
     throw error;
   });
+  const text = `${shared}\n${local}`;
   const config = parseConfig(text, path);
 
   // Bind to IPv4 whenever DNS offers it. Keep the original hostname for TLS.

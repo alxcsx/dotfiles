@@ -1,0 +1,7 @@
+# Caddy: the one reverse proxy / static host for the whole machine.
+# cloudflare DNS plugin = ACME DNS-01, so internal hosts get real certs.
+FROM docker.io/library/caddy:2.10.2-builder-alpine AS builder
+RUN xcaddy build v2.10.2 --with github.com/caddy-dns/cloudflare@v0.2.4
+
+FROM docker.io/library/caddy:2.10.2-alpine
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy

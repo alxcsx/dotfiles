@@ -1,12 +1,12 @@
 # static-sites
 
-Wildcard static site hosting on derby: drop a built site into a folder and it is
+Wildcard static site hosting on the server: drop a built site into a folder and it is
 public at `https://<folder>.<domain>/`. Two user Quadlets (symlinked from this
 directory by `./dot install arch_server`, which asks first):
 
 | Quadlet | Container | Listens on | Role |
 |---|---|---|---|
-| `static-sites.container` | Caddy | `127.0.0.1:58110` | serves `~/services/static-sites/sites/<name>/` for `<name>.<domain>` (`Caddyfile`) |
+
 | `site-uploads.container` | File Browser Next | `127.0.0.1:58111` | private upload UI over the same `sites/` folder |
 
 Site files live in `~/services/static-sites/sites` and are included in the
@@ -44,7 +44,7 @@ Explicit DNS records for other services take precedence over the wildcard.
 ## How traffic arrives
 
 A Cloudflare tunnel routes `*.<domain>` to Caddy on `localhost:58110`, and a
-proxied wildcard CNAME points at that tunnel. Both need derby to be awake.
+proxied wildcard CNAME points at that tunnel. Both need the server to be awake.
 
 ## Disable
 

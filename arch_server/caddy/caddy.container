@@ -1,0 +1,23 @@
+[Unit]
+Description=Caddy — single reverse proxy and static host
+After=network-online.target
+
+[Container]
+Image=localhost/caddy-cf:2.10.2-0.2.4
+Pull=never
+ContainerName=caddy
+Network=host
+# machine-wide secrets: CF_API_TOKEN (DNS edit, one zone only). Shared with cloudflare-ddns.
+EnvironmentFile=%h/.config/server/cloudflare.env
+EnvironmentFile=%h/.config/static-sites/env
+Volume=%h/dotfiles/arch_server/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,Z
+Volume=%h/services/static-sites/sites:/srv:ro
+Volume=%h/services:/etc/caddy/services:ro
+Volume=%h/.local/share/server/caddy/data:/data
+Volume=%h/.local/share/server/caddy/config:/config
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

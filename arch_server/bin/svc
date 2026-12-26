@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# svc — manage server services that follow arch_server/SERVICES.md. Bash + systemd + podman only.
+set -euo pipefail
+ROOT=${SVC_ROOT:-$HOME/services}
+RESTIC_PATHS=$HOME/.config/restic/paths
+QUADLET=$HOME/.config/containers/systemd
+UNITS=$HOME/.config/systemd/user
+TAILNET_IP=${TAILNET_IP:-$(tailscale ip -4 2>/dev/null | head -1 || true)}
+DOMAIN=${SVC_DOMAIN:-example.com}
+
+die() { echo "svc: $*" >&2; exit 1; }
+load() { # load <name> -> sources service.conf into NAME KIND RUN PORT HOST EXPOSE BACKUP DESC
+  local d=$ROOT/$1; [ -f "$d/service.conf" ] || die "$1: no $d/service.conf"
+  NAME= KIND= RUN= PORT= HOST= EXPOSE=none BACKUP= DESC=; . "$d/service.conf"
+  [ "$NAME" = "$1" ] || die "$1: NAME in service.conf is '$NAME', must match folder"
+  DIR=$d
+}
+all() { for f in "$ROOT"/*/service.conf; do [ -f "$f" ] && basename "$(dirname "$f")"; done; }
+caddy_check() { podman exec caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; }
+
+cmd_new() { # new <name> <kind> [port] [host]
+  local n=${1:?name} k=${2:?kind: container|systemd|static|external} p=${3:-} h=${4:-}
+  case $k in container|systemd|static|external) ;; *) die "kind must be container|systemd|static|external";; esac
+  [[ $n =~ ^[a-z][a-z0-9-]*$ ]] || die "name must match [a-z][a-z0-9-]*"
+  local d=$ROOT/$n; [ ! -e "$d" ] || die "$d exists"
+  mkdir -p "$d"/{units,data}; install -m600 /dev/null "$d/env"
+  local expose=none; [ -n "$h" ] && expose=tailnet
+  cat > "$d/service.conf" <<C
+NAME=$n
+DESC="TODO one line"
+KIND=$k
+RUN=$n            # unit to start: quadlet base name or foo.service; empty for static/external
+PORT=$p           # loopback port the app listens on (unique across the host; see 'svc list')
+HOST=$h           # fqdn, e.g. $n.$DOMAIN ; empty = not routed
+EXPOSE=$expose    # none | tailnet (Caddy via tailscale serve) | cloudflared (public; add ingress by hand)
+BACKUP="data"     # paths relative to this folder, added to ~/.config/restic/paths by 'svc link'
+C
+  if [ -n "$h" ] && [ -n "$p" ]; then cat > "$d/site.caddy" <<C
+https://$h:8446 {
+	import tailnet
+	reverse_proxy 127.0.0.1:$p
+}
+C
+  fi
+  case $k in
+    container) printf '[Unit]\nDescription=%s\n\n[Container]\nImage=TODO\nContainerName=%s\nPublishPort=127.0.0.1:%s:TODO\nEnvironmentFile=%%h/services/%s/env\nVolume=%%h/services/%s/data:/data:Z\n\n[Service]\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n' "$n" "$n" "${p:-TODO}" "$n" "$n" > "$d/units/$n.container";;
+    systemd) printf '[Unit]\nDescription=%s\n\n[Service]\nWorkingDirectory=%%h/services/%s\nEnvironmentFile=%%h/services/%s/env\nExecStart=TODO\nRestart=on-failure\nRuntimeMaxSec=infinity\n\n[Install]\nWantedBy=default.target\n' "$n" "$n" "$n" > "$d/units/$n.service";;
+  esac
+  echo "created $d — edit service.conf, units/, env; then: svc link $n && svc up $n"
+  [ -n "$h" ] && echo "DNS: A record $h -> ${TAILNET_IP:-<tailnet ip>} (Cloudflare, DNS only) if not wildcard"
+}
+
+cmd_link() { # link <name>: symlink units, register backup, validate caddy
+  load "$1"; mkdir -p "$QUADLET" "$UNITS"
+  [ ! -f "$DIR/env" ] || [ "$(stat -c %a "$DIR/env")" = 600 ] || { chmod 600 "$DIR/env"; echo "env -> 0600"; }
+  for u in "$DIR"/units/*; do [ -e "$u" ] || continue
+    case $u in *.container|*.volume|*.network|*.pod) t=$QUADLET;; *) t=$UNITS;; esac
+    ln -sfn "$u" "$t/$(basename "$u")"; echo "linked $(basename "$u") -> $t"
+  done
+  touch "$RESTIC_PATHS"
+  for b in $BACKUP; do l="~/services/$NAME/$b"; grep -qxF "$l" "$RESTIC_PATHS" || { echo "$l" >> "$RESTIC_PATHS"; echo "backup += $l"; }; done
+  systemctl --user daemon-reload
+  if [ -f "$DIR/site.caddy" ]; then
+    if caddy_check; then echo "caddy: config valid; apply with: systemctl --user restart caddy"
+    else die "caddy config invalid (podman exec caddy caddy validate ...); fix $DIR/site.caddy"; fi
+  fi
+}
+cmd_unlink() { load "$1"; for u in "$DIR"/units/*; do [ -e "$u" ] || continue
+  rm -f "$QUADLET/$(basename "$u")" "$UNITS/$(basename "$u")"; done; systemctl --user daemon-reload; echo "unlinked $NAME (data and backup entries kept)"; }
+cmd_up() { load "$1"; [ -n "$RUN" ] || die "$NAME has no RUN unit"; local u=${RUN%.service}
+  systemctl --user enable "$u.service" 2>/dev/null || true; systemctl --user start "$u.service"; systemctl --user --no-pager status "$u.service" | head -5; }
+cmd_list() {
+  printf '%-14s %-9s %-6s %-8s %-28s %s\n' NAME KIND PORT EXPOSE HOST STATE
+  for n in $(all); do load "$n"; s=-
+    [ -n "$RUN" ] && s=$(systemctl --user is-active "${RUN%.service}.service" 2>/dev/null || true)
+    printf '%-14s %-9s %-6s %-8s %-28s %s\n' "$NAME" "$KIND" "${PORT:--}" "$EXPOSE" "${HOST:--}" "$s"
+  done
+}
+cmd_check() { # lint every service; exit 1 on any problem
+  local bad=0 seen=" "; e() { echo "FAIL $NAME: $*"; bad=1; }
+  for n in $(all); do load "$n"
+    [ -n "$DESC" ] && [ "$DESC" != "TODO one line" ] || e "DESC not set"
+    case $KIND in container|systemd|static|external) ;; *) e "bad KIND '$KIND'";; esac
+    case $EXPOSE in none|tailnet|cloudflared) ;; *) e "bad EXPOSE '$EXPOSE'";; esac
+    if [ -n "$PORT" ]; then case $seen in *" $PORT "*) e "port $PORT used twice";; esac; seen="$seen$PORT "; fi
+    [ "$EXPOSE" = none ] || { [ -n "$HOST" ] && [ -n "$PORT" ] || e "EXPOSE=$EXPOSE needs HOST and PORT"; }
+    [ "$EXPOSE" != tailnet ] || [ -f "$DIR/site.caddy" ] || e "EXPOSE=tailnet needs site.caddy"
+    [ ! -f "$DIR/env" ] || [ "$(stat -c %a "$DIR/env")" = 600 ] || e "env must be 0600"
+    grep -rIl 'TODO' "$DIR/units" "$DIR/site.caddy" 2>/dev/null | sed "s|^|FAIL $NAME: unfinished TODO in |" | grep . && bad=1 || true
+    for u in "$DIR"/units/*; do [ -e "$u" ] || continue; b=$(basename "$u")
+      for t in "$QUADLET" "$UNITS"; do [ ! -e "$t/$b" ] || [ "$(readlink -f "$t/$b")" = "$(readlink -f "$u")" ] || e "$t/$b is not our symlink"; done
+      [ -e "$QUADLET/$b" ] || [ -e "$UNITS/$b" ] || e "$b not linked (svc link $NAME)"
+    done
+    for b in $BACKUP; do grep -qxF "~/services/$NAME/$b" "$RESTIC_PATHS" 2>/dev/null || e "backup path $b not in restic paths (svc link $NAME)"; done
+  done
+  caddy_check || { echo "FAIL caddy: validate failed"; bad=1; }
+  [ $bad = 0 ] && echo "ok: $(all | wc -l) services"; exit $bad
+}
+c=${1:-}; shift || true
+case $c in new|link|unlink|up|list|check) "cmd_$c" "$@";; *) echo "usage: svc new <name> <container|systemd|static|external> [port] [host] | link|unlink|up <name> | list | check"; exit 2;; esac

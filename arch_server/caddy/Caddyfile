@@ -1,0 +1,43 @@
+# The host's single Caddy (host network). One site block per project; projects own only their
+# upstream port, never a proxy. Add a project = add ~/services/<name>/site.caddy (see ../SERVICES.md).
+{
+	admin off
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+	# tailscale serve hands raw TCP here with the visitor's address in a PROXY header.
+	servers 127.0.0.1:8446 {
+		listener_wrappers {
+			proxy_protocol {
+				timeout 2s
+				allow 127.0.0.1/32
+			}
+			tls
+		}
+	}
+}
+
+# Static sites: <name>.{$STATIC_SITES_DOMAIN} -> /srv/<name>. Reached by cloudflared over plain HTTP.
+http://:58110 {
+	bind 127.0.0.1
+	@site header_regexp site Host `^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.{$STATIC_SITES_DOMAIN}(?::[0-9]+)?$`
+	handle @site {
+		root * /srv/{re.site.1}
+		header Cache-Control "public, max-age=0, must-revalidate"
+		file_server
+	}
+	respond 404
+}
+
+# Shared by every tailnet site block: `import tailnet`.
+(tailnet) {
+	bind 127.0.0.1
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+}
+
+# `tailscale serve --tcp 443 --proxy-protocol 2 tcp://127.0.0.1:8446` hands raw TCP here.
+# Per-service blocks live outside this repo: ~/services/<name>/site.caddy.
+import /etc/caddy/services/*/site.caddy
