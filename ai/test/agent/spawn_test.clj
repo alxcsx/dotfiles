@@ -8,8 +8,10 @@
 
 (deftest agent-argv-builds-omp-and-agy-commands
   (let [ctx {:env {} :which-fn (constantly "/bin/agent")}]
-    (is (= ["/bin/agent" "--model" "llamacpp/local-code" "--max-time" "25m" "task"]
+    (is (= ["/bin/agent" "--model" "llamacpp/local-code" "task"]
            (spawn/agent-argv ctx "omp" "local-code" "" "task")))
+    (is (= ["/bin/agent" "--model" "llamacpp/local-code" "--max-time" "2h" "task"]
+           (spawn/agent-argv (assoc ctx :env {"ASK_MAX_TIME" "2h"}) "omp" "local-code" "" "task")))
     (is (= ["/bin/agent" "--model" "gemini-4-hydrogen-xhigh" "--effort" "xhigh" "-i" "task"]
            (spawn/agent-argv ctx "agy" "hydrogen" "xhigh" "task")))
     (is (= ["/bin/agent" "--model" "gpt-oss-120b-medium" "-i" "task"]

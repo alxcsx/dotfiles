@@ -119,8 +119,9 @@
                    (into [(if (= agent "omp") "--thinking" "--effort") effort])
                    (= agent "omp")
                    (into (cond-> []
-                           (value/present (env-string env "ASK_MAX_TIME" "25m"))
-                           (into ["--max-time" (env-string env "ASK_MAX_TIME" "25m")])
+                           ;; Opt-in: omp aborts at this limit without reporting. Check-ins replace it.
+                           (value/present (env-string env "ASK_MAX_TIME" ""))
+                           (into ["--max-time" (env-string env "ASK_MAX_TIME" "")])
                            (value/present (env-string env "ASK_MAX_COST" ""))
                            (into ["--max-cost" (env-string env "ASK_MAX_COST" "")]))))]
         (cond
@@ -264,7 +265,8 @@
     own))
 
 (defn- child-task [text agent review-of sudo]
-  (cond-> text
+  (cond-> (str text "\nIf the task has several steps, run `ask --progress '<done>/<total> <short note>'` after each "
+               "milestone (not each edit)" (when (= agent "agy") ", with BypassSandbox: true") ".")
     (= agent "agy")
     (str "\nWhen finished, run `ask --reply '<short report>'` with BypassSandbox: true "
          "(hc socket is outside the sandbox).")
@@ -294,6 +296,7 @@
                         "ASK_ACCEPT" (state/json-string (get spec "accept" []))
                         "ASK_NAME" name
                         "ASK_RUN_ID" run-id
+                        "ASK_CHECKIN_MINUTES" (env-string (:env ctx) "ASK_CHECKIN_MINUTES" "25")
                         "ASK_REVIEWS" review-of)
       spec (assoc "ASK_BASELINE" (state/json-string (verify/scope-snapshot ctx root base files))))))
 

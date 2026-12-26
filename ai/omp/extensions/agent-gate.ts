@@ -2,7 +2,7 @@
 // A tool_call handler that throws blocks the call, so failures fail closed.
 // @ts-nocheck
 import { resolve as resolvePath } from "node:path";
-import { callGate } from "../../lib/agent-cli.ts";
+import { callGate, runJsonCli } from "../../lib/agent-cli.ts";
 
 export default function (pi) {
   pi.on("tool_call", async (event, ctx) => {
@@ -45,12 +45,41 @@ export default function (pi) {
     }
   });
 
+  checkInWhileWorking(pi);
+
   // Delegated panes report back by themselves when their turn ends.
   pi.on("session_stop", async event => {
     const content = event.last_assistant_message?.content;
     const text = Array.isArray(content) ? content.filter(b => b.type === "text").map(b => b.text).join("\n") : content;
     await callGate("omp", { last_assistant_message: text || "finished" }, "stop");
   });
+}
+
+// A long delegated run asks its orchestrator for guidance instead of being cut off.
+function checkInWhileWorking(pi) {
+  const every = Number(process.env.ASK_CHECKIN_MINUTES ?? 0);
+  if (!process.env.ASK_PARENT || !(every > 0)) return;
+  let timer, minutes = 0, calls = 0, last = "none";
+  const stop = () => clearInterval(timer);
+  pi.on("agent_start", (_event, ctx) => {
+    if (ctx.agent?.kind !== "main") return;
+    stop();
+    minutes = calls = 0;
+    timer = setInterval(() => {
+      minutes += every;
+      const note = `${calls} tool calls so far; last: ${last}.`;
+      runJsonCli("ask", ["--checkin"], { minutes, note }, "ignore").catch(() => {});
+    }, every * 60_000);
+    timer.unref?.();
+  });
+  pi.on("tool_call", (event, ctx) => {
+    if (ctx.agent?.kind !== "main") return;
+    calls++;
+    const { command, path, file_path } = event.input ?? {};
+    last = `${event.toolName} ${String(command ?? path ?? file_path ?? "").slice(0, 160)}`.trim();
+  });
+  pi.on("agent_end", stop);
+  pi.on("session_shutdown", stop);
 }
 
 // File targets of a write/edit call: explicit path, or hashline/patch headers.

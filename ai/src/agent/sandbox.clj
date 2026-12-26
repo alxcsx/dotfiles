@@ -184,6 +184,16 @@
         (case exit 0 true 3 false nil))
       (catch Exception _ nil))))
 
+(defn forward-checkin!
+  "Hand a child's check-in to ask --checkin outside the sandbox (best effort)."
+  [ctx text]
+  (try
+    (proc/run-process {:cmd [(pjoin (:bin ctx) "ask") "--checkin"] :in text
+                       :out :discard :err :discard
+                       :env (filtered-ask-env (:env ctx) nil nil)}
+                      20000)
+    (catch Exception _ nil)))
+
 (defn forward-request!
   "Validate and forward one outbox permission request. Returns its id or nil."
   [ctx workspace text]
@@ -262,7 +272,8 @@
           (if (nil? packet)
             false
             (let [text (decode-utf8 packet)]
-              (if is-report
+              (cond
+                is-report
                 (let [{:keys [ok value]} (try-parse-json text)]
                   (if (and ok (map? value) (string? (get value "text")))
                     (let [report-text (get value "text")
@@ -275,6 +286,11 @@
                           true)
                         (do (swap! reported conj delivered) false)))
                     false))
+
+                (str/starts-with? name "checkin-")
+                (do (forward-checkin! ctx text) false)
+
+                :else
                 (do
                   (when-let [ident (forward-request! ctx workspace text)]
                     (swap! requests assoc ident (now-seconds ctx)))

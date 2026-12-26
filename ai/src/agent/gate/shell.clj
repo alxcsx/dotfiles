@@ -103,7 +103,8 @@
 (defn worker-boundary [env cmd]
   (cond
     (re-find worker-forbidden-re (strip-safe-quotes cmd))
-    (deny "Delegated workers cannot approve requests, start agents or drive other terminals. Only: ask --reply '<report>'.")
+    (deny (str "Delegated workers cannot approve requests, start agents or drive other terminals. "
+               "Only: ask --reply '<report>' and ask --progress '<note>'."))
     (or (str/includes? cmd "state/agent-gate")
         (str/includes? cmd (pathlib-text (or (value/present (env "AGENT_GATE_DIR"))
                                              (join-raw (state/state-home env) "agent-gate")))))
@@ -162,7 +163,7 @@
       ("agent-quota" "agents-index" "privileged-request") true
       "ask" (case sub
               ("--pending" "--ls") true
-              "--reply" (seq parent)
+              ("--reply" "--progress") (seq parent)
               "--verify" false
               (not (seq parent)))
       "hc" (case sub

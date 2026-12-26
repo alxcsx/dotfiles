@@ -52,6 +52,21 @@
       (spit (str packet) "a" :append true)
       (is (nil? (sandbox/read-message packet))))))
 
+(deftest relays-checkins-without-ending-the-run
+  (fs/with-temp-dir [root {}]
+    (let [bin (fs/create-dirs (fs/path root "bin"))
+          outbox (fs/create-dirs (fs/path root "outbox"))
+          ask (fs/path bin "ask")
+          reported (atom [])
+          ctx {:bin (str bin) :env {"PATH" (System/getenv "PATH") "HOME" (str root)}}]
+      (spit (str ask) (str "#!/bin/sh\nprintf '%s ' \"$1\" > " root "/got\ncat >> " root "/got\n"))
+      (fs/set-posix-file-permissions ask "rwx------")
+      (spit (str (fs/path outbox "checkin-1.json")) "{\"minutes\":25}")
+      (sandbox/relay! ctx (str outbox) (str root) (atom {}) reported)
+      (is (= "--checkin {\"minutes\":25}" (slurp (str (fs/path root "got")))))
+      (is (empty? @reported))
+      (is (empty? (fs/list-dir outbox))))))
+
 (deftest fifo-message-does-not-block
   (fs/with-temp-dir [root {}]
     (let [fifo (str (fs/path root "fifo"))]
