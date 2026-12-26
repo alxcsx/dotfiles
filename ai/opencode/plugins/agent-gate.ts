@@ -14,6 +14,10 @@ export default {
       if (tool === "execute" && process.env.ASK_PARENT) {
         throw new Error("execute is off for delegated children; call the other tools directly.");
       }
+      // Nobody watches a child's terminal, so its question would wait forever.
+      if (tool === "question" && process.env.ASK_PARENT) {
+        throw new Error("Nobody can answer here: choose a sensible default, or end with the question as your reply.");
+      }
       const decision = await callGate("opencode", gatePayload(tool, input, directory));
       if (decision?.permissionDecision === "deny") {
         throw new Error(decision.permissionDecisionReason ?? "Blocked by agent-gate");
