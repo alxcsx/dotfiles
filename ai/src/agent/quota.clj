@@ -9,7 +9,7 @@
             [clojure.string :as str]
             [flatland.ordered.map :as ordered]))
 
-(declare run-probe account-label report-windows iso-to-epoch claude-reset)
+(declare run-probe account-label identity-of report-windows iso-to-epoch claude-reset)
 
 ;; ---------------------------------------------------------------------------
 ;; quota implementation
@@ -87,7 +87,8 @@
 (defn omp-pools
   "Windows per pool from `omp usage --json`. With several accounts, each gets a
   pool:account row and the pool itself is the account with most quota left.
-  Accounts omp cannot read (rejected login) get a row without windows."
+  Accounts omp cannot read (rejected login) get a row without windows.
+  Metadata :accounts has the plan and account behind each row."
   [usage]
   (let [entries (concat
                  (for [report (get usage "reports")
@@ -100,16 +101,20 @@
     (reduce
      (fn [found [provider accounts]]
        (if-let [pool (get omp-providers provider)]
-         (let [readable (filter seq (map peek accounts))
-               found (if (seq readable) (assoc found pool (apply max-key worst readable)) found)]
+         (let [put (fn [found key [_ account windows]]
+                     (vary-meta (assoc found key windows) assoc-in [:accounts key] (identity-of account)))
+               readable (filter (comp seq peek) accounts)
+               found (if (seq readable)
+                       (put found pool (apply max-key (comp worst peek) readable))
+                       found)]
            (if (= 1 (count accounts))
              found
              (reduce
-              (fn [found [index [_ account windows]]]
+              (fn [found [index [_ account :as entry]]]
                 (let [base (str pool ":" (account-label account (inc index)))
                       key (first (remove #(contains? found %)
                                          (cons base (map #(str base "-" %) (iterate inc 2)))))]
-                  (assoc found key windows)))
+                  (put found key entry)))
               found
               (map-indexed vector accounts))))
          found))
@@ -163,7 +168,9 @@
                  []
                  patterns)]
     (if (seq windows)
-      (state/omap "claude" windows)
+      (with-meta (state/omap "claude" windows)
+        {:accounts (try {"claude" (identity-of (state/parse-json (run-probe env ["claude" "auth" "status" "--json"])))}
+                        (catch Exception _ nil))})
       (ordered/ordered-map))))
 
 (defn duration [seconds]
@@ -245,6 +252,13 @@
    fresh
    prev))
 
+(defn- accounts-path [env]
+  (str (fs/path (state/agents-dir env) "quota-accounts.json")))
+
+(defn- read-accounts [env]
+  (let [found (try (state/read-json (accounts-path env)) (catch Exception _ nil))]
+    (if (map? found) found {})))
+
 (defn collect [env refresh?]
   (let [cache (state/quota-path env)
         [prev prev-age]
@@ -263,16 +277,19 @@
                     (future (try (probe env)
                                  (catch Throwable _ (ordered/ordered-map)))))
                   [omp-windows agy-windows claude-windows])
+            results (mapv deref probe-futures)
             fresh (reduce
                    (fn [m probe-res]
                      (reduce (fn [m [k v]] (assoc m k v)) m probe-res))
                    (ordered/ordered-map)
-                   (mapv deref probe-futures))
+                   results)
             now (proc/now-seconds)
             found (if (and (map? prev) (seq prev) (< prev-age 3600))
                     (carry-over fresh prev now)
                     fresh)]
         (state/write-json! cache found)
+        (state/write-json! (accounts-path env)
+                           (into (read-accounts env) (mapcat (comp :accounts meta)) results))
         (state/append-jsonl! (state/quota-history-path env)
                              (state/omap "at" (long (proc/now-seconds)) "windows" found))
         found))))
@@ -305,11 +322,14 @@
                                               (keys found)))))
                         agents))
             off (disabled/entries (state/tool-bin-dir))
+            accounts (read-accounts env)
             rows (mapv (fn [name]
                          (let [pool (first (str/split name #":" 2))]
-                           (if (disabled/pool-disabled? off pool)
-                             (pool-row name "disabled" "off" (str "switched off; ask --enable " pool) [])
-                             (row name (get found name) now))))
+                           (merge
+                            (if (disabled/pool-disabled? off pool)
+                              (pool-row name "disabled" "off" (str "switched off; ask --enable " pool) [])
+                              (row name (get found name) now))
+                            (get accounts name))))
                        pool-keys)
             base-rows (filterv #(not (str/includes? (get % "name") ":")) rows)
             economy-path (state/economy-path env)
@@ -367,6 +387,15 @@
     (when-not (zero? (:exit res))
       (throw (ex-info "probe failed" {:exit (:exit res)})))
     (:out res)))
+
+(defn- identity-of
+  "Plan and account for display. An account id that is only a UUID says nothing, so it is left out."
+  [account]
+  (let [field (fn [& keys] (some #(value/present (get account %)) keys))
+        id (field "accountId")]
+    {"plan" (field "planType" "plan" "subscriptionType" "orgName")
+     "account" (or (field "email")
+                   (when-not (re-matches #"[0-9a-fA-F-]{36}" (str id)) id))}))
 
 (defn- account-label
   "Email name and plan, such as `ana-plus`; no spaces, since the board is read by column."
