@@ -1,12 +1,13 @@
 (ns agent.models
   "Model names the agents' own command lines accept, and the agents a person can pick."
   (:require [agent.disabled :as disabled]
+            [agent.spec :as spec]
             [agent.state :as state]
             [agent.value :as value]
             [babashka.fs :as fs]
             [clojure.string :as str]))
 
-(declare agy-models)
+(declare agy-models listed offers?)
 
 (defn model-id
   "The --model value for a roles.json model, or model itself when it needs no translation."
@@ -84,6 +85,59 @@
   (let [bin-dir (state/tool-bin-dir)
         roles (fs/path (fs/parent (fs/absolutize bin-dir)) "agents" "roles.json")]
     (choices (state/parse-json! (slurp (str roles))) (disabled/entries bin-dir))))
+
+(defn unknown?
+  "True when the agent's own model list, which costs no tokens to read, lacks the model.
+  A list that cannot be read, or an agent without one (claude), rejects nothing."
+  [ctx agent model]
+  (boolean
+   (when (and (value/present model)
+              (case agent
+                "omp" (str/includes? (model-id agent model "") "/") ; others are fuzzy names
+                ("agy" "opencode") true
+                false))
+     (let [missing? (fn [ids] (and (seq ids) (not (offers? ids agent model))))]
+       (and (missing? (listed ctx agent 86400))
+            ;; Perhaps newer than the cached list.
+            (missing? (listed ctx agent 300)))))))
+
+(defn- without-effort [model]
+  (str/replace model #":(?:auto|off|minimal|low|medium|high|xhigh|max)$" ""))
+
+(defn- offers? [ids agent model]
+  (let [ids (set ids)]
+    (if (= agent "agy")
+      ;; The listed ids end in the effort level.
+      (let [prefix (first (get agy-models model [(model-id agent model "")]))]
+        (some #(or (= prefix %) (str/starts-with? % (str prefix "-"))) ids))
+      (let [id (model-id agent model "")]
+        (or (ids id) (ids (without-effort id)))))))
+
+(defn- parse-list [agent out]
+  (case agent
+    "omp" (map #(get % "selector") (get (state/parse-json out) "models"))
+    "agy" (keep #(second (re-matches #"(\S+)\t.*" %)) (str/split-lines out))
+    "opencode" (keep #(re-matches #"\S+/\S+" (str/trim %)) (str/split-lines out))))
+
+(defn- listed
+  "Model ids the agent offers, read again when older than max-age seconds; nil when unknown."
+  [ctx agent max-age]
+  (let [path (state/join-path (state/agents-dir (:env ctx)) "models" (str agent ".json"))
+        now ((:now-fn ctx))
+        {:strs [at ids]} (state/read-json path)]
+    (if (and (number? at) (< (- now at) max-age))
+      ids
+      (let [args (case agent
+                   "omp" ["models" "--json"]
+                   "agy" ["models"]
+                   "opencode" ["models" "--standalone"])
+            fresh (try
+                    (let [{:keys [exit out]} (spec/run ctx (cons ((:which-fn ctx) agent) args) {:timeout 20})]
+                      (when (zero? exit) (vec (parse-list agent out))))
+                    (catch Exception _ nil))]
+        (if (seq fresh)
+          (do (state/write-json! path {"at" now "ids" fresh}) fresh)
+          ids)))))
 
 (def ^:private agy-models
   {"neon" ["gemini-4-neon" "xhigh"]

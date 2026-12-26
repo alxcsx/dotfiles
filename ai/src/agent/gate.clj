@@ -15,7 +15,8 @@
            [java.lang ProcessHandle]
            [java.time Instant]))
 
-(declare json-value print-json parse-args agy-output report-stop! report-failure! record-todo! evaluate-pre emit! tool-name)
+(declare agy-stop! agy-last-reply
+         json-value print-json parse-args agy-output report-stop! report-failure! record-todo! evaluate-pre emit! tool-name)
 
 (def ^:private agent-uri-re #"(?d)^agent://[A-Za-z0-9._:/-]+$")
 (def ^:private patch-path-re #"(?dm)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$")
@@ -288,7 +289,7 @@
 
 (defn- agy-output [env payload event]
   (if (= event "stop")
-    {}
+    (do (agy-stop! env payload) {})
     (try
       (let [call (get payload "toolCall")
             _ (when-not (and (map? call) (contains? call "name")) (throw (ex-info "Invalid toolCall" {})))
@@ -341,6 +342,26 @@
                             :out :discard :err :discard}
                            120000)
          (catch IOException _ nil))))
+
+(defn- agy-stop!
+  "agy's Stop hook: hand over its last reply, or the error that ended the turn."
+  [env {:strs [terminationReason error fullyIdle transcriptPath]}]
+  (cond
+    (= "ERROR" terminationReason) (report-failure! env {"error" (value-text error)})
+    ;; Its background work wakes it again, and this hook with it.
+    (or (false? fullyIdle) (= "USER_CANCELED" terminationReason)) nil
+    :else (report-stop! env {"last_assistant_message" (agy-last-reply transcriptPath)})))
+
+(defn- agy-last-reply
+  "Text of the last answer to the last user message. The transcript_full.jsonl beside
+  the transcript holds the replies uncut."
+  [path]
+  (when (value/present path)
+    (let [full (str/replace path #"transcript\.jsonl$" "transcript_full.jsonl")
+          steps (state/read-journal (if (fs/exists? full) full path))]
+      (->> (rseq steps)
+           (take-while #(not= "USER_INPUT" (get % "type")))
+           (some #(when (= "PLANNER_RESPONSE" (get % "type")) (value/present (get % "content"))))))))
 
 (defn- parse-args [argv]
   (if (some #{"-h" "--help"} argv)
