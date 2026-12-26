@@ -87,16 +87,18 @@ export default class AgentUsage extends View {
 
 const isInactive = (row) => row.state === "disabled" || row.state === "unknown";
 
-// Accounts with a limit to watch, and any that ran out. `codex` repeats the account with most quota left.
-function meteredRows(rows) {
-  const active = rows.filter((row) => !isInactive(row));
-  const hasAccounts = active.some((row) => row.name.startsWith("codex:"));
-  return active.filter((row) => !(hasAccounts && row.name === "codex")
-    && (row.windows?.length || row.state !== "ok"));
+// `codex` repeats the account with most quota left, so it goes when that account has its own row.
+function withoutRepeats(rows) {
+  const hasAccounts = rows.some((row) => !isInactive(row) && row.name.startsWith("codex:"));
+  return rows.filter((row) => !(hasAccounts && row.name === "codex"));
 }
 
-// Disabled and unknown accounts go last; the rest keep their order.
-const inactiveLast = (rows) => [...rows].sort((a, b) => isInactive(a) - isInactive(b));
+// Sidebar: accounts with a limit to watch, and any that ran out.
+const meteredRows = (rows) => withoutRepeats(rows)
+  .filter((row) => !isInactive(row) && (row.windows?.length || row.state !== "ok"));
+
+// Details: disabled and unknown accounts go last; the rest keep their order.
+const detailRows = (rows) => withoutRepeats(rows).sort((a, b) => isInactive(a) - isInactive(b));
 
 function cell(row) {
   const t = theme();
@@ -133,7 +135,7 @@ function details(data, error) {
       .child(div().flex_1().font_semibold().text_color(t.foreground).child("Usage"))
       .child(div().text_size(11).text_color(t.dim).child(`Economy: ${data?.economy ?? "unknown"}`)))
     .when(!data, (el) => el.child(div().text_color(t.dim).child(error || "Loading usage…")))
-    .children(inactiveLast(data?.rows ?? []).map((row) => v_flex()
+    .children(detailRows(data?.rows ?? []).map((row) => v_flex()
       .flex_none()
       .gap(2)
       .child(h_flex()
@@ -162,7 +164,7 @@ function details(data, error) {
 }
 
 function detailsHeight(data) {
-  const rows = data.rows.reduce((sum, row) => sum + 28 + 18 * (row.windows?.length ?? 0), 0);
+  const rows = detailRows(data.rows).reduce((sum, row) => sum + 28 + 18 * (row.windows?.length ?? 0), 0);
   return Math.min(620, 44 + rows);
 }
 
