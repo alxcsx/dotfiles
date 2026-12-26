@@ -22,6 +22,15 @@
                                      ["--allow-net=127.0.0.1" "--allow-run=deno"])]
                          (apply shell {:dir (str dir)} (str (fs/absolutize deno)) "test" "--no-prompt"
                                 (concat flags (map (fn [test] (str (fs/relativize dir test))) tests))))))}
+  test:sh {:doc "Run shell test suites"
+           :task (shell "bash" "arch_server/test/svc_test.sh")}
+  ci {:doc "Run all CI checks"
+      :task (do (run 'test)
+                (run 'test:deno)
+                (run 'test:sh)
+                (run 'lint)
+                (run 'fmt:check)
+                (run 'fmt:width))}
   lint {:doc "Lint with clj-kondo if installed"
         :task (when (fs/which "clj-kondo")
                 (apply shell "clj-kondo" "--cache" "false" "--lint" clj-roots))}
