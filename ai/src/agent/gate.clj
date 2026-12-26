@@ -15,7 +15,7 @@
            [java.lang ProcessHandle]
            [java.time Instant]))
 
-(declare json-value print-json parse-args agy-output report-stop! record-todo! evaluate-pre emit! tool-name)
+(declare json-value print-json parse-args agy-output report-stop! report-failure! record-todo! evaluate-pre emit! tool-name)
 
 (def ^:private agent-uri-re #"(?d)^agent://[A-Za-z0-9._:/-]+$")
 (def ^:private patch-path-re #"(?dm)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$")
@@ -42,8 +42,10 @@
             (print-json (agy-output env payload event))
             (let [hook (or (value/present (get payload "hook_event_name")) (value/present (get payload "hookEventName")))
                   stop? (or (= "stop" event) (and (= "auto" event) (#{"Stop" "SubagentStop"} hook)))]
-              (if stop?
-                (report-stop! env payload)
+              (cond
+                stop? (report-stop! env payload)
+                (= "stop-failure" event) (report-failure! env payload)
+                :else
                 (do
                   (record-todo! env (tool-name payload) (get payload "tool_input"))
                   (when-let [decision (evaluate-pre env payload client)]
@@ -326,6 +328,19 @@
                               :out :discard :err :discard}
                              nil)
            (catch IOException _ nil)))))
+
+(defn- report-failure!
+  "Claude Code's StopFailure hook: the turn ended on an API error."
+  [env payload]
+  (when (seq (env "ASK_PARENT"))
+    (try (proc/run-process {:cmd [(state/join-path (state/tool-bin-dir) "ask") "--failure"] :env env
+                            :in (json/generate-string
+                                 {"name" (value-text (get payload "error"))
+                                  "message" (str/join " " (keep #(value/present (value-text (get payload %)))
+                                                                ["error_details" "last_assistant_message"]))})
+                            :out :discard :err :discard}
+                           120000)
+         (catch IOException _ nil))))
 
 (defn- parse-args [argv]
   (if (some #{"-h" "--help"} argv)

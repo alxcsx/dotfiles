@@ -1,6 +1,8 @@
 (ns agent.ask-test
   (:require [agent.ask :as ask]
+            [agent.cooldown :as cooldown]
             [agent.runs :as runs]
+            [agent.spawn :as spawn]
             [agent.spec :as spec]
             [agent.state :as state]
             [babashka.fs :as fs]
@@ -142,6 +144,44 @@
                               #(get % "phase") #(get % "calls") #(get % "errors") #(get % "cause"))
                         json/parse-string)
                   (str/split-lines (read-text (state/history-path (:env ctx))))))))))
+
+(deftest failed-child-is-replaced-once-or-reported
+  (fs/with-temp-dir [root {}]
+    (let [rid "failed-run-0123456789"
+          env (assoc (isolated-env root) "HC_TERMINAL_ID" "t1")
+          ctx (ask/context env {:cwd (str root) :now-fn (constantly 1000)})
+          child {"name" "kid" "address" "t1" "parent" "boss"
+                 "labels" {"ask" "1" "run_id" rid "agent" "opencode" "model" "opencode/x-free"}}
+          sent (atom [])
+          respawned (atom [])
+          usable (atom true)
+          fail! (fn [packet] (ask/failure ctx (json/generate-string packet)))
+          quota {"name" "retry" "message" "Free usage exceeded"}]
+      (with-redefs-fn {#'spec/run (fn [_ [_ command & args] & _]
+                                    (when (= "send" command) (swap! sent conj (vec args)))
+                                    {:exit 0 :out (json/generate-string child)})
+                       #'ask/close-later (fn [_ address] (swap! respawned conj address))
+                       #'spawn/respawn (fn [_ parent launch]
+                                         (when-not @usable (spec/die "no candidate"))
+                                         (swap! respawned conj [parent (get launch "target")])
+                                         ["kid2" "omp:y"])}
+        (fn []
+          (is (= 4 (fail! quota)) "nothing recorded to start again")
+          (state/write-json! (state/launch-path env rid) {"target" "implement" "attempt" 0})
+          (is (= 4 (fail! {"status" 401 "message" "no"})) "login is reported, not restarted")
+          (reset! usable false)
+          (is (= 4 (fail! quota)))
+          (is (empty? @respawned))
+          (reset! usable true)
+          (is (= 0 (fail! quota)) "a failed restart does not block the next one")
+          (is (= 0 (fail! quota)))
+          (is (= [["boss" "implement"] "t1"] @respawned))))
+      (is (= #{"boss"} (set (map first @sent))))
+      (is (= 4 (count @sent)))
+      (is (str/includes? (second (nth @sent 1)) "ask --enable opencode:opencode/x-free"))
+      (is (str/includes? (second (nth @sent 2)) "not restarted: no candidate"))
+      (is (str/starts-with? (second (nth @sent 3)) "FAILED(kid): quota error on opencode:opencode/x-free"))
+      (is (contains? (cooldown/active ctx) "opencode:opencode/x-free")))))
 
 (deftest permission-ipc
   (fs/with-temp-dir [root {}]

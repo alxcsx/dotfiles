@@ -47,9 +47,11 @@ export default function (pi) {
 
   checkInWhileWorking(pi);
   trackMilestones(pi);
+  reportFailure(pi);
 
   // Delegated panes report back by themselves when their turn ends.
   pi.on("session_stop", async event => {
+    if (failurePacket(event.last_assistant_message)) return; // see reportFailure
     const content = event.last_assistant_message?.content;
     const text = Array.isArray(content) ? content.filter(b => b.type === "text").map(b => b.text).join("\n") : content;
     await callGate("omp", { last_assistant_message: text || "finished" }, "stop");
@@ -81,6 +83,23 @@ function checkInWhileWorking(pi) {
   });
   pi.on("agent_end", stop);
   pi.on("session_shutdown", stop);
+}
+
+// A model error, or the --max-time limit, ends the run without a report: tell `ask`.
+function reportFailure(pi) {
+  if (!process.env.ASK_PARENT) return;
+  pi.on("agent_end", async (event, ctx) => {
+    // A retry or model fallback ends with willContinue; only the last end counts.
+    if (ctx.agent?.kind !== "main" || event.willContinue) return;
+    const packet = failurePacket(event.messages?.findLast(message => message.role === "assistant"));
+    if (packet) await runJsonCli("ask", ["--failure"], packet, "ignore").catch(() => {});
+  });
+}
+
+function failurePacket({ stopReason, errorMessage, errorStatus } = {}) {
+  if (stopReason === "error") return { name: "", status: errorStatus, message: errorMessage };
+  if (process.argv.includes("--max-time") && (stopReason === "aborted" || stopReason === "toolUse"))
+    return { kind: "deadline", message: "stopped at the --max-time limit" };
 }
 
 // Journal the native todo list as progress, with the tool calls and errors since

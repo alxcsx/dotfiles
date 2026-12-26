@@ -32,6 +32,24 @@
 
     :else model))
 
+(defn catalog
+  "opencode's cached copy of https://models.dev/api.json, or nil."
+  [env]
+  (state/read-json (state/join-path (state/cache-home env) "opencode" "models.json")))
+
+(defn free-twin
+  "The free opencode/<id> that is the same model as a paid opencode-go/<id>, or nil."
+  [catalog model]
+  (when-let [[_ paid] (re-matches #"opencode-go/(.+)" (or model ""))]
+    (when-let [same (value/present (get-in catalog ["opencode-go" "models" paid "canonical_model_id"]))]
+      (some (fn [[id {:strs [canonical_model_id cost status]}]]
+              (when (and (= same canonical_model_id)
+                         (not= "deprecated" status)
+                         (number? (get cost "input")) (zero? (get cost "input"))
+                         (number? (get cost "output")) (zero? (get cost "output")))
+                (str "opencode/" id)))
+            (sort-by key (get-in catalog ["opencode" "models"]))))))
+
 (defn choices
   "Agents to start work with: claude and omp on their defaults, then every enabled roles.json model."
   [roles off]

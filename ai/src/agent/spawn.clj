@@ -1,6 +1,7 @@
 (ns agent.spawn
   "Child agent routing, argv construction and launch."
-  (:require [agent.disabled :as disabled]
+  (:require [agent.cooldown :as cooldown]
+            [agent.disabled :as disabled]
             [agent.models :as models]
             [agent.quota :as quota]
             [agent.spec :as spec]
@@ -12,20 +13,43 @@
             [clojure.string :as str])
   (:import [java.io IOException]))
 
-(declare pick agent-argv partition-colon env-string quota* route-task spawn-parent
+(declare launch! record-launch! pick agent-argv partition-colon env-string quota* route-task spawn-parent
          child-task child-context warn! env-argv-strings child-argv launch-child!
          record-start! print-ungraded ungraded-recent)
 
 (def ^:private max-children 3)
+(def ^:private max-respawns 3)
+(def ^:private launch-days 7)
 (def ^:private blocked-models ["beam-free" "mimo-v2.6-flash" "glm-5.3-flash"])
 
 (defn spawn [ctx target args effort sudo keep sandbox review-of]
-  (let [own (spawn-parent ctx)
-        spec-path (when (and (= "--spec" (first args)) (= 2 (count args))) (not-empty (second args)))
+  (launch! ctx (spawn-parent ctx)
+           (state/omap "target" target "args" (vec args) "effort" effort "sudo" sudo "keep" keep
+                       "sandbox" sandbox "review_of" review-of "cwd" (str (:cwd ctx)) "attempt" 0
+                       "limits" (select-keys (:env ctx) ["ASK_MAX_TIME" "ASK_MAX_COST" "ASK_CHECKIN_MINUTES"])))
+  (print-ungraded ctx "ask: ")
+  0)
+
+(defn respawn
+  "Start a child's recorded launch again under the same parent, on the next usable
+  model. Returns [name agent:model]; dies when there is none."
+  [ctx parent {:strs [attempt limits cwd] :as launch}]
+  (when (>= attempt max-respawns)
+    (spec/die (str "already restarted " attempt " times")))
+  (let [own-env (into {} (remove (fn [[k _]] (str/starts-with? (str k) "ASK_"))) (:env ctx))]
+    (launch! (assoc ctx :cwd cwd :env (merge own-env limits {"HC_TERMINAL_ID" parent}))
+             parent
+             (assoc launch "attempt" (inc attempt)))))
+
+(defn- launch!
+  "Pick a model, start the child and journal it. Returns [name agent:model]."
+  [ctx own {:strs [target args effort sudo keep sandbox review_of attempt] :as request}]
+  (let [spec-path (when (and (= "--spec" (first args)) (= 2 (count args))) (not-empty (second args)))
         spec (when spec-path (spec/load-spec ctx spec-path))
         roles (spec/roles-data ctx)
         [rows forced] (quota* ctx)
         [target routed] (route-task ctx target args spec roles)
+        routed (if (pos? attempt) "respawn" routed)
         [role agent model] (pick ctx target rows)
         role-cfg (get roles role)
         effort (if (and spec (not (value/present effort))) (get spec "effort" "") effort)
@@ -48,10 +72,13 @@
         name (str slug "-" ((:token-hex ctx) 4))
         text (if spec (spec/spec-task spec) (str/join " " args))
         summary (text/slice-code-points (str/join " " (text/split-whitespace (if spec (get spec "goal") text))) 0 120)
-        task (child-task text agent review-of sudo)]
+        task (cond-> (child-task text agent review_of sudo)
+               (pos? attempt)
+               (str "\nAnother agent began this task and stopped on a model error. Check "
+                    "`git status` and `git diff` for its partial work and continue from there."))]
     (when (value/present sudo)
       (warn! (str "ask: SUDO NOTICE: this task may request elevation (" sudo ")")))
-    (let [ask-ctx (child-context ctx root own name run-id spec-path spec review-of)
+    (let [ask-ctx (child-context ctx root own name run-id spec-path spec review_of)
           child-env (env-argv-strings (:env ctx) ask-ctx)
           argv (child-argv ctx agent model effort task role-cfg sandbox sudo ask-ctx)
           project-id (spec/project-key ctx)
@@ -59,38 +86,55 @@
                              "project" project-id "project_id" project-id "run_id" run-id
                              "worktree" (state/resolve-path* root) "task" summary
                              "keep" (if keep "1" "0") "where" (str project " / " role))]
+      ;; Before the launch: the child may fail at once.
+      (record-launch! ctx run-id (assoc request "target" target))
       (launch-child! ctx name own keep labels child-env argv)
       (record-start! ctx name own labels project routed spec text)
       (println (str "started " name " (" agent (if (value/present model) (str ":" model) "") "); "
                     "its reply arrives as REPORT(" name ")"))
-      (print-ungraded ctx "ask: ")
-      0)))
+      [name (str agent ":" model)])))
 
 (defn pick
-  "Resolve a role or agent[:model] to [role agent model]."
+  "Resolve a role or agent[:model] to [role agent model]. The free copy of a paid
+  model goes first; models that failed lately are skipped."
   [ctx target rows]
   (let [roles (spec/roles-data ctx)
-        off (disabled/entries (:bin-dir ctx))]
+        off (disabled/entries (:bin-dir ctx))
+        cooling (cooldown/active ctx)
+        cooling? (fn [agent model] (contains? cooling (str agent ":" model)))
+        ready? (fn [[agent model]]
+                 (and (some? ((:which-fn ctx) agent))
+                      (not (disabled/disabled? off agent model))
+                      (not (cooling? agent model))))
+        catalog (delay (models/catalog (:env ctx)))
+        free-twin (fn [model]
+                    (when (str/starts-with? model "opencode-go/")
+                      (when-let [twin (models/free-twin @catalog model)] ["opencode" twin])))]
     (if (contains? roles target)
-      (let [candidates (map partition-colon (get-in roles [target "agents"]))]
+      (let [candidates (for [id (get-in roles [target "agents"])
+                             :let [[_ model :as listed] (partition-colon id)
+                                   twin (free-twin model)]
+                             candidate (if twin [twin listed] [listed])]
+                         [candidate (or (= candidate twin) (str/ends-with? model "-free"))])]
         (or
          (some
           (fn [wanted]
             (some
-             (fn [[agent model]]
-               (let [free (str/ends-with? model "-free")
-                     row (get rows (quota/quota-row agent model) "unknown")]
-                 (when (and (some? ((:which-fn ctx) agent))
-                            (not (disabled/disabled? off agent model))
-                            (or free (some #(= row %) wanted)))
-                   [target agent model])))
+             (fn [[[agent model :as candidate] free]]
+               (when (and (ready? candidate)
+                          (or free (some #{(get rows (quota/quota-row agent model) "unknown")} wanted)))
+                 [target agent model]))
              candidates))
           [["ok" "low"] ["unknown"]])
-         (spec/die (str "no candidate for role '" target "' has quota (see agent-quota)"))))
+         (spec/die (str "no candidate for role '" target "' has quota (see agent-quota)"
+                        (when (seq cooling)
+                          (str "; cooling down: " (str/join ", " (map cooldown/describe (vals cooling)))))))))
       (let [target (if (= target "agy") "agy:hydrogen" target)
             [agent model] (partition-colon target)
             usable? (fn [m] (and (not (disabled/disabled? off "omp" m))
+                                 (not (cooling? "omp" m))
                                  (not= "out" (get rows (quota/quota-row "omp" m)))))
+            twin (free-twin model)
             model (if (= target "omp") (disabled/omp-default (:bin-dir ctx) usable?) model)]
         (when-not (some #(= agent %) disabled/agents)
           (spec/die (str "unknown role or agent '" target "' (roles: "
@@ -98,10 +142,16 @@
                          "; agents: " (str/join ", " disabled/agents) ")")))
         (when (disabled/disabled? off agent model)
           (spec/die (str "'" target "' is disabled (see ask --disabled; ask --enable <id>)")))
-        (when (and (= (get rows (quota/quota-row agent model)) "out")
-                   (not (str/ends-with? model "-free")))
-          (spec/die (str "'" target "' is out of quota (see agent-quota); use a role to pick another")))
-        [agent agent model]))))
+        (if (and twin (ready? twin))
+          (into ["opencode"] twin)
+          (do
+            (when-let [entry (get cooling (str agent ":" model))]
+              (spec/die (str "cooling down after an error: " (cooldown/describe entry)
+                             "; use a role to pick another, or ask --enable " (get entry "id"))))
+            (when (and (= (get rows (quota/quota-row agent model)) "out")
+                       (not (str/ends-with? model "-free")))
+              (spec/die (str "'" target "' is out of quota (see agent-quota); use a role to pick another")))
+            [agent agent model]))))))
 
 (defn agent-argv [ctx agent model effort task]
   (let [model (or model "")
@@ -364,6 +414,18 @@
         (when (map? child)
           (spec/run ctx ["herdr-app" "do" "terminal.keep" "--terminal"
                          (get child "address") "--place" "tab"]))))))
+
+(defn- record-launch!
+  "Keep what was asked, for respawn; launches older than a week are dropped."
+  [ctx run-id request]
+  (let [path (state/launch-path (:env ctx) run-id)
+        oldest (- ((:now-fn ctx)) (* launch-days 86400))]
+    (state/write-json! path request)
+    (doseq [old (fs/glob (fs/parent path) "*.json")]
+      (try
+        (when (< (/ (fs/file-time->millis (fs/last-modified-time old)) 1000.0) oldest)
+          (fs/delete-if-exists old))
+        (catch IOException _ nil)))))
 
 (defn- record-start! [ctx name own labels project routed spec text]
   (let [{:strs [role agent model effort project_id run_id worktree task]} labels
