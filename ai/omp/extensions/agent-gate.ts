@@ -46,6 +46,7 @@ export default function (pi) {
   });
 
   checkInWhileWorking(pi);
+  trackMilestones(pi);
 
   // Delegated panes report back by themselves when their turn ends.
   pi.on("session_stop", async event => {
@@ -80,6 +81,51 @@ function checkInWhileWorking(pi) {
   });
   pi.on("agent_end", stop);
   pi.on("session_shutdown", stop);
+}
+
+// Journal the native todo list as progress, with the tool calls and errors since
+// the last change, and every subagent the child ran. Nothing here is asked of the model.
+function trackMilestones(pi) {
+  if (!process.env.ASK_PARENT) return;
+  const send = packet => runJsonCli("ask", ["--checkin"], packet, "ignore").catch(() => {});
+  let calls = 0, errors = 0, last = "";
+  const subs = new Map();
+  const sub = ctx => {
+    const { id, name } = ctx.agent;
+    if (!subs.has(id)) subs.set(id, { id, agent: name, started: Date.now(), calls: 0, errors: 0 });
+    return subs.get(id);
+  };
+  pi.on("agent_start", (_event, ctx) => {
+    if (ctx.agent?.kind === "sub") sub(ctx);
+  });
+  pi.on("tool_result", async (event, ctx) => {
+    if (ctx.agent?.kind === "sub") {
+      const s = sub(ctx);
+      s.calls++;
+      if (event.isError) s.errors++;
+      return;
+    }
+    if (event.toolName !== "todo") {
+      calls++;
+      if (event.isError) errors++;
+      return;
+    }
+    const phases = event.details?.phases;
+    const state = JSON.stringify(phases);
+    if (event.isError || !phases?.length || state === last) return;
+    last = state;
+    const packet = { phases, calls, errors };
+    calls = errors = 0;
+    await send(packet);
+  });
+  pi.on("agent_end", async (event, ctx) => {
+    // A retry or model fallback ends with willContinue; only the last end counts.
+    if (ctx.agent?.kind !== "sub" || event.willContinue) return;
+    const { started, calls, errors, ...rest } = sub(ctx);
+    subs.delete(ctx.agent.id);
+    const seconds = Math.round((Date.now() - started) / 1000);
+    await send({ subagent: { ...rest, model: ctx.model?.id ?? "", seconds }, calls, errors });
+  });
 }
 
 // File targets of a write/edit call: explicit path, or hashline/patch headers.

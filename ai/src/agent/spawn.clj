@@ -265,8 +265,7 @@
     own))
 
 (defn- child-task [text agent review-of sudo]
-  (cond-> (str text "\nIf the task has several steps, run `ask --progress '<done>/<total> <short note>'` after each "
-               "milestone (not each edit)" (when (= agent "agy") ", with BypassSandbox: true") ".")
+  (cond-> text
     (= agent "agy")
     (str "\nWhen finished, run `ask --reply '<short report>'` with BypassSandbox: true "
          "(hc socket is outside the sandbox).")
@@ -315,9 +314,14 @@
       (value/present skills) (insert-at-1 (str "--skills=" skills))
       (value/present only_mcp) (insert-at-1 (str "--only-mcp=" only_mcp)))))
 
+(defn- omp-child-config [ctx]
+  (str (fs/path (fs/parent (fs/absolutize (:bin-dir ctx))) "omp" "child.yml")))
+
 (defn- child-argv [ctx agent model effort task role-cfg sandbox sudo ask-ctx]
   (let [argv (agent-argv ctx agent model effort task)
-        argv (if (= agent "omp") (apply-role-profile ctx argv role-cfg) argv)
+        argv (if (= agent "omp")
+               (insert-at-1 (apply-role-profile ctx argv role-cfg) "--config" (omp-child-config ctx))
+               argv)
         linux? (= (:platform ctx) "linux")
         sandbox? (and sandbox (not= agent "agy") (not (value/present sudo))
                       linux? (some? ((:which-fn ctx) "bwrap")))]

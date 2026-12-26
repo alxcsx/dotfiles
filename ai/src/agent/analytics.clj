@@ -1,6 +1,7 @@
 (ns agent.analytics
   "Analyze agent delegation history, gate friction, quota burn, and choke points."
-  (:require [agent.analytics.render :as render]
+  (:require [agent.analytics.milestones :as milestones]
+            [agent.analytics.render :as render]
             [agent.proc :as proc]
             [agent.quota :as quota]
             [agent.state :as state]
@@ -22,11 +23,11 @@
         ;; so the parser takes them literally; keep missing distinct from empty.
         args (mapcat (fn [[flag value]]
                        (case flag
-                         ("--json" "--summary") [flag]
+                         ("--json" "--summary" "--milestones") [flag]
                          ("--sync" "--days") [flag (if (some? value) (str "v" value) "missing")]
                          nil))
                      (partition-all 2 1 argv))
-        opts (cli/parse-opts args {:coerce {:json :boolean :summary :boolean
+        opts (cli/parse-opts args {:coerce {:json :boolean :summary :boolean :milestones :boolean
                                             :sync [:string] :days [:string]}})
         sync (first (:sync opts))
         days (first (:days opts))
@@ -39,9 +40,11 @@
       (= "missing" days) (cli-error "--days requires a number")
       :else
       (let [days (when (some? days) (parse-float (subs days 1)))
-            report (analyze env (load-events env days) days)]
+            events (load-events env days)
+            report (if (:milestones opts) (milestones/analyze events) (analyze env events days))]
         (cond
           (:json opts) (println (state/json-pretty report))
+          (:milestones opts) (milestones/render report)
           (:summary opts) (render/render-summary report)
           :else (render/render-text report))
         0))))

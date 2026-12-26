@@ -15,7 +15,7 @@
            [java.lang ProcessHandle]
            [java.time Instant]))
 
-(declare json-value print-json parse-args agy-output report-stop! evaluate-pre emit! tool-name)
+(declare json-value print-json parse-args agy-output report-stop! record-todo! evaluate-pre emit! tool-name)
 
 (def ^:private agent-uri-re #"(?d)^agent://[A-Za-z0-9._:/-]+$")
 (def ^:private patch-path-re #"(?dm)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$")
@@ -44,8 +44,10 @@
                   stop? (or (= "stop" event) (and (= "auto" event) (#{"Stop" "SubagentStop"} hook)))]
               (if stop?
                 (report-stop! env payload)
-                (when-let [decision (evaluate-pre env payload client)]
-                  (emit! env client (tool-name payload) decision))))))))))
+                (do
+                  (record-todo! env (tool-name payload) (get payload "tool_input"))
+                  (when-let [decision (evaluate-pre env payload client)]
+                    (emit! env client (tool-name payload) decision)))))))))))
 
 (defn- json-value [text fallback]
   (try
@@ -295,6 +297,7 @@
             cwd (or (path-text (get args "Cwd"))
                     (path-text (get payload "cwd"))
                     (when (sequential? workspace-paths) (first workspace-paths)))
+            _ (record-todo! env tool args)
             shell? (= tool "run_command")
             input (if shell? {"command" (get args "CommandLine")}
                       {"file_path" (some #(path-text (get args %))
@@ -303,6 +306,17 @@
         (cond-> (array-map "decision" (case decision "allow" "auto_approve" "deny" "deny" "allow"))
           (seq reason) (assoc "reason" reason)))
       (catch Exception _ {"decision" "deny" "reason" "agent-gate could not evaluate this call"}))))
+
+(defn- record-todo!
+  "Journal a delegated agy or opencode child's native todo list as progress.
+  omp sends its own from the extension, where the whole list is known."
+  [env tool args]
+  (when (and (#{"update_steps" "todowrite"} tool) (seq (env "ASK_PARENT")) (map? args))
+    (try (proc/run-process {:cmd [(state/join-path (state/tool-bin-dir) "ask") "--checkin"] :env env
+                            :in (json/generate-string (select-keys args ["steps" "todos"]))
+                            :out :discard :err :discard}
+                           10000)
+         (catch Exception _ nil))))
 
 (defn- report-stop! [env payload]
   (when (seq (env "ASK_PARENT"))

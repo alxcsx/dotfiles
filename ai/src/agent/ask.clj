@@ -21,12 +21,14 @@
            [java.security SecureRandom]
            [java.util HexFormat]))
 
-(declare print-disabled run-cli context require-cli-args dispatch-cli system-env
+(declare todo-progress print-disabled run-cli context require-cli-args dispatch-cli system-env
          reported-marker move-replace! close-later save-handoff-report refresh-quota
          latest-progress active-run reap-terminals unique-terminal record-gone! reap-idle!
          is-active-task mono-seconds random-hex linux-platform?)
 
 (def ^:private report-chars 1200)
+(def ^:private grade-causes
+  ["regression" "incomplete" "scope" "stalled" "wrong-assumption" "false-report" "environment"])
 (def ^:private report-max-lines 15)
 
 (def ^:private doc-text
@@ -39,7 +41,7 @@
        "  ask auto <task...>               let the judge model choose the role\n"
        "  ask --to <child> <text...>       follow up with one of your children\n"
        "  ask --reply <text...>            (child) report to your parent\n"
-       "  ask --progress [n/m] <text...>   (child) record progress; does not interrupt your parent\n"
+       "  ask --progress [n/m] <text...>   (child) record progress; omp and agy todo lists do it by themselves\n"
        "  ask --ls                         your live children and their latest progress\n"
        "  ask --wait [child]               wait until your children (or one child) stop working\n"
        "  ask --done <child>|--all         close children\n"
@@ -48,8 +50,10 @@
        "  ask --allow|--deny <req-id> [reason...]\n"
        "  ask --verify <spec.json> [dir]   run the spec's accept[] commands\n"
        "  ask --for <child> review ...      a review child grades <child> (its report starts \"VERDICT pass|partial|fail\")\n"
-       "  ask --grade <child> pass|partial|fail [why...]   record your own verdict on a child's work\n"
+       "  ask --grade <child> pass|partial|fail [--cause <cause>] [why...]   record your own verdict on a child's work\n"
+       "      causes: " (str/join ", " grade-causes) "\n"
        "  ask --stats [--detail] [--days N] reports, duration and accept[] results per model\n"
+       "  ask --stats --milestones [--days N] time, errors and pains per milestone kind; split of the work\n"
        "  ask --disable|--enable <id>      switch an agent, provider (copilot), provider/model or agent:model off or on\n"
        "  ask --disabled                   list what is switched off\n"
        "  ask --sync                       regenerate omp's model roles from roles.json\n"
@@ -261,7 +265,9 @@
 
 (defn checkin
   "Record a child's packet; the child keeps going. `text` is JSON:
-  {note, done, total} is progress, journaled without waking the parent;
+  {note, done, total} is progress, journaled without waking the parent, and so
+  is an agent's native todo list ({phases}, {steps} or {todos}, see todo-progress);
+  {subagent} is a finished subagent of the child, journaled too;
   {minutes, note} asks the parent for guidance and quotes the last progress."
   [ctx text]
   (let [env (:env ctx)
@@ -272,17 +278,34 @@
         (fs/spit draft text)
         (move-replace! draft (str (fs/path outbox (str "checkin-" token ".json"))))
         0)
-      (let [{:strs [minutes note done total]} (state/parse-json! text)
+      (let [packet (state/parse-json! text)
+            {:strs [minutes note done total subagent]} (merge packet (todo-progress packet))
+            counts (mapcat (fn [k] (when (nat-int? (get packet k)) [k (get packet k)])) ["calls" "errors"])
+            short-text #(slice-code-points (str %) 0 80)
             {:strs [name address parent labels]} (spawn/terminal ctx (spawn/me ctx))
             name (or (value/present name) address)
             note (slice-code-points (str/join " " (text/split-whitespace (str note))) 0 300)
             rid (trusted-run-id ctx labels true)]
         (when-not (and (= "1" (get labels "ask")) (value/present parent))
           (spec/die "this terminal is not a delegated child"))
-        (if (nil? minutes)
-          (do (apply spec/log ctx "progress" name note "run_id" rid
-                     (when (and (int? done) (int? total)) ["done" done "total" total]))
-              0)
+        (cond
+          (map? subagent)
+          (let [{:strs [id agent model seconds]} subagent]
+            (apply spec/log ctx "subagent" name (short-text id) "run_id" rid
+                   "agent" (short-text agent) "model" (short-text model)
+                   (concat (when (nat-int? seconds) ["seconds" seconds]) counts))
+            0)
+
+          (nil? minutes)
+          (let [{:strs [phase]} (todo-progress packet)]
+            (apply spec/log ctx "progress" name note "run_id" rid
+                   (concat (when (and (int? done) (int? total)) ["done" done "total" total])
+                           ["source" (if (todo-progress packet) "todo" "manual")]
+                           (when (value/present phase) ["phase" (short-text phase)])
+                           counts))
+            0)
+
+          :else
           (let [progress (get (latest-progress ctx) name)]
             (spec/log ctx "checkin" name note "minutes" minutes "run_id" rid)
             (:exit (spec/run ctx [(:hc ctx) "send" parent
@@ -290,6 +313,25 @@
                                        (when progress (str "Progress: " progress ". ")) note
                                        " — it continues unless you steer: ask --to " name
                                        " '<guidance>' | ask --done " name)]))))))))
+
+(defn todo-progress
+  "Progress of a native todo list, or nil when the packet has none: omp sends
+  {phases [{name tasks [{content status}]}]}, agy {steps [{title status}]},
+  opencode {todos [{content status}]}. The note is the open step, else the last."
+  [{:strs [phases steps todos]}]
+  (let [items (if (sequential? phases)
+                (for [phase phases, task (get phase "tasks")] (assoc task "phase" (get phase "name")))
+                (or steps todos))
+        done? #(contains? #{"done" "completed"} (get % "status"))
+        items (when (sequential? items) (remove #(#{"abandoned" "cancelled"} (get % "status")) items))]
+    (when (seq items)
+      (let [open (or (first (filter #(= "in_progress" (get % "status")) items))
+                     (first (remove done? items))
+                     (last items))]
+        {"note" (or (get open "content") (get open "title"))
+         "phase" (get open "phase")
+         "done" (count (filter done? items))
+         "total" (count items)}))))
 
 (defn progress-packet
   "Packet for `ask --progress [n/m] <text>`."
@@ -534,7 +576,7 @@
 (defn- stats-cli [ctx args]
   (reap-stale-runs ctx)
   (let [filtered (remove #{"--detail"} args)
-        args (if (some #{"--detail"} args) filtered (cons "--summary" filtered))]
+        args (if (some #{"--detail" "--milestones"} args) filtered (cons "--summary" filtered))]
     (exec-inherit ctx (str (fs/path (:bin-dir ctx) "agent-analytics")) args)))
 
 (defn- print-disabled [entries]
@@ -556,7 +598,12 @@
       "--grade" (do (require-cli-args args 2)
                     (when-not (#{"pass" "partial" "fail"} arg2)
                       (spec/die "grade must be pass, partial or fail"))
-                    (spec/log ctx "grade" arg1 (str/join " " (drop 2 args)) "grade" arg2 "by" "orchestrator")
+                    (let [[flag cause & why] (drop 2 args)
+                          cause (when (= "--cause" flag) cause)]
+                      (when (and (= "--cause" flag) (not (some #{cause} grade-causes)))
+                        (spec/die (str "cause must be one of " (str/join ", " grade-causes))))
+                      (apply spec/log ctx "grade" arg1 (str/join " " (if cause why (drop 2 args)))
+                             "grade" arg2 "by" "orchestrator" (when cause ["cause" cause])))
                     0)
       "--stats" (stats-cli ctx args)
       ("--disable" "--enable") (do (require-cli-args args 1)
