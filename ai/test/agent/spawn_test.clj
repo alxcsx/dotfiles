@@ -3,9 +3,14 @@
             [agent.spawn :as spawn]
             [babashka.fs :as fs]
             [cheshire.core :as json]
+            [clj-yaml.core :as yaml]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is]]))
 
 (declare write-text!)
+
+(def ^:private ai-dir
+  (str (fs/parent (fs/parent (fs/parent (fs/canonicalize *file*))))))
 
 (deftest agent-argv-builds-each-agents-command
   (let [ctx {:env {} :which-fn (constantly "/bin/agent")}]
@@ -69,6 +74,34 @@
       (is (= ["omp" paid] (pick "implement")) "the shorter cooldown is over")
       (cooldown/clear! ctx "opencode:opencode/gratis")
       (is (= ["opencode" "opencode/gratis"] (pick "implement"))))))
+
+(deftest local-role-never-leaves-the-machine
+  (fs/with-temp-dir [root {}]
+    (let [ctx {:bin-dir (str (fs/create-dirs (fs/path root "bin")))
+               :env {"HOME" (str root)}
+               :now-fn (constantly 1000)
+               :which-fn (fn [cmd] (str "/bin/" cmd))}
+          big-spec {"goal" "g" "files" ["a" "b"]}
+          route (fn [target] (first (#'spawn/route-task ctx target [] big-spec {"local" {} "free" {}})))
+          argv (fn [model] (#'spawn/child-argv ctx "omp" model "" "task" {} false "" {}))]
+      (write-text! (fs/path root "agents" "roles.json")
+                   (json/generate-string {"local" {"agents" ["opencode:opencode/x-free" "omp:opencode-go/flash"
+                                                             "omp:llamacpp/local-fast"]}}))
+      (is (= ["local" "omp" "llamacpp/local-fast"] (spawn/pick ctx "local" {"llamacpp" "ok" "omp" "ok"})))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no candidate"
+                            (spawn/pick ctx "local" {"llamacpp" "out" "omp" "ok"})))
+      (is (= ["local" "implement"] (map route ["local" "free"])) "a big spec upgrades free, not local")
+      (is (some #{"--offline"} (argv "local-code")))
+      (is (some #(str/ends-with? % "omp/local.yml") (argv "llamacpp/local-code")))
+      (is (not-any? #{"--offline"} (argv "opencode-go/flash"))))))
+
+(deftest local-overlay-disables-every-cloud-provider
+  (let [read-yaml #(yaml/parse-string (slurp (str (fs/path ai-dir "omp" %))))
+        config (read-yaml "config.yml")
+        overlay (read-yaml "local.yml")]
+    (is (= (disj (set (:enabledProviders config)) "llamacpp") (set (:disabledProviders overlay))))
+    (is (= (set (keys (:modelRoles config))) (set (keys (:modelRoles overlay)))))
+    (is (every? #(str/starts-with? % "llamacpp/") (vals (:modelRoles overlay))))))
 
 (defn- write-text! [path content]
   (fs/create-dirs (fs/parent path))
