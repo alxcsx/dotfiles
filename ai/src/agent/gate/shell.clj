@@ -10,7 +10,7 @@
   (:import [java.io IOException]))
 
 (declare pathlib-text expand-home dirname join-raw other-project strip-safe-quotes
-         trusted-call? ast-lit has-cmd-subst? run-timed trusted-ast? safe-internal-command?)
+         trusted-call? ast-lit has-cmd-subst? run-timed trusted-ast? safe-internal-command? shfmt-path)
 
 (def ^:private heredoc-re #"(?U)<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*$")
 (def ^:private unsafe-shell-re #"[;&|`<>]|\$\(")
@@ -110,10 +110,19 @@
                                              (join-raw (state/state-home env) "agent-gate")))))
     (deny "Delegated workers cannot touch the permission gate state.")))
 
-(defn shell-review-tag [cmd]
+(defn shell-review-tag
+  "Kind of review that cmd needs, or nil. `own-cleanup?` tells whether its recursive
+  deletes are harmless; it is asked only when there are any."
+  [cmd own-cleanup?]
   (cond (re-find git-write-re cmd) "git-write"
-        (re-find rm-rec-re cmd) "recursive-rm"
+        (and (re-find rm-rec-re cmd) (not (own-cleanup?))) "recursive-rm"
         (re-find net-cmd-re cmd) "network-cmd"))
+
+(defn parse-command
+  "The shfmt syntax tree of cmd; nil when it does not parse or shfmt is missing."
+  [env cmd]
+  (when-let [shfmt (shfmt-path env)]
+    (some-> (run-timed env (str cmd "\n") [shfmt "--tojson"]) (state/parse-json nil))))
 
 (defn- dirname [s]
   (let [dir (subs s 0 (inc (or (str/last-index-of s "/") -1)))]
@@ -202,10 +211,13 @@
           (and (trusted-call? env binary "" parent) (= "privileged-request" (basename binary))
                (= 1 (count redirs)) (some? (get (first redirs) "Hdoc"))))))))
 
+(defn- shfmt-path [env]
+  (some-> (fs/which "shfmt" {:paths (str/split (get env "PATH" "") #":")}) str))
+
 (defn- safe-internal-command? [env cmd parent]
-  (if-let [shfmt (fs/which "shfmt" {:paths (str/split (get env "PATH" "") #":")})]
-    (when-let [out (run-timed env (str cmd "\n") [(str shfmt) "--tojson"])]
-      (trusted-ast? env (state/parse-json out nil) parent))
+  (if (shfmt-path env)
+    (when-let [ast (parse-command env cmd)]
+      (trusted-ast? env ast parent))
     (let [stripped (strip-safe-quotes cmd)]
       (if-let [nl (str/index-of stripped "\n")]
         (let [line (subs stripped 0 nl)]

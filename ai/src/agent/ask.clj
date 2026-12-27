@@ -514,6 +514,7 @@
       (when-not (or (nil? own) (= "" own) (= own owner))
         (spec/die (str "request '" request "' belongs to '" (state/value-text owner) "'")))
       (gate-io/write-decision! dir request decision reason)
+      (gate-io/log-decision! env req decision reason)
       (println (str decision " " request (if (value/present reason) (str " (" reason ")") "")))
       0)))
 

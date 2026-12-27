@@ -1,6 +1,7 @@
 (ns agent.gate
   "PreToolUse and Stop hooks for the shared agent permission gate."
   (:require [agent.gate-io :as gate-io]
+            [agent.gate.scratch :as scratch]
             [agent.gate.shell :as shell]
             [agent.proc :as proc]
             [agent.scope :as scope]
@@ -183,8 +184,10 @@
         file (state/join-path (or outbox requests) (str id (if outbox ".json" ".req.json")))
         decision-file (state/join-path requests (str id ".decision.json"))
         worker (or (value/present (env "HC_TERMINAL_ID")) client)
-        request {"project" workspace "id" id "worker" worker "parent" parent "client" client
-                 "tool" tool "tag" tag "command" (if shell? cmd "") "path" path "cwd" cwd}]
+        request (cond-> {"project" workspace "id" id "worker" worker "parent" parent "client" client
+                         "tool" tool "tag" tag "command" (if shell? cmd "") "path" path "cwd" cwd}
+                  ;; The child cannot write the journal; whoever decides does it (gate-io/log-decision!).
+                  outbox (assoc "sandboxed" true "at" (unix-seconds)))]
     (state/write-json! file request)
     (try
       (if (or outbox
@@ -201,7 +204,9 @@
 (defn- review-or-allow! [{:keys [env client tool shell? write? cmd workspace parent] :as ctx}
                          path targets spec-files base-dir]
   (let [[write-tag resolved] (when write? (write-review env targets spec-files workspace base-dir))
-        tag (or write-tag (when shell? (shell/shell-review-tag cmd)))
+        tag (or write-tag (when shell?
+                            (shell/shell-review-tag
+                             cmd #(scratch/own-cleanup? env cmd (shell/parse-command env cmd)))))
         path (or resolved path)]
     (cond
       (and (= "out-of-spec-write" tag) (= "deny" (env "ASK_OUT_OF_SCOPE")))
@@ -210,7 +215,7 @@
       tag
       (do (when write? (log-write-stat! env client "prompted" path))
           (cond
-            (seq parent) (request-review! ctx tag path)
+            (seq parent) (conj (request-review! ctx tag path) tag)
             (= "out-of-spec-write" tag) (scope-denial path spec-files)
             :else (shell/deny (str tag " needs review and this run has no orchestrator."))))
 
@@ -281,11 +286,12 @@
                                  :shell? shell? :write? write? :read? read?}
                                 workspace path targets))))))
 
-(defn- emit! [env client tool [decision reason wait-s]]
+(defn- emit! [env client tool [decision reason wait-s tag]]
   (when-not (seq (env "ASK_OUTBOX"))
     (append-event! (state/gate-history-path env)
-                   {"event" "gate" "name" (or (value/present (env "HC_TERMINAL_ID")) "unknown")
-                    "client" client "tool" tool "decision" decision "reason" reason "wait_s" wait-s}))
+                   (cond-> {"event" "gate" "name" (or (value/present (env "HC_TERMINAL_ID")) "unknown")
+                            "client" client "tool" tool "decision" decision "reason" reason "wait_s" wait-s}
+                     tag (assoc "tag" tag))))
   (print-json {"hookSpecificOutput" (cond-> (array-map "hookEventName" "PreToolUse" "permissionDecision" decision)
                                       (seq reason) (assoc "permissionDecisionReason" reason))}))
 

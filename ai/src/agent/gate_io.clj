@@ -32,6 +32,17 @@
   (state/write-json! (state/join-path dir (str id ".decision.json"))
                      (state/omap "decision" decision "reason" reason)))
 
+(defn log-decision!
+  "Journal the decision on a sandboxed child's request; the others journal their own."
+  [env {:strs [sandboxed worker client tool tag at]} decision reason]
+  (when (and sandboxed (state/gate-history-path env))
+    (let [now (quot (System/currentTimeMillis) 1000)
+          default (if (= "allow" decision) "Approved by orchestrator" "Denied by orchestrator")]
+      (state/append-jsonl! (state/gate-history-path env)
+                           {"event" "gate" "name" worker "client" client "tool" tool "tag" tag
+                            "decision" decision "reason" (or (value/present reason) default)
+                            "wait_s" (if (integer? at) (max 0 (- now at)) 0) "at" now}))))
+
 (defn drop-request-files!
   "Delete a request and its decision file, ignoring missing files.
   Takes the requests dir and id, or a map {:request path :decision path}."

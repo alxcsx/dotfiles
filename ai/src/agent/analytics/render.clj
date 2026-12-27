@@ -118,6 +118,9 @@
                         (state/value-text (get item "client")) " "
                         (state/value-text (get item "tool")) ": "
                         (text/first-n (get item "reason") 90))))
+          (doseq [item (get gate "reviews")]
+            (emit! (str "  review: " (state/value-text (get item "count")) "x "
+                        (state/value-text (get item "tag")) " " (state/value-text (get item "decision")))))
           (doseq [item (get gate "bursty")]
             (emit! (str "  burst: " (state/value-text (get item "name")) " ran "
                         (state/value-text (get item "count")) "x "

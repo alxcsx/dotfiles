@@ -371,6 +371,10 @@
                            "count" cnt)))]
     (state/omap
      "total" (count gates)
+     "reviews" (vec (for [[[tag decision] cnt]
+                          (most-common (frequencies (keep #(when (value/present (get % "tag"))
+                                                             [(get % "tag") (get % "decision")]) gates)) 10)]
+                      (state/omap "tag" tag "decision" decision "count" cnt)))
      "trusted" (transduce (comp (filter trusted?) (map second)) + 0 gate-hotspots)
      "denied" (count (filter #(= (get % "decision") "deny") gates))
      "allowed" (count (filter #(= (get % "decision") "allow") gates))

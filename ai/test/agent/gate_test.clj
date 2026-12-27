@@ -1,6 +1,8 @@
 (ns agent.gate-test
   (:require [agent.gate :as gate]
             [agent.gate-io :as gate-io]
+            [agent.gate.scratch :as scratch]
+            [agent.gate.shell :as shell]
             [agent.proc :as agent-proc]
             [babashka.fs :as fs]
             [babashka.process :as proc]
@@ -124,6 +126,54 @@
                 "ask --allow req-2 | ask --deny req-2 '<reason>'")
            (gate-io/perm-request-message
             {"id" "req-2" "tag" "shell" "worker" "w2" "path" "/etc"})))))
+
+(deftest sandboxed-children-delete-their-own-temporary-folders
+  (let [env {"PATH" (System/getenv "PATH") "ASK_OUTBOX" "/tmp/outbox-1/x" "ASK_WORKSPACE" "/tmp/project"}
+        own? (fn [env cmd] (scratch/own-cleanup? env cmd (shell/parse-command env cmd)))]
+    (doseq [cmd ["d=$(mktemp -d); echo hi > \"$d/a\"; rm -rf \"$d\""
+                 "d=$(mktemp -d) && echo hi > \"$d/a\"; echo exit=$?; rm -rf \"$d\""
+                 "d=\"$(mktemp -d -t foo.XXXX)\"\nrm -r -f -- \"${d}\""
+                 "d=$(mktemp -d /tmp/foo.XXXX); rm -rf \"$d\""
+                 "a=$(mktemp -d); b=$(mktemp -d); rm -rf \"$a\" \"$b\""
+                 "rm -rf /tmp/build && mkdir /tmp/build"
+                 "rm -rf '/tmp/a.b' /tmp/c; rm file.txt"
+                 "docker run --rm x; rm -rf /tmp/a"]]
+      (is (own? env cmd) cmd)
+      (is (not (own? (dissoc env "ASK_OUTBOX") cmd)) (str "unsandboxed: " cmd)))
+    (doseq [cmd ["rm -rf src" "rm -rf /tmp" "rm -rf /tmp/" "rm -rf /tmp/." "rm -rf /tmp/.." "rm -rf /tmp/../home"
+                 "rm -rf /tmp/a/../../home" "rm -rf /tmp/link/x" "rm -rf /tmp/*" "rm -rf /tmp/{a,../home}"
+                 "rm -rf /tmp/a src" "rm -rf /tmp/a; rm -rf src" "rm -rf /tmp/project" "rm -rf /tmp/outbox-1"
+                 "rm -rf \"$d\"" "rm -rf \"$d\"; d=$(mktemp -d)"
+                 "d=$(mktemp -d); rm -rf $d" "d=$(mktemp -d); rm -rf \"$d/x\"" "d=$(mktemp -d); rm -rf \"${d%/*}\""
+                 "d=$(mktemp -d); d=src; rm -rf \"$d\"" "d=$(mktemp -d); d+=/..; rm -rf \"$d\""
+                 "d+=$(mktemp -d); rm -rf \"$d\"" "d=$(mktemp -d)/..; rm -rf \"$d\""
+                 "d=$(mktemp -d); read d; rm -rf \"$d\"" "d=$(mktemp -d); printf -v d src; rm -rf \"$d\""
+                 "d=$(mktemp -d); for d in src; do rm -rf \"$d\"; done" "d=$(mktemp -d); eval d=src; rm -rf \"$d\""
+                 "false && d=$(mktemp -d); rm -rf \"$d\"" "d=$(mktemp -d) & rm -rf \"$d\""
+                 "d=$(mktemp -d) true; rm -rf \"$d\"" "(d=$(mktemp -d)); rm -rf \"$d\""
+                 "d=$(mktemp -d | head -1); rm -rf \"$d\"" "d=$(mktemp); rm -rf \"$d\""
+                 "d=$(mktemp -d ../out.XXXX); rm -rf \"$d\"" "d=$(mktemp -d /home/out.XXXX); rm -rf \"$d\""
+                 "d=$(mktemp -d out.XXXX); rm -rf \"$d\"" "d=$(mktemp -d -t ../out.XXXX); rm -rf \"$d\""
+                 "d=$(mktemp -d -p src); rm -rf \"$d\""
+                 "mktemp() { echo src; }; d=$(mktemp -d); rm -rf \"$d\""
+                 "rm -rf /tmp/a; ls | xargs rm -rf" "rm -rf /tmp/a; sh -c 'rm -rf src'"
+                 "rm -rf /tmp/a; /bin/rm -rf src" "rm -rf /tmp/a; env rm -rf src" "rm -rf 'unterminated"]]
+      (is (not (own? env cmd)) cmd))
+    (testing "other reviews still apply"
+      (is (= "network-cmd" (shell/shell-review-tag "rm -rf /tmp/a; curl x" (constantly true))))
+      (is (= "git-write" (shell/shell-review-tag "rm -rf /tmp/a; git push" (constantly true))))
+      (is (= "recursive-rm" (shell/shell-review-tag "rm -rf a" (constantly false)))))))
+
+(deftest review-kind-reaches-the-journal
+  (fs/with-temp-dir [root {}]
+    (let [file (str (fs/path root "history.jsonl"))
+          env {"AGENT_GATE_HISTORY" file}
+          request {"worker" "t1" "client" "omp" "tool" "bash" "tag" "git-write" "at" 5}]
+      (gate-io/log-decision! env request "allow" "")
+      (is (not (fs/exists? file)) "an unsandboxed gate journals its own decision")
+      (gate-io/log-decision! env (assoc request "sandboxed" true) "deny" "no")
+      (is (= ["gate" "t1" "git-write" "deny" "no"]
+             (mapv (json/parse-string (slurp file)) ["event" "name" "tag" "decision" "reason"]))))))
 
 (defn- decision [root payload env]
   (let [{:keys [exit out err]}

@@ -86,7 +86,8 @@
   (fs/with-temp-dir [root {}]
     (let [env {"AGENT_ANALYTICS_HISTORY" (str (fs/path root "history.jsonl"))}
           gate (get (analytics/analyze env [{"event" "gate" "decision" "allow" "reason" "Trusted internal tool."}
-                                            {"event" "gate" "decision" "deny" "reason" "no"}]) "gate")]
+                                            {"event" "gate" "decision" "deny" "reason" "no" "tag" "git-write"}]) "gate")]
+      (is (= [{"tag" "git-write" "decision" "deny" "count" 1}] (get gate "reviews")))
       (is (= [2 1 ["no"]] [(get gate "total") (get gate "trusted") (mapv #(get % "reason") (get gate "top"))])))))
 
 (deftest per-kit-stats-summarize-runs-grades-checks-and-bounces
