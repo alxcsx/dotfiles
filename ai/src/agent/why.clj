@@ -1,6 +1,6 @@
 (ns agent.why
   "`ask --why <child>`: one run's story from the journal - what came out, what it cost
-  and the likely cause when it went badly. `report-lines` is pure; `run` prints it."
+  and, when it went badly, the likely cause. `report-lines` is pure; `run` prints it."
   (:require [agent.analytics.kits :as kits]
             [agent.analytics.render :as render]
             [agent.models :as models]
@@ -11,7 +11,7 @@
             [agent.value :as value]
             [clojure.string :as str]))
 
-(declare run-events facts lines likely-cause)
+(declare run-events facts lines went-wrong? likely-cause)
 
 (def ^:private max-lines 45)
 (def ^:private max-columns 120)
@@ -35,8 +35,8 @@
   [events name prices]
   (let [found (facts (run-events events name) name prices)
         clip #(text/slice-code-points % 0 max-columns)]
-    (conj (vec (take (dec max-lines) (map clip (lines found))))
-          (clip (str "Likely cause: " (likely-cause found))))))
+    (cond-> (vec (take (dec max-lines) (map clip (lines found))))
+      (went-wrong? found) (conj (clip (str "Likely cause: " (likely-cause found)))))))
 
 (defn run
   "Print the story of the run `ref` names, or the names it could mean. Returns an exit code."
@@ -112,8 +112,10 @@
     {:name name
      :start start
      :report report
+     :death (when-not report (or (last (of "failure")) (last (of "exit"))))
      :work work
      :served served
+     :shared? (and (< 1 (count served)) (kits/shared-model? (get start "model") work))
      :result result
      :grade (last (of "grade"))
      :fate (last (of "fate"))
@@ -226,7 +228,7 @@
      (map #(str "  - " (one-line (get % "text"))) (take-last 3 followups))
      [(some->> (get report "report_path") (str "report: "))])))
 
-(defn- lines [{:keys [name start report served grade] :as found}]
+(defn- lines [{:keys [name start report death served grade] :as found}]
   (let [seconds (when (and (number? (get report "at")) (number? (get start "at")))
                   (max 0 (- (get report "at") (get start "at"))))]
     (remove nil?
@@ -236,7 +238,9 @@
              [(some->> (value/present (one-line (get start "task"))) (str "task: "))
               (joined "" (some->> (value/present (get start "role")) (str "role: "))
                       (some->> (value/present (get start "effort")) (str "effort "))
-                      (if report (some->> seconds render/fmt-dur (str "took ")) "no report yet"))
+                      (cond report (some->> seconds render/fmt-dur (str "took "))
+                            death "ended without a report"
+                            :else "no report yet"))
               (joined "model: " (some->> (get start "model") (str "started "))
                       (some->> (listed (for [[model n] served] (str model " (" n ")"))) (str "served ")))]
              (kit-lines found)
@@ -246,17 +250,32 @@
 ;; ---------------------------------------------------------------------------
 ;; Cause
 
+(defn- checks-failed?
+  "Reports from before `acceptance` carry only `checks`, as [passed total]."
+  [{:keys [accept report]}]
+  (let [[passed total] (if accept [(get accept "passed") (get accept "total")] (get report "checks"))]
+    (and (number? passed) (number? total) (< passed total))))
+
+(defn- went-wrong?
+  "By its grade; ungraded, by a death, failed checks or open kit problems."
+  [{:keys [grade death result] :as found}]
+  (if-let [verdict (get grade "grade")]
+    (not= "pass" verdict)
+    (boolean (or death (checks-failed? found) (seq (get result "open"))))))
+
 (defn- likely-cause
   "The first rule that applies, most telling first."
-  [{:keys [accept failed-commands result served skills after-first-pct work]}]
+  [{:keys [report death failed-commands result served shared? skills after-first-pct work] :as found}]
   (let [unread (first (filter #(= 0 (:read %)) skills))
         {:strs [calls failed repeated]} work
         bad? (fn [n] (and calls n (>= n min-bad-calls) (>= n (* high-call-share calls))))]
     (cond
-      (and accept (< (get accept "passed" 0) (get accept "total" 0)))
-      (str "accept[] failed: " (one-line (first failed-commands)))
+      death (str (get death "event") (some->> (get death "kind") (str " ")) ": " (one-line (get death "text")))
+      (checks-failed? found)
+      (str "accept[] failed: " (or (some-> (first failed-commands) one-line)
+                                   (str (pair (get report "checks")) " passed")))
       (seq (get result "open")) (str "kit checks still open: " (listed (get result "open")))
-      (< 1 (count served)) (str "the model changed mid-run (" (str/join ", " (map key served)) ")")
+      shared? (str "the model changed mid-run (" (str/join ", " (map key served)) ")")
       unread (str "skill " (:id unread) " was never read")
       (and after-first-pct (>= after-first-pct kits/high-after-first-pct))
       (str after-first-pct "% of the tokens came after the first stop")

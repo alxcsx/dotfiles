@@ -9,7 +9,7 @@
             [flatland.ordered.map :as ordered]))
 
 (declare enrich-runs expense-suggestions kit-suggestions kit-version-rows model-kit-rows split-model work-rows
-         kit-row run-at run-quota run-after-first run-skill-reads run-pool skill-rows expensive largest-cause)
+         kit-row run-at run-quota run-after-first run-skill-reads run-pool skill-rows expensive largest-cause credited)
 
 (def min-measured-runs "Runs with a quota reading before a kit can be called expensive." 5)
 (def max-median-5h-pct "Median share of the 5h window per run that is too much." 25.0)
@@ -73,7 +73,12 @@
 (defn credited-model
   "The model a run is credited to: the one that served 80% of its requests, else the one it started with."
   [start-model work]
-  (:model (get (enrich-runs {"run" {:model start-model :work work}} {}) "run")))
+  (:model (credited start-model work)))
+
+(defn shared-model?
+  "Whether no single model served 80% of the run's requests, so none gets the credit."
+  [start-model work]
+  (not (:grade-included? (credited start-model work))))
 
 (defn analyze
   "Kit and work summaries. `runs` are raw run records by name, `grades` grade by run name,
@@ -95,6 +100,9 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Crediting
+
+(defn- credited [start-model work]
+  (get (enrich-runs {"run" {:model start-model :work work}} {}) "run"))
 
 (defn- split-model
   "[agent model]; a colon after a slash belongs to the model (`ollama/qwen3:32b`)."

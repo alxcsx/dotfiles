@@ -8,7 +8,7 @@
             [clojure.set :as set]
             [clojure.string :as str]))
 
-(declare collect-runs segments pains split subagents percentile-50 rank table)
+(declare collect-runs segments manual? pains split subagents percentile-50 rank table)
 
 (def ^:private kinds
   "First match wins; English and Portuguese."
@@ -94,18 +94,17 @@
 
 (defn- segments
   "Timed stretches between progress events. A todo event names the step that is
-  now open, so it labels what follows; a manual note labels what it just closed."
+  now open, so it labels what follows; a manual note labels only what it just closed."
   [{:keys [model begin end progress]}]
   (let [closing {"at" end "closing" true}
-        points (cond-> progress (and end (seq progress) (> end (get (peek progress) "at"))) (conj closing))]
-    (for [[from to] (map vector (cons nil points) points)
-          :let [label (cond (= "manual" (get to "source" "manual"))
-                            (if (get to "closing") from to)
-                            :else from)
-                finished? (and (get to "closing") (get from "total") (= (get from "done") (get from "total")))]]
+        points (cond-> progress (and end (seq progress) (> end (get (peek progress) "at"))) (conj closing))
+        todos (reductions (fn [open point] (if (manual? point) open point)) nil points)]
+    (for [[from to todo] (map vector (cons nil points) points todos)
+          :let [label (if (manual? to) to todo)
+                finished? (and (get to "closing") (get todo "total") (= (get todo "done") (get todo "total")))]]
       {:model model
        :kind (cond finished? "report"
-                   (nil? label) "plan"
+                   (nil? label) (if from "other" "plan")
                    :else (kind (get label "phase") (get label "text")))
        :seconds (max 0 (- (get to "at") (if from (get from "at") begin)))
        :calls (get to "calls")
@@ -124,7 +123,7 @@
       (conj "tool-errors"))))
 
 (defn- stopped-at [{:keys [grade report exited progress]}]
-  (let [{:strs [done total phase text]} (peek progress)]
+  (let [{:strs [done total phase text]} (last (remove manual? progress))]
     (when (and total (< done total)
                (or (#{"partial" "fail"} (get grade "grade")) (and exited (nil? report))))
       (kind phase text))))
@@ -134,13 +133,15 @@
 
 (defn- pains [runs]
   (vec (for [[model group] (sort-by key (group-by :model runs))
-             :let [found (frequencies (mapcat signals group))]
-             :when (seq found)]
-         (state/omap "model" model "runs" (count group) "signals" found
-                     "stopped" (frequencies (keep stopped-at group))))))
+             :let [found (frequencies (mapcat signals group))
+                   stopped (frequencies (keep stopped-at group))]
+             :when (or (seq found) (seq stopped))]
+         (state/omap "model" model "runs" (count group) "signals" found "stopped" stopped))))
 
-(defn- overlap [group]
-  (let [spans (for [{:keys [start begin end]} group] [(set (get start "files")) begin (or end begin)])]
+(defn- overlap
+  "Files two children had at the same time; one without an end is still at work."
+  [group]
+  (let [spans (for [{:keys [start begin end]} group] [(set (get start "files")) begin (or end ##Inf)])]
     (sort (reduce set/union #{}
                   (for [[i [files-a a0 a1]] (map-indexed vector spans)
                         [files-b b0 b1] (drop (inc i) spans)
@@ -167,6 +168,9 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Helpers
+
+(defn- manual? [point]
+  (and (not (get point "closing")) (= "manual" (get point "source" "manual"))))
 
 (defn- percentile-50 [values]
   (when (seq values) (nth (sort values) (quot (dec (count values)) 2))))

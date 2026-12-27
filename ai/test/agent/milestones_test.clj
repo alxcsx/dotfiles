@@ -36,3 +36,31 @@
     (is (= [2 ["x.clj"]] ((juxt #(get % "children") #(get % "overlap")) (first split))))
     (is (= ["omp:m" "s" 4 1] (map (first subagents) ["parent_model" "model" "calls" "errors"])))
     (is (str/includes? (with-out-str (milestones/render report)) "Pains per model"))))
+
+(defn- note [name at text]
+  {"event" "progress" "name" name "at" at "text" text "source" "manual"})
+
+(defn- seconds-by-kind [events]
+  (into {} (map (juxt #(get % "kind") #(get % "total_s"))) (get (milestones/analyze events) "kinds")))
+
+(deftest a-stopped-step-shows-without-another-signal
+  (let [run (fn [& more]
+              (concat [(start "a" 0 []) (todo "a" 10 1 "Verify" "Run tests")]
+                      more
+                      [{"event" "report" "name" "a" "at" 50 "checks" [2 2]}
+                       {"event" "grade" "name" "a" "at" 60 "grade" "partial"}]))
+        stopped #(get (first (get (milestones/analyze %) "pains")) "stopped")]
+    (is (= {"verify" 1} (stopped (run))))
+    (is (= {"verify" 1} (stopped (run (note "a" 40 "Wrote the docs")))) "a note closes no todo")))
+
+(deftest a-manual-note-labels-only-what-it-closed
+  (let [report {"event" "report" "name" "a" "at" 30}]
+    (is (= {"verify" 10 "other" 20} (seconds-by-kind [(start "a" 0 []) (note "a" 10 "Run tests") report])))
+    (is (= {"plan" 5 "verify" 5 "implement" 20}
+           (seconds-by-kind [(start "a" 0 []) (todo "a" 5 0 "Implement" "x") (note "a" 10 "Run tests") report]))
+        "the open todo goes on after the note")))
+
+(deftest open-children-overlap
+  (is (= ["x.clj"] (get (first (get (milestones/analyze [(start "a" 0 ["x.clj" "y.clj"]) (start "b" 20 ["x.clj"])])
+                                    "split"))
+                        "overlap"))))

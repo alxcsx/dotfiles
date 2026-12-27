@@ -27,7 +27,7 @@
     "kit_result" {"first" [0 2] "bounced" ["refs:a:1"] "waived" ["prose:x"] "open" ["refs:b:2"] "not_run" ["proof"]
                   "first_tokens" {"input" 4000}}
     "acceptance" {"passed" 1 "total" 2 "results" [{"status" "passed" "command" "ok"} {"status" "failed" "command" "bb test"}]}
-    "work" {"calls" 40 "failed" 3 "repeated" 2 "permission_waits" 1 "models" {"vendor/m" 9 "vendor/n" 1}
+    "work" {"calls" 40 "failed" 3 "repeated" 2 "permission_waits" 1 "models" {"vendor/m" 6 "vendor/n" 4}
             "skills" {"own/debunk" 3000}}
     "quota" {"5h" 0.8} "change" {"files" 2 "lines" 50 "test_lines" 10} "report_path" "/x/report.md"}
    {"event" "grade" "name" "impl-b-2222" "grade" "partial" "quality" "ok" "cause" "incomplete" "part" "spec"
@@ -45,9 +45,28 @@
   (is (= ["impl-a-1111"
           "role: implement · took 2m"
           "model: started omp:m"
-          "accept[]: 1/1 passed"
-          "Likely cause: unclear"]
-         (why/report-lines old-events "impl-a-1111" prices))))
+          "accept[]: 1/1 passed"]
+         (why/report-lines old-events "impl-a-1111" prices))
+      "a clean ungraded run has no cause"))
+
+(deftest a-cause-is-named-only-when-it-went-badly
+  (let [cause (fn [events]
+                (let [line (last (why/report-lines events "impl-a-1111" prices))]
+                  (when (str/starts-with? line "Likely cause: ") line)))
+        begun (first old-events)
+        failed (assoc-in old-events [1 "checks"] [0 2])
+        event (fn [kind & {:as more}] (merge {"event" kind "name" "impl-a-1111" "at" 60} more))]
+    (is (= "Likely cause: accept[] failed: 0/2 passed" (cause failed)) "old reports have only checks")
+    (is (nil? (cause (conj failed (event "grade" "grade" "pass" "quality" "good")))))
+    (is (= "Likely cause: unclear" (cause (conj old-events (event "grade" "grade" "partial")))))
+    (is (nil? (cause [begun])) "still at work")
+    (is (= "Likely cause: failure stalled: no report after 60s idle"
+           (cause [begun (event "failure" "kind" "stalled" "text" "no report after 60s idle")
+                   (event "exit" "code" "killed" "text" "exit killed without report")]))
+        "the failure says more than the kill after it")
+    (is (= "Likely cause: exit: exit 129 without report"
+           (cause [begun (event "exit" "code" 129 "text" "exit 129 without report")])))
+    (is (nil? (cause (conj old-events (event "exit" "code" 0)))) "an exit after the report is normal")))
 
 (deftest a-full-run-tells-the-whole-story
   (let [lines (why/report-lines full-events "impl-b-2222" prices)
@@ -56,7 +75,7 @@
                     "why: missed a case"
                     "task: Fix the parser"
                     "role: implement · effort high · took 10m"
-                    "model: started omp:vendor/m · served vendor/m (9), vendor/n (1)"
+                    "model: started omp:vendor/m · served vendor/m (6), vendor/n (4)"
                     "kits: debunk@abc123"
                     "skill own/debunk: 5000 chars, read 3000"
                     "skill own/other: 100 chars, unread"
@@ -100,6 +119,10 @@
         cause #(last (why/report-lines % "impl-b-2222" prices))]
     (is (str/includes? (cause (report-without ["acceptance" "passed"] ["acceptance" "total"])) "kit checks still open"))
     (is (str/includes? (cause (report-without ["acceptance" "total"] ["kit_result" "open"])) "model changed mid-run"))
+    (is (str/includes? (cause (assoc-in (report-without ["acceptance" "total"] ["kit_result" "open"])
+                                        [5 "work" "models" "vendor/m"] 16))
+                       "skill own/other was never read")
+        "a model with 80% of the requests has the run")
     (is (str/includes? (cause (report-without ["acceptance" "total"] ["kit_result" "open"] ["work" "models" "vendor/n"]))
                        "skill own/other was never read"))
     (is (str/includes? (cause (report-without ["acceptance" "total"] ["kit_result" "open"] ["work" "models" "vendor/n"]
