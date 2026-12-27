@@ -142,8 +142,12 @@
         mutated (str (subs original 0 start) new (subs original end))]
     (str/join "\n" (assoc lines idx mutated))))
 
-(defn- test-command [argv]
-  (str/trim (if (= 1 (count argv)) (first argv) (str/join " " argv))))
+(defn- test-command
+  "One argument is a shell string; several are an argv, quoted so bash sees the same words."
+  [argv]
+  (if (= 1 (count argv))
+    (str/trim (first argv))
+    (str/join " " (map #(str "'" (str/replace % "'" "'\\''") "'") argv))))
 
 (defn run-mutate
   "Run mutation testing for `source` with `test-command`. Returns

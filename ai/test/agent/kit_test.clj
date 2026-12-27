@@ -708,6 +708,10 @@
           (let [recorded (proof/mutation-run ctx (str repo) "src/calc.clj")]
             (is (= 1 (get recorded "killed")))
             (is (= 1 (get recorded "total"))))))
+      (testing "a quoted argument after -- reaches the shell as one word"
+        (let [out (with-out-str
+                    (is (= 0 (mutate/run-cli ctx ["src/calc.clj" "--" "bash" "-c" "grep -q '(+ a b)' src/calc.clj"]))))]
+          (is (str/includes? out "killed 1/1"))))
       (testing "survivors are printed as file:line and the real tree stays untouched"
         (let [out (java.io.StringWriter.)
               res (binding [*out* out]
