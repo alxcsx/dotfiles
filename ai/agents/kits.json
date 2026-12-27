@@ -18,7 +18,7 @@
     "checks": ["refs", "unused", "deps", "compile"]
   },
   "ui": {
-    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nDesign with deliberate visual hierarchy, typography, and layout tailored to the brief rather than generic defaults.\nUse `agent-kit design draw` before building new work and `agent-kit design shot` before checking.\nChecks that will run when you stop: design (fresh screenshot, likeness limit, before/after redesign, draw), tells (generic AI-look patterns in added lines).\nRun `agent-kit check` before finishing, or justify any exception with `WAIVE <id> <reason>`.",
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nDesign with deliberate visual hierarchy, typography, and layout tailored to the brief rather than generic defaults.\nFor new work: search references with `agent-kit design refs`, open the contact sheet, record 2-3 with `agent-kit design use <id> <what is learnt>` (structure, hierarchy, density; never text, images or branding), then run `agent-kit design draw` before building and `agent-kit design shot` before checking.\nChecks that will run when you stop: design (fresh screenshot, likeness limit, refs used and not copied, before/after redesign, draw), tells (generic AI-look patterns in added lines).\nRun `agent-kit check` before finishing, or justify any exception with `WAIVE <id> <reason>`.",
     "skills": [
       "anthropics/skills/skills/frontend-design",
       "own/unalike"
