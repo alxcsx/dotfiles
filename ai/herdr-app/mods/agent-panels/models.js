@@ -1,23 +1,22 @@
-// Models ranked by grade, speed and token cost, and each role's models in routing
-// order. Click a section title to fold it.
-// All data comes from `agent-analytics --ranking`; this file only draws it.
+// Docked models panel: ranked by grade, speed and token cost, plus each role's
+// routing order. All data comes from `agent-analytics --ranking`.
 
-import { View, div, svg } from "gpui-kit";
+import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { exec, run, checking, props, closeOverlay, shared, setShared, theme, window, layout } from "herdr";
+import { checking, layout, run, shared, theme, window } from "herdr";
+import { chip, errorText, execJson, foldSection, shown } from "./kit.js";
 
 const BLOCK = "models";
 const POLL_MS = 60000;
 // With fewer reports, a median says little: those models go last.
 const ENOUGH_REPORTS = 3;
-// Written by the agent-usage mod; adds which pools are low, out or about to reset.
+// Written by usage.js; adds which pools are low, out or about to reset.
 const QUOTA = "agent-usage.data";
 // Quota pools named after their provider; the others already are.
 const PROVIDERS = { omp: "opencode", agy: "gemini", "agy-3p": "claude" };
 
-export default class AgentModels extends View {
+export class ModelsView {
   init(_props, cx) {
-    this.docked = !!props()?.docked;
     this.data = null;
     this.error = "";
     this.loading = false;
@@ -28,7 +27,7 @@ export default class AgentModels extends View {
   }
 
   poll(cx) {
-    if (!window()?.visible || (this.docked && !shown(layout(), BLOCK))) return;
+    if (!window()?.visible || !shown(layout(), BLOCK)) return;
     if (Date.now() >= this.nextPoll) this.load(cx);
   }
 
@@ -38,9 +37,7 @@ export default class AgentModels extends View {
     this.nextPoll = Date.now() + POLL_MS;
     cx.spawn(async (cx) => {
       try {
-        const result = await exec("agent-analytics", ["--ranking"], { on: null, timeout: 30000 });
-        if (result.code !== 0) throw new Error(result.stderr.trim() || "agent-analytics failed");
-        this.data = JSON.parse(result.stdout);
+        this.data = await execJson("agent-analytics", ["--ranking"], { on: null, timeout: 30000 });
         this.error = "";
       } catch (error) {
         this.error = String(error);
@@ -50,55 +47,46 @@ export default class AgentModels extends View {
     });
   }
 
-  dismiss() {
-    if (this.docked) run("layout.hide", { id: BLOCK });
-    else closeOverlay(props()?.overlay);
-  }
-
-  render(_cx) {
+  render() {
     const t = theme();
     const models = this.data?.models ?? [];
-    const byId = new Map(models.map((model) => [model.id, model]));
-    const pools = new Map((shared(QUOTA)?.rows ?? []).map((row) => [row.name, row]));
+    const byId = new Map(models.map((m) => [m.id, m]));
+    const pools = new Map((shared(QUOTA)?.rows ?? []).map((r) => [r.name, r]));
+    const section = (title, hint, draw) =>
+      foldSection("agent-models", { title, hint, height: 28, border: "bottom" }, draw);
+
     return v_flex()
       .id("agent-models")
       .size_full()
       .min_h(0)
       .overflow_hidden()
-      .when(!this.docked, (el) => el.border_1().border_color(t.border))
       .bg(t.background)
       .text_size(12)
-      .child(this.header(t))
-      .when(Boolean(this.error), (el) => el.child(
-        div().flex_none().px(12).py(8).text_color(t.blocked).child(this.error.slice(0, 200))))
+      .child(h_flex()
+        .flex_none()
+        .h(40)
+        .px(12)
+        .gap(8)
+        .items_center()
+        .border_b(1)
+        .border_color(t.border)
+        .child(div().flex_1().font_semibold().text_size(13).text_color(t.foreground).child("Models"))
+        .child(chip("refresh", "Refresh", (_e, cx) => this.load(cx), { glyph: "↻", height: 24, flat: true }))
+        .child(chip("close", "Close", () => run("layout.hide", { id: BLOCK }), { glyph: "×", height: 24, flat: true })))
+      .when(Boolean(this.error), (el) => el.child(errorText(this.error)))
       .child(v_flex()
         .id("agent-models-body")
         .flex_1()
         .min_h(0)
         .overflow_y_scrollbar()
-        .when(!this.data && !this.error, (el) => el.child(
-          div().p(12).text_color(t.dim).child("Loading models…")))
+        .when(!this.data && !this.error, (el) => el.child(div().p(12).text_color(t.dim).child("Loading models…")))
         .when(models.length > 0, (el) => el
-          .children(section("Grade", "pass rate · graded runs", t, () =>
+          .children(section("Grade", "pass rate · graded runs", () =>
             models.map((model, index) => modelRow(model, index, pools, t))))
-          .children(section("Speed", "median time per run", t, () => speedRows(models, t)))
-          .children(section("Cost effectiveness", "pass rate for token cost", t, () => valueRows(models, t)))
-          .children(section("Roles", "in routing order", t, () =>
+          .children(section("Speed", "median time per run", () => speedRows(models, t)))
+          .children(section("Cost effectiveness", "pass rate for token cost", () => valueRows(models, t)))
+          .children(section("Roles", "in routing order", () =>
             this.data.roles.map((role) => roleCard(role, byId, pools, t))))));
-  }
-
-  header(t) {
-    return h_flex()
-      .flex_none()
-      .h(40)
-      .px(12)
-      .gap(8)
-      .items_center()
-      .border_b(1)
-      .border_color(t.border)
-      .child(div().flex_1().font_semibold().text_size(13).text_color(t.foreground).child("Models"))
-      .child(button("refresh", "↻", "Refresh", (_event, cx) => this.load(cx), t))
-      .child(button("close", "×", "Close", () => this.dismiss(), t));
   }
 }
 
@@ -135,34 +123,32 @@ function modelRow(model, index, pools, t) {
 }
 
 function speedRows(models, t) {
-  const few = (model) => model.reported < ENOUGH_REPORTS;
-  const timed = models.filter((model) => Number.isFinite(model.p50_s))
-    .sort((a, b) => few(a) - few(b) || a.p50_s - b.p50_s);
-  return timed.map((model, index) => compactRow("speed", model, few(model) ? "–" : index + 1,
-    duration(model.p50_s), `${model.reported} ${model.reported === 1 ? "report" : "reports"}`, t));
+  const few = (m) => m.reported < ENOUGH_REPORTS;
+  return models
+    .filter((m) => Number.isFinite(m.p50_s))
+    .sort((a, b) => few(a) - few(b) || a.p50_s - b.p50_s)
+    .map((m, i) => compactRow("speed", m, few(m) ? "–" : i + 1,
+      duration(m.p50_s), `${m.reported} ${m.reported === 1 ? "report" : "reports"}`, t));
 }
 
 // Measured dollars per run first; models without enough measured runs follow by list price.
 function valueRows(models, t) {
-  const measured = (model) => model.token_runs >= ENOUGH_REPORTS && Number.isFinite(model.cost_per_run);
-  const cost = (model) => measured(model) ? model.cost_per_run : model.price;
-  const value = (model) => cost(model) ? model.score / cost(model) : Infinity;
-  const first = (model) => measured(model) || !model.price;
-  const priced = models.filter((model) => model.graded > 0 && Number.isFinite(model.price))
-    .sort((a, b) => first(b) - first(a) || (value(a) === value(b) ? b.score - a.score : value(b) - value(a)));
-  return priced.map((model, index) => {
-    const quota = Object.entries(model.quota_per_run_pct).filter(([, used]) => used > 0)
-      .map(([window, used]) => `${used}% of ${window}`).join(", ");
-    const meta = [`${Math.round(model.quality_pct)}% of ${model.graded} passed`,
-      model.tokens_per_run && `${Math.round(model.tokens_per_run / 1000)}k tokens per run`,
-      quota && `quota per run: ${quota}`].filter(Boolean).join(" · ");
-    return compactRow("value", model, index + 1, costText(model, measured(model)), meta, t);
-  });
-}
-
-function costText(model, measured) {
-  if (!model.price) return "free";
-  return measured ? `$${model.cost_per_run.toFixed(2)}/run` : `$${model.price.toFixed(2)}/M`;
+  const measured = (m) => m.token_runs >= ENOUGH_REPORTS && Number.isFinite(m.cost_per_run);
+  const cost = (m) => measured(m) ? m.cost_per_run : m.price;
+  const value = (m) => cost(m) ? m.score / cost(m) : Infinity;
+  const first = (m) => measured(m) || !m.price;
+  return models
+    .filter((m) => m.graded > 0 && Number.isFinite(m.price))
+    .sort((a, b) => first(b) - first(a) || (value(a) === value(b) ? b.score - a.score : value(b) - value(a)))
+    .map((m, i) => {
+      const quota = Object.entries(m.quota_per_run_pct).filter(([, used]) => used > 0)
+        .map(([win, used]) => `${used}% of ${win}`).join(", ");
+      const meta = [`${Math.round(m.quality_pct)}% of ${m.graded} passed`,
+        m.tokens_per_run && `${Math.round(m.tokens_per_run / 1000)}k tokens per run`,
+        quota && `quota per run: ${quota}`].filter(Boolean).join(" · ");
+      const price = !m.price ? "free" : measured(m) ? `$${m.cost_per_run.toFixed(2)}/run` : `$${m.price.toFixed(2)}/M`;
+      return compactRow("value", m, i + 1, price, meta, t);
+    });
 }
 
 function compactRow(kind, model, rank, value, meta, t) {
@@ -241,51 +227,6 @@ function availability(model, pools, t) {
   return ["", t.dim];
 }
 
-// The title, then the rows unless folded. Herdr keeps the fold across restarts.
-function section(title, hint, t, draw) {
-  const key = `agent-models.fold.${title}`;
-  const folded = shared(key) === true;
-  return [sectionTitle(title, hint, folded, () => setShared(key, !folded), t), ...(folded ? [] : draw())];
-}
-
-function sectionTitle(title, hint, folded, toggle, t) {
-  return h_flex()
-    .id(`section-${title}`)
-    .gap(8)
-    .cursor_pointer()
-    .hover((s) => s.bg(t.hover))
-    .accessibility_label(`${folded ? "Expand" : "Collapse"} ${title}`)
-    .on_click(toggle)
-    .flex_none()
-    .h(28)
-    .px(12)
-    .items_center()
-    .bg(t.surface)
-    .border_b(1)
-    .border_color(t.border)
-    .child(div().flex_1().font_semibold().text_color(t.foreground).child(title))
-    .child(div().text_size(11).text_color(t.dim).child(hint))
-    .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim));
-}
-
-function button(id, text, tip, action, t) {
-  return h_flex()
-    .id(id)
-    .size(24)
-    .flex_none()
-    .items_center()
-    .justify_center()
-    .text_size(16)
-    .text_color(t.muted)
-    .cursor_pointer()
-    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .accessibility_label(tip)
-    .tooltip(tip)
-    .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-    .on_click(action)
-    .child(text);
-}
-
 // "omp:openai-codex/gpt-6.2-sol" is "gpt-6.2-sol (codex::omp)": provider, then agent.
 function label(id, pool) {
   const at = id.indexOf(":");
@@ -295,9 +236,3 @@ function label(id, pool) {
 }
 
 const duration = (seconds) => seconds < 60 ? `${Math.round(seconds)}s` : `${Math.round(seconds / 60)}m`;
-
-function shown(node, id, hidden = false) {
-  const gone = hidden || Boolean(node?.hidden);
-  if (node?.id === id) return !gone;
-  return (node?.children ?? []).some((child) => shown(child, id, gone));
-}

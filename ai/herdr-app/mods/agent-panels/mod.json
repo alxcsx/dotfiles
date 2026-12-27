@@ -1,0 +1,34 @@
+{
+  "place": "none",
+  "title": "Agent panels",
+  "overlay": {
+    "width": 720,
+    "height": 0.8
+  },
+  "palette": [
+    {
+      "title": "Extensions",
+      "command": "mod.open",
+      "args": {
+        "name": "agent-panels"
+      },
+      "words": "skills plugins mcp agents"
+    },
+    {
+      "title": "Agent board",
+      "command": "layout.toggle",
+      "args": {
+        "id": "board"
+      },
+      "words": "agents tasks permissions handoffs commands"
+    },
+    {
+      "title": "Agent models",
+      "command": "layout.toggle",
+      "args": {
+        "id": "models"
+      },
+      "words": "models ranking roles stats telemetry scores"
+    }
+  ]
+}

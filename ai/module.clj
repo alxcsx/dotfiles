@@ -255,24 +255,9 @@
       (catch Exception _ false))))
 
 (def ^:private herdr-app-files
-  ["mods/agents-tabs/mod.json"
-   "mods/agents-tabs/main.js"
-   "mods/agents-tabs/preview.svg"
-   "mods/agents-tabs/board.svg"
-   "mods/agents-tabs/models.svg"
-   "mods/agents-tabs/extensions.svg"
-   "mods/agent-ext/mod.json"
-   "mods/agent-ext/main.js"
-   "mods/agent-board/mod.json"
-   "mods/agent-board/main.js"
-   "mods/agent-models/mod.json"
-   "mods/agent-models/main.js"
-   "mods/machine-stats/mod.json"
-   "mods/machine-stats/main.js"
-   "mods/agent-usage/mod.json"
-   "mods/agent-usage/main.js"
-   ;; Whole folders: Herdr rejects a link.js or an imported module that is
+  [;; Whole folders: Herdr rejects a link.js or an imported module that is
    ;; itself a link out of its folder.
+   "mods/agent-panels"
    "mods/open-in-emacs"
    "mods/sharp-side"
    "mods/sharp-pane"

@@ -1,10 +1,10 @@
-// Quota left in each agent account, for the Agents sidebar. Click for every
-// window and its reset time, and to switch economy mode.
+// Quota left in each agent account, for the Agents sidebar and its details popup.
 // Data comes from `agent-quota`, which caches it.
 
-import { View, div } from "gpui-kit";
+import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { exec, checking, theme, window, layout, props, openOverlay, shared, setShared } from "herdr";
+import { checking, exec, layout, openOverlay, props, setShared, shared, theme, window } from "herdr";
+import { chip, errorText, execJson, findNode } from "./kit.js";
 
 const POLL_MS = 60000;
 const DATA = "agent-usage.data";
@@ -19,7 +19,7 @@ const NAMES = {
   llamacpp: "Llama.cpp",
 };
 
-export default class AgentUsage extends View {
+export class UsageView {
   init(_props, cx) {
     this.details = !!props()?.overlay;
     this.nextPoll = 0;
@@ -27,12 +27,12 @@ export default class AgentUsage extends View {
     this.busy = false;
     if (checking()) return;
     if (this.details) {
-      if (!shared(DATA)) this.load(cx);
+      if (!shared(DATA)) cx.timer.after(0, (cx) => this.load(cx));
       return;
     }
     // A cheap tick, so that a sidebar shown again does not wait a whole poll.
+    cx.timer.after(0, (cx) => this.poll(cx));
     cx.timer.every(2000, (cx) => this.poll(cx));
-    this.poll(cx);
   }
 
   poll(cx) {
@@ -44,9 +44,7 @@ export default class AgentUsage extends View {
   load(cx) {
     cx.spawn(async (cx) => {
       try {
-        const result = await exec("agent-quota", ["--json"], { on: null, timeout: 90000 });
-        if (result.code !== 0) throw new Error(result.stderr.trim() || "agent-quota failed");
-        setShared(DATA, JSON.parse(result.stdout));
+        setShared(DATA, await execJson("agent-quota", ["--json"], { on: null, timeout: 90000 }));
         this.error = "";
       } catch (error) {
         this.error = String(error);
@@ -77,18 +75,36 @@ export default class AgentUsage extends View {
     });
   }
 
-  render(_cx) {
+  economyControls(data) {
+    const t = theme();
+    if (!data) return div();
+    const on = data.economy === "on";
+    const next = on ? "off" : "on";
+    const forced = data.why === "forced";
+    return h_flex()
+      .flex_none()
+      .gap(4)
+      .items_center()
+      .text_size(11)
+      .child(div().text_color(t.dim).child("Economy"))
+      .child(chip("economy-toggle", this.busy ? "…" : on ? "On" : "Off",
+        (_e, cx) => this.setEconomy(next, cx),
+        { active: on, height: 20, px: 7, textSize: 11, tip: `Turn economy mode ${next}` }))
+      .child(chip("economy-auto", "Auto",
+        (_e, cx) => this.setEconomy("auto", cx),
+        { active: !forced, height: 20, px: 7, textSize: 11, tip: forced ? "Let quota decide" : data.why }));
+  }
+
+  render() {
     const data = shared(DATA);
-    if (this.details) {
-      return details(data, this.error, this.economyControls(data));
-    }
+    if (this.details) return details(data, this.error, this.economyControls(data));
     if (!checking() && !visible(layout())) return div().size_full().overflow_hidden();
     const t = theme();
     const rows = meteredRows(data?.rows ?? []);
     const shownRows = rows.length > CELLS ? rows.slice(0, CELLS - 1) : rows;
-    const cells = shownRows.map((row) => cell(row));
-    if (rows.length > CELLS) cells.push(note(`+${rows.length - shownRows.length} more`));
-    if (!rows.length) cells.push(note(this.error ? "Usage unavailable" : data ? "No usage data" : "Loading usage…"));
+    const cells = shownRows.map((row) => cell(row, t));
+    if (rows.length > CELLS) cells.push(note(`+${rows.length - shownRows.length} more`, t));
+    if (!rows.length) cells.push(note(this.error ? "Usage unavailable" : data ? "No usage data" : "Loading usage…", t));
     return h_flex()
       .id("agent-usage")
       .size_full()
@@ -105,49 +121,16 @@ export default class AgentUsage extends View {
       .accessibility_label("Agent usage")
       .tooltip(this.error || "Usage and reset times")
       .on_click(() => {
-        if (data) openOverlay({ mod: "agent-usage", kind: "popup", width: 420, height: detailsHeight(data) });
+        if (data) openOverlay({
+          mod: "agent-panels",
+          kind: "popup",
+          width: 420,
+          height: detailsHeight(data),
+          props: { part: "usage" },
+        });
       })
       .children(cells);
   }
-
-  economyControls(data) {
-    const t = theme();
-    if (!data) return div();
-    const on = data.economy === "on";
-    const forced = data.why === "forced";
-    return h_flex()
-      .flex_none()
-      .gap(4)
-      .items_center()
-      .text_size(11)
-      .child(div().text_color(t.dim).child("Economy"))
-      .child(chip("economy-toggle", this.busy ? "…" : on ? "On" : "Off", on,
-        `Turn economy mode ${opposite(data.economy)}`,
-        (_event, cx) => this.setEconomy(opposite(data.economy), cx)))
-      .child(chip("economy-auto", "Auto", !forced,
-        forced ? "Let quota decide" : data.why,
-        (_event, cx) => this.setEconomy("auto", cx)));
-  }
-}
-
-const opposite = (economy) => economy === "on" ? "off" : "on";
-
-function chip(id, text, active, tip, action) {
-  const t = theme();
-  return h_flex()
-    .id(id)
-    .h(20)
-    .px(7)
-    .items_center()
-    .border_1()
-    .border_color(active ? t.solid : t.border)
-    .bg(active ? t.solid : t.raised)
-    .text_color(active ? t.solid_foreground : t.foreground)
-    .cursor_pointer()
-    .hover((s) => s.opacity(0.85))
-    .tooltip(tip)
-    .on_click(action)
-    .child(text);
 }
 
 const isInactive = (row) => row.state === "disabled" || row.state === "unknown";
@@ -165,8 +148,7 @@ const meteredRows = (rows) => withoutRepeats(rows)
 // Details: disabled and unknown accounts go last; the rest keep their order.
 const detailRows = (rows) => withoutRepeats(rows).sort((a, b) => isInactive(a) - isInactive(b));
 
-function cell(row) {
-  const t = theme();
+function cell(row, t) {
   const percent = Math.max(0, ...(row.windows ?? []).map((item) => item.used_percent ?? 0));
   const attention = row.state !== "ok";
   return v_flex()
@@ -200,7 +182,7 @@ function details(data, error, controls) {
       .items_center()
       .child(div().flex_1().font_semibold().text_color(t.foreground).child("Usage"))
       .child(controls))
-    .when(Boolean(data && error), (el) => el.child(div().flex_none().text_color(t.blocked).child(error)))
+    .when(Boolean(data && error), (el) => el.child(errorText(error, false)))
     .when(!data, (el) => el.child(div().text_color(t.dim).child(error || "Loading usage…")))
     .children(detailRows(data?.rows ?? []).map((row) => v_flex()
       .flex_none()
@@ -240,16 +222,11 @@ const stateColor = (row, t) => ({ ok: t.muted, low: t.working, out: t.blocked })
 
 function meter(percent, color, t) {
   const width = Math.max(0, Math.min(100, percent));
-  return div()
-    .flex_1()
-    .min_w(0)
-    .h(4)
-    .overflow_hidden()
-    .bg(t.border)
+  return div().flex_1().min_w(0).h(4).overflow_hidden().bg(t.border)
     .child(div().h_full().w(`${width}%`).bg(color));
 }
 
-const note = (text) => div().w("48%").text_size(11).text_color(theme().dim).child(text);
+const note = (text, t) => div().w("48%").text_size(11).text_color(t.dim).child(text);
 
 const providerName = (row) => {
   const pool = row.name.split(":")[0];
@@ -265,15 +242,6 @@ function fullName(row) {
 }
 
 function visible(root) {
-  const sidebar = find(root, "sidebar");
+  const sidebar = findNode(root, "sidebar");
   return !!sidebar && !sidebar.hidden && (sidebar.size?.px ?? 268) >= 160;
-}
-
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
 }

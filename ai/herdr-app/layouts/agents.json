@@ -186,7 +186,7 @@
       ]
     }
   },
-  "preview": "mods/agents-tabs/preview.svg",
+  "preview": "mods/sharp-side/preview.svg",
   "titlebar": "none",
   "traffic_lights": [
     12,
@@ -229,7 +229,10 @@
             "px": 38
           },
           "content": {
-            "mod": "machine-stats"
+            "mod": "sharp-side",
+            "props": {
+              "part": "stats"
+            }
           }
         },
         {
@@ -239,7 +242,10 @@
             "px": 88
           },
           "content": {
-            "mod": "agent-usage"
+            "mod": "agent-panels",
+            "props": {
+              "part": "usage"
+            }
           }
         },
         {
@@ -310,7 +316,10 @@
           },
           "window_drag": true,
           "content": {
-            "mod": "agents-tabs"
+            "mod": "sharp-side",
+            "props": {
+              "part": "tabs"
+            }
           }
         },
         {
@@ -426,9 +435,9 @@
                   "min": 360,
                   "max": 900,
                   "content": {
-                    "mod": "agent-board",
+                    "mod": "agent-panels",
                     "props": {
-                      "docked": true
+                      "part": "board"
                     }
                   }
                 },
@@ -442,9 +451,9 @@
                   "min": 340,
                   "max": 900,
                   "content": {
-                    "mod": "agent-models",
+                    "mod": "agent-panels",
                     "props": {
-                      "docked": true
+                      "part": "models"
                     }
                   }
                 }

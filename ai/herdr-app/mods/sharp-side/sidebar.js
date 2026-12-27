@@ -35,6 +35,17 @@ export function findNode(node, id) {
   return null;
 }
 
+export function shown(node, id) {
+  return !!node && !node.hidden && (node.id === id || !!node.children?.some((child) => shown(child, id)));
+}
+
+export function syncLeftMargin(root, sidebar) {
+  const margin = findNode(root, MARGIN.id);
+  if (margin && Boolean(margin.hidden) === Boolean(sidebar?.hidden)) {
+    run(sidebar?.hidden ? "layout.show" : "layout.hide", MARGIN);
+  }
+}
+
 export function toggleSidebar() {
   const root = layout();
   const sidebar = findNode(root, SIDEBAR.id);

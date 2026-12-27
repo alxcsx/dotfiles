@@ -7,9 +7,11 @@ import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
+import { MachineStats } from "./stats.js";
+import { Tabs } from "./tabs.js";
 
 export default class SheetSide extends View {
-  init(_props, cx) {
+  init(p, cx) {
     const options = props();
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";
@@ -19,6 +21,12 @@ export default class SheetSide extends View {
       this.scroll = ScrollHandle.new();
     } else if (this.part === "agents") {
       this.agents = new AgentList(cx, persist);
+    } else if (this.part === "tabs") {
+      this.tabs = new Tabs();
+      this.tabs.init(p, cx);
+    } else if (this.part === "stats") {
+      this.stats = new MachineStats();
+      this.stats.init(p, cx);
     }
   }
 
@@ -148,7 +156,9 @@ export default class SheetSide extends View {
           .on_click(toggleSidebar).child("»"))));
   }
 
-  render() {
+  render(cx) {
+    if (this.tabs) return this.tabs.render(cx);
+    if (this.stats) return this.stats.render(cx);
     const t = theme();
     if (this.menu) return this.menu.render(t);
     const root = layout();
