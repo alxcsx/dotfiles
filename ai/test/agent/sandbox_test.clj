@@ -170,3 +170,27 @@
       (sandbox/relay! ctx (str outbox) (str root) (atom {}) (atom []))
       (is (= "" (slurp (str (fs/path root "kit-result-2")))))
       (is (= "" (slurp (str (fs/path root "work-2"))))))))
+
+(deftest relay-keeps-first-tokens-and-skill-reads-and-drops-junk
+  (let [result (fn [first-tokens] (sandbox/normalize-kit-result {"first" [1 2] "first_tokens" first-tokens}))]
+    (is (= {"input" 5} (get (result {"input" 5 "evil" 1 "output" -2}) "first_tokens")))
+    (doseq [junk ["many" [1] {"input" "5"} {"other" 3} nil]]
+      (is (not (contains? (result junk) "first_tokens")))))
+  (is (= {"skills" {"own/a" 3}}
+         (sandbox/normalize-work {"skills" {"own/a" 3 "own/b" -1 "own/c" "x" (apply str (repeat 501 "s")) 1}})))
+  (is (= {"skills" {}} (sandbox/normalize-work {"skills" {}})) "none read stays apart from unknown")
+  (is (nil? (sandbox/normalize-work {"skills" ["own/a"]})))
+  (is (= 200 (count (get (sandbox/normalize-work {"skills" (into {} (for [i (range 300)] [(str i) 1]))}) "skills")))))
+
+(deftest relayed-first-tokens-reach-the-ask-outside
+  (fs/with-temp-dir [root {}]
+    (let [bin (fs/create-dirs (fs/path root "bin"))
+          outbox (fs/create-dirs (fs/path root "outbox"))
+          ask (fs/path bin "ask")
+          ctx {:bin (str bin) :env {"PATH" (System/getenv "PATH") "HOME" (str root)}}]
+      (spit (str ask) (str "#!/bin/sh\nprintf '%s' \"$ASK_KIT_RESULT\" > " root "/got\ncat > /dev/null\n"))
+      (fs/set-posix-file-permissions ask "rwx------")
+      (spit (str (fs/path outbox "report-1.json"))
+            (sandbox/encode-json {"text" "Done" "kit_result" {"first_tokens" {"input" 7 "output" 3}}}))
+      (sandbox/relay! ctx (str outbox) (str root) (atom {}) (atom []))
+      (is (= {"first_tokens" {"input" 7 "output" 3}} (json/parse-string (slurp (str (fs/path root "got")))))))))

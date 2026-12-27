@@ -57,3 +57,15 @@
       (is (not (str/includes? out "Kit checks by version")))
       (is (not (str/includes? out "Model work")))
       (is (not (str/includes? out "Grades left out"))))))
+
+(deftest the-kit-table-shows-a-dash-for-what-is-missing
+  (let [row {"kit" "debunk" "runs" 2 "grades" {} "pass_pct" nil "passed" 0 "checked" 0 "bounces" 0 "quota_pct" {}}
+        out (with-out-str
+              (render/render-text {"models" [] "kits" [(assoc row "versions" [(assoc row "version" "v1")]
+                                                              "skills" [{"skill" "own/debunk" "chars" 400 "read" 0 "measured" 0}])]
+                                   "gate" {"total" 0} "verify" {"total" 0} "suggestions" []}))
+        [_ _ total version skill] (drop-while #(not (str/starts-with? % "Kits")) (str/split-lines out))]
+    (is (= ["debunk" "all" "2" "-" "-" "-" "-" "-" "-" "-" "-" "-" "-" "-" "-"]
+           (str/split (str/trim total) #"\s+")))
+    (is (= "v1" (second (str/split (str/trim version) #"\s+"))))
+    (is (= "      skill own/debunk: read in - runs, 400 chars" skill))))

@@ -1,7 +1,9 @@
 (ns agent.spawn
   "Child agent routing, argv construction and launch."
-  (:require [agent.cooldown :as cooldown]
+  (:require [agent.change :as change]
+            [agent.cooldown :as cooldown]
             [agent.disabled :as disabled]
+            [agent.grade :as grade]
             [agent.kit :as kit]
             [agent.models :as models]
             [agent.proc :as proc]
@@ -75,7 +77,7 @@
         root (spec/project-root ctx)
         diff-base (if (contains? request "diff_base")
                     (get request "diff_base")
-                    (when (seq kits) (kit/capture-diff-base ctx root)))
+                    (change/snapshot ctx root))
         run-id ((:token-hex ctx) 16)
         project (fs/file-name root)
         slug (-> (str/lower-case (str role "-" project))
@@ -268,7 +270,7 @@
     (when (seq ungraded)
       (println (str prefix "ungraded (" (count ungraded) "): "
                     (str/join ", " (take 5 ungraded))
-                    " — run `ask --grade <name> pass|partial|fail`")))))
+                    " — run " grade/hint)))))
 
 (defn- partition-colon [s]
   (let [[agent model] (str/split s #":" 2)]
@@ -357,9 +359,7 @@
   ([text review-of sudo kit-task]
    (cond-> text
      (value/present review-of)
-     (str "\nYou are grading the work of '" review-of "'. Start your report with one line "
-          "`VERDICT pass|partial|fail <reason>` (pass: meets the goal, no defects; "
-          "partial: usable but needs fixes; fail: wrong or unusable).")
+     (str "\nYou are grading the work of '" review-of "'. Start your report with one line " grade/review-format)
 
      (value/present sudo)
      (str "\nElevation is expected (" sudo "): batch it into one `privileged-request run` call.")
@@ -518,7 +518,8 @@
   (let [{:strs [role agent model effort project_id run_id worktree task]} labels
         pool (quota/quota-row agent model)
         quota (quota/quota-snapshot ctx pool)
-        kit-versions (when (seq kits) (kit/kit-versions ctx kits))]
+        kit-versions (when (seq kits) (kit/kit-versions ctx kits))
+        kit-skills (when (seq kits) (kit/skill-sizes ctx kits))]
     (apply spec/log ctx "start" name (str agent ":" model "\n\n" text)
            "role" role "model" (str agent ":" model)
            "pool" pool "routed" routed "effort" effort "run_id" run_id
@@ -526,7 +527,7 @@
            "cwd" (state/resolve-path* (:cwd ctx)) "parent" own "task" task
            "spec_files" (count (get spec "files" [])) "files" (get spec "files" []) "accept_n" (count (get spec "accept" []))
            "quota_age_s" (quota/quota-age ctx)
-           (concat (when (seq kits) ["kit" (vec kits) "kit_version" kit-versions])
+           (concat (when (seq kits) ["kit" (vec kits) "kit_version" kit-versions "kit_skills" kit-skills])
                    (when (seq quota) ["quota" quota])))))
 
 (defn- env-argv-strings [env ask-context]

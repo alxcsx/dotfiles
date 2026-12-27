@@ -202,11 +202,8 @@
                (mapv #(get r %) ["runs" "accept" "kit_first" "kit_final" "pass_pct"
                                  "p50_s" "bounces"])))
         (is (= 4.0 (get r "cost_per_run"))))
-      (let [r (kit-row "omp:openai-codex/gpt-6.2-sol" "none")]
-        (is (= [1 [1 1] [0 0] [0 0] 0.0]
-               (mapv #(get r %) ["runs" "accept" "kit_first" "kit_final" "pass_pct"]))
-            "kit checks never count against runs without a kit"))
-      (is (nil? (kit-row "omp:opencode-go/subq-savant-1.5" "none")))
+      (is (= ["debunk"] (distinct (map #(get % "kit") model-kits)))
+          "kits are judged on their own runs, not against runs without one")
       (is (= ["omp:openai-codex/gpt-6.2-sol" "omp:opencode-go/subq-savant-1.5"]
              (mapv #(get % "model") (get report "model_work"))))
       (is (= [1 0] [(get (first (get report "kit_versions")) "runs")
@@ -413,3 +410,103 @@
     (is (empty? (get report "model_work")))
     (is (= 0 (get report "uncredited_grades")))
     (is (= 1 (count (get report "kits"))))))
+
+(deftest kit-rows-of-old-events-show-nothing-they-did-not-record
+  (let [report (analytics/analyze
+                {"HOME" "/nonexistent"}
+                [{"event" "start" "name" "r1" "role" "implement" "model" "m" "at" 0 "kit" ["debunk"]}
+                 {"event" "report" "name" "r1" "at" 10}
+                 {"event" "grade" "name" "r1" "grade" "pass"}])
+        row (first (get report "kits"))]
+    (is (= [1 {"pass" 1 "partial" 0 "fail" 0} nil nil nil nil nil {} nil nil []]
+           (mapv #(get row %) ["runs" "old_grades" "quality" "followups_per_run" "median_tokens" "cost_per_run"
+                               "cost_per_100_lines" "quota_pct" "after_first_pct" "kept_pct" "skills"])))
+    (is (= ["unknown"] (mapv #(get % "version") (get row "versions"))))
+    (is (empty? (get report "suggestions")))))
+
+(defn- kit-run
+  "Events of one run on the claude pool that used `used` of its 5h window."
+  [i used extra]
+  (let [name (str "run" i)]
+    [(merge {"event" "start" "name" name "role" "implement" "model" "claude:sonnet" "pool" "claude" "at" (* i 100)
+             "quota" {"5h" 1.0}}
+            extra)
+     {"event" "report" "name" name "at" (+ (* i 100) 10) "quota" {"5h" (- 1.0 used)}}]))
+
+(def ^:private with-kit {"kit" ["debunk"] "kit_version" {"debunk" "v1"} "kit_skills" {"own/debunk" 400}})
+
+(defn- suggestions [events]
+  (filter #(str/starts-with? % "Kit ") (get (analytics/analyze {"HOME" "/nonexistent"} (vec events)) "suggestions")))
+
+(deftest a-kit-is-called-expensive-only-past-the-thresholds
+  (let [kit (fn [n used] (mapcat #(kit-run % used with-kit) (range n)))
+        others (fn [used] (mapcat #(kit-run % used {}) (range 20 30)))]
+    (is (empty? (suggestions (concat (kit 4 0.5) (others 0.5)))) "too few runs")
+    (is (empty? (suggestions (concat (kit 5 0.1) (others 0.1)))) "a third of the burn, a tenth per run")
+    (is (= [(str "Kit debunk is expensive on claude: median 30.0% of the 5h window per run over 5 runs; "
+                 "largest cause: the model (claude:sonnet)")]
+           (suggestions (concat (kit 5 0.3) (others 0.5)))))
+    (is (= [(str "Kit debunk is expensive on claude: 83.3% of the pool's attributed 5h burn over 5 runs; "
+                 "largest cause: the model (claude:sonnet)")]
+           (suggestions (concat (kit 5 0.1) (kit-run 9 0.1 {})))))))
+
+(deftest the-suggestion-names-the-largest-cause
+  (let [run (fn [report-extra]
+              (mapcat (fn [i]
+                        (let [[start report] (kit-run i 0.3 with-kit)]
+                          [start (merge report report-extra)]))
+                      (range 5)))]
+    (is (str/ends-with? (first (suggestions (run {"work" {"skills" {}}})))
+                        "largest cause: skill own/debunk (400 chars) is never read"))
+    (is (str/ends-with? (first (suggestions (run {"tokens" {"input" 100}
+                                                  "kit_result" {"first_tokens" {"input" 60}}})))
+                        "largest cause: 40.0% of its tokens come after the first stop"))))
+
+(deftest kit-rows-count-quality-cost-follow-ups-and-what-was-kept
+  (fs/with-temp-dir [cache {}]
+    (fs/create-dirs (fs/path cache "opencode"))
+    (spit (str (fs/path cache "opencode" "models.json"))
+          (json/generate-string {"anthropic" {"models" {"sonnet" {"cost" {"input" 2 "output" 4}}}}}))
+    (let [env {"HOME" "/nonexistent" "XDG_CACHE_HOME" (str cache)}
+          run (fn [i quality tokens extra]
+                (let [[start report] (kit-run i 0.1 with-kit)]
+                  [start
+                   (merge report {"tokens" {"input" tokens} "kit_result" {"first_tokens" {"input" (quot tokens 2)}}} extra)
+                   {"event" "grade" "name" (str "run" i) "grade" (if (= "poor" quality) "fail" "pass") "quality" quality}]))
+          report (analytics/analyze
+                  env (vec (concat (run 1 "great" 1000000 {"change" {"lines" 200} "work" {"skills" {"debunk" 9}}})
+                                   (run 2 "poor" 3000000 {"work" {"skills" {}}})
+                                   [{"event" "followup" "name" "run1" "text" "again"}
+                                    {"event" "followup" "name" "run1" "text" "and again"}
+                                    {"event" "followup" "name" "nobody" "text" "x"}
+                                    {"event" "fate" "name" "run1" "kept" 150 "added" 200}
+                                    {"event" "fate" "name" "run2" "kept" 9 "added" 1}])))
+          row (first (get report "kits"))]
+      (is (= {"great" 1 "good" 0 "ok" 0 "poor" 1} (into {} (get row "quality"))))
+      (is (= [nil 1.0 1000000 {"5h" 10.0} 50.0 75.0]
+             (mapv #(get row %) ["old_grades" "followups_per_run" "median_tokens" "quota_pct" "after_first_pct" "kept_pct"])))
+      (is (= [{"skill" "own/debunk" "chars" 400 "read" 1 "measured" 2}] (mapv #(into {} %) (get row "skills"))))
+      (is (= ["v1"] (mapv #(get % "version") (get row "versions")))))))
+
+(deftest a-later-grade-without-a-word-replaces-the-quality
+  (let [report (analytics/analyze
+                {"HOME" "/nonexistent"}
+                (vec (concat (kit-run 1 0.1 with-kit)
+                             [{"event" "grade" "name" "run1" "grade" "pass" "quality" "great"}
+                              {"event" "grade" "name" "run1" "grade" "fail"}])))
+        row (first (get report "kits"))]
+    (is (nil? (get row "quality")))
+    (is (= 1 (get-in row ["old_grades" "fail"])))))
+
+(deftest junk-in-old-journals-never-crashes-the-kit-rows
+  (let [report (analytics/analyze
+                {"HOME" "/nonexistent"}
+                [{"event" "start" "name" "r1" "model" "m" "at" true "kit" ["debunk"] "kit_skills" "junk"}
+                 {"event" "report" "name" "r1" "at" 10 "change" "junk" "kit_result" "junk" "work" {"skills" "x"} "quota" 1}
+                 {"event" "fate" "name" "r1" "kept" 5 "added" "many"}
+                 {"event" "start" "name" "r2" "model" "m" "at" "0" "kit" ["debunk"] "kit_skills" {"own/a" 1}}])]
+    (is (= [2 nil nil] (mapv (first (get report "kits")) ["runs" "kept_pct" "cost_per_100_lines"]))
+        "no crash")))
+
+(deftest an-old-run-without-a-pool-still-finds-it
+  (is (= ["agy-3p" "agy" "claude"] (map #'analytics/model-pool ["agy:opus" "agy:hydrogen" "claude"]))))

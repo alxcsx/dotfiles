@@ -8,6 +8,7 @@
             [agent.spec :as spec]
             [agent.state :as state]
             [agent.text :as text]
+            [agent.usage :as usage]
             [agent.value :as value]
             [babashka.fs :as fs]
             [clojure.string :as str])
@@ -17,9 +18,9 @@
            [java.security DigestInputStream MessageDigest]
            [java.util HexFormat]))
 
-(declare parse-skill-id file-digest git-out parse-unified-diff binary-file?
+(declare parse-skill-id file-stamp git-out parse-unified-diff binary-file?
          sync-repo! move-dir! check-cli list-kits sync-kits! usage
-         accept-failed? relayed-result kit-skill-entries normalize-pair normalize-ids
+         accept-failed? relayed-result skill-index skill-name kit-skill-entries normalize-pair normalize-ids
          write-bounce! digest-string! digest-file!)
 
 (def max-bounces 2)
@@ -28,6 +29,7 @@
 (def ^:private max-bounce-count 1000000)
 (def ^:private max-kit-ids 1000)
 (def ^:private max-kit-id-length 500)
+(def ^:private max-diffed-bytes (* 2 1024 1024))
 (def ^:private ^HexFormat hex (HexFormat/of))
 
 (defn kits-path [ctx]
@@ -92,6 +94,7 @@
                        skill-ids)]
     {:kits (vec kit-names)
      :paths (vec (keep #(when (:exists? %) (:path %)) resolved))
+     :skills (vec (for [{:keys [id path exists?]} resolved :when exists?] {:id id :path path}))
      :missing (vec (keep #(when-not (:exists? %) (:id %)) resolved))
      :briefs briefs
      :checks check-names
@@ -131,6 +134,15 @@
     (str "\n\nKit skills (read SKILL.md in each):\n"
          (str/join "\n" (map #(str "- " % "/SKILL.md") paths)))))
 
+(defn skill-sizes
+  "{skill id characters of its SKILL.md} for the synced skills of `kit-names`."
+  [ctx kit-names]
+  (into (state/omap)
+        (for [{:keys [id path]} (:skills (resolve-kit-bundle ctx kit-names))
+              :let [file (fs/path path "SKILL.md")]
+              :when (fs/regular-file? file)]
+          [id (count (slurp (str file) :encoding "UTF-8"))])))
+
 (defn launch-additions
   "Everything a kit adds to a launch: task text, agent argv items and env.
   Creates the shared design log directory for kits with the design check."
@@ -141,10 +153,14 @@
    :argv (when (= agent "omp")
            (mapv #(str "--skill=" %) (:paths kit-bundle)))
    :env (when (seq (:kits kit-bundle))
-          {"ASK_KIT" (str/join "," (:kits kit-bundle))})})
+          (cond-> {"ASK_KIT" (str/join "," (:kits kit-bundle))}
+            ;; What each agent's reads are matched against (work.skills).
+            (seq (:skills kit-bundle))
+            (assoc "ASK_KIT_SKILLS" (state/json-string (skill-index (:skills kit-bundle))))))})
 
 (defn capture-diff-base
-  "Snapshot the repo base commit (`git stash create`, else HEAD) and untracked file digests."
+  "Snapshot the repo base commit (`git stash create`, else HEAD), untracked file digests
+  and the git directories, so later reads need not trust the worktree's `.git`."
   [ctx root]
   (let [root (state/resolve-path* root)
         stash (git-out ctx root "stash" "create")
@@ -158,12 +174,15 @@
                                     m
                                     (let [p (fs/path root rel)]
                                       (if (fs/regular-file? p)
-                                        (assoc m rel (file-digest p))
+                                        (assoc m rel (file-stamp p))
                                         m))))
                                 (state/omap)
                                 (str/split (String. ^bytes (:out raw) StandardCharsets/UTF_8) #"\x00"))
                         (state/omap))]
-        (state/omap "commit" commit "untracked" untracked)))))
+        (state/omap "commit" commit
+                    "untracked" untracked
+                    "git_dir" (git-out ctx root "rev-parse" "--absolute-git-dir")
+                    "git_common_dir" (git-out ctx root "rev-parse" "--path-format=absolute" "--git-common-dir"))))))
 
 (defn load-diff-base
   "Read the recorded diff base from launch-path for ASK_RUN_ID, or nil without a run id."
@@ -176,13 +195,15 @@
   (let [root (state/resolve-path* root)
         base-commit (or (value/present (get diff-base "commit")) "HEAD")
         base-untracked (if (map? (get diff-base "untracked")) (get diff-base "untracked") {})
-        diff-res (spec/run ctx ["git" "-c" "core.quotePath=false" "-C" root "diff" "--unified=0" "--no-renames" base-commit] {:dir root})
+        diff-res (spec/run ctx ["git" "-c" "core.quotePath=false" "-C" root "diff" "--unified=0" "--no-renames"
+                                "--no-ext-diff" "--no-textconv" "--ignore-submodules=all" base-commit]
+                           {:dir root})
         parsed (if (zero? (:exit diff-res)) (parse-unified-diff (:out diff-res)) {:changed [] :added {}})
         ;; Drop files that were already untracked with the same bytes before spawn (e.g. only git-added).
         unchanged-untracked? (fn [rel]
                                (when-let [old-dig (get base-untracked rel)]
                                  (let [p (fs/path root rel)]
-                                   (and (fs/regular-file? p) (= old-dig (file-digest p))))))
+                                   (and (fs/regular-file? p) (not (fs/sym-link? p)) (= old-dig (file-stamp p))))))
         tracked-changed (remove unchanged-untracked? (:changed parsed))
         tracked-added (into {} (remove (fn [[k _]] (unchanged-untracked? k)) (:added parsed)))
         raw-untracked (spec/run-bytes ctx ["git" "-C" root "ls-files" "--others" "--exclude-standard" "-z"])
@@ -192,13 +213,14 @@
         [u-changed u-added]
         (reduce (fn [[ch ad] rel]
                   (let [p (fs/path root rel)]
-                    (if-not (fs/regular-file? p)
+                    ;; A link could point at anything on this machine.
+                    (if (or (fs/sym-link? p) (not (fs/regular-file? p)))
                       [ch ad]
-                      (let [dig (file-digest p)]
+                      (let [dig (file-stamp p)]
                         (if (= dig (get base-untracked rel))
                           [ch ad]
                           [(conj ch rel)
-                           (if (binary-file? p)
+                           (if (or (> (fs/size p) max-diffed-bytes) (binary-file? p))
                              ad
                              (assoc ad rel
                                     (vec (map-indexed (fn [i line] {:line (inc i) :text line})
@@ -214,7 +236,7 @@
     (state/join-path tmp (str "agent-kit-bounces-" safe))))
 
 (defn bounce-state
-  "The run's bounce state {:count n :first [passed total] :bounced [ids]}.
+  "The run's bounce state {:count n :first [passed total] :bounced [ids] :first-tokens {kind n}}.
   Reads an old plain-number file and tolerates a broken one."
   [env run-id]
   (let [p (bounce-path env run-id)]
@@ -225,19 +247,21 @@
           {:count (max 0 plain) :first nil :bounced []}
           (let [data (state/parse-json raw)
                 data (if (map? data) data {})
-                count (get data "count")]
-            {:count (if (and (integer? count) (<= 0 count max-bounce-count)) count 0)
-             :first (normalize-pair (get data "first"))
-             :bounced (normalize-ids (get data "bounced"))})))
+                count (get data "count")
+                first-tokens (usage/normalize (get data "first_tokens"))]
+            (cond-> {:count (if (and (integer? count) (<= 0 count max-bounce-count)) count 0)
+                     :first (normalize-pair (get data "first"))
+                     :bounced (normalize-ids (get data "bounced"))}
+              first-tokens (assoc :first-tokens first-tokens)))))
       {:count 0 :first nil :bounced []})))
 
 (defn bounce-count [env run-id]
   (:count (bounce-state env run-id)))
 
 (defn increment-bounce! [env run-id]
-  (let [{:keys [count first bounced]} (bounce-state env run-id)
-        next-n (inc count)]
-    (write-bounce! env run-id {:count next-n :first first :bounced bounced})
+  (let [state (bounce-state env run-id)
+        next-n (inc (:count state))]
+    (write-bounce! env run-id (assoc state :count next-n))
     next-n))
 
 (defn- proof-accept [env]
@@ -300,21 +324,24 @@
       :else
       (try
         (let [{:keys [open passed total waived not-run] :as summary} (evaluate-report ctx kit-names report-text)
-              {:keys [count first bounced]} (bounce-state env run-id)
+              {:keys [count first bounced first-tokens]} (bounce-state env run-id)
               first (or first [passed total])
+              ;; Only the first stop has them: a later total includes the rework.
+              first-tokens (if (zero? count) (usage/from-env env) first-tokens)
               open-ids (mapv :id open)
               accept-failed (accept-failed? acceptance)
               bounce? (and (seq open) (< count max-bounces) (not accept-failed))
               bounced (if bounce?
                         (vec (distinct (concat bounced open-ids)))
                         bounced)
-              kit-result {:first first
-                          :bounced bounced
-                          :waived (mapv :id waived)
-                          :open open-ids
-                          :not_run (mapv :check not-run)}]
+              kit-result (cond-> {:first first
+                                  :bounced bounced
+                                  :waived (mapv :id waived)
+                                  :open open-ids
+                                  :not_run (mapv :check not-run)}
+                           first-tokens (assoc :first_tokens first-tokens))]
           (if bounce?
-            (do (write-bounce! env run-id {:count (inc count) :first first :bounced bounced})
+            (do (write-bounce! env run-id {:count (inc count) :first first :bounced bounced :first-tokens first-tokens})
                 {:bounce (format-problems open)})
             {:kit-line (format-kit-line summary)
              :kit-checks [passed total]
@@ -455,12 +482,13 @@
          (vec))
     []))
 
-(defn- write-bounce! [env run-id {:keys [count first bounced]}]
+(defn- write-bounce! [env run-id {:keys [count first bounced first-tokens]}]
   (let [p (bounce-path env run-id)]
     (fs/create-dirs (fs/parent p))
-    (spit p (state/json-string (state/omap "count" count
-                                           "first" (when first (vec first))
-                                           "bounced" (vec bounced))))))
+    (spit p (state/json-string (cond-> (state/omap "count" count
+                                                   "first" (when first (vec first))
+                                                   "bounced" (vec bounced))
+                                 first-tokens (assoc "first_tokens" first-tokens))))))
 
 (defn- digest-string! [^MessageDigest digest tag s]
   (.update digest (byte-array [0]))
@@ -497,6 +525,22 @@
       {:kind :upstream :owner (nth parts 0) :repo (nth parts 1) :subpath (nth parts 2)}
 
       :else {:kind :invalid})))
+
+(defn- skill-name
+  "The `name:` of a skill's SKILL.md, else its folder's name."
+  [path]
+  (let [file (fs/path path "SKILL.md")]
+    (or (when (fs/regular-file? file)
+          (some-> (re-find #"(?m)^name:[ \t]*[\"']?([^\"'\r\n]+)" (slurp (str file) :encoding "UTF-8"))
+                  second
+                  str/trim
+                  value/present))
+        (str (fs/file-name path)))))
+
+(defn- skill-index [skills]
+  (into (state/omap)
+        (for [{:keys [id path]} skills]
+          [id (state/omap "dir" (str path) "name" (skill-name path))])))
 
 (defn- repo-url [ctx owner repo]
   (if-let [f (:repo-url-fn ctx)]
@@ -552,6 +596,14 @@
     (with-open [in (DigestInputStream. (Files/newInputStream (fs/path path) (into-array OpenOption [])) digest)]
       (.transferTo in (OutputStream/nullOutputStream)))
     (.formatHex hex (.digest digest))))
+
+(defn- file-stamp
+  "What tells two versions of a file apart: its digest, or size and time when it is huge."
+  [path]
+  (let [size (fs/size path)]
+    (if (> size max-diffed-bytes)
+      (str size ":" (fs/file-time->millis (fs/last-modified-time path)))
+      (file-digest path))))
 
 (defn- binary-file? [path]
   (try

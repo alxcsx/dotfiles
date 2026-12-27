@@ -1,9 +1,11 @@
 (ns agent.ask
   "Delegate to a child agent in Herdr core (hc)."
   (:require [agent.acceptance :as acceptance]
+            [agent.change :as change]
             [agent.cooldown :as cooldown]
             [agent.disabled :as disabled]
             [agent.gate-io :as gate-io]
+            [agent.grade :as grade]
             [agent.kit :as kit]
             [agent.proc :as proc]
             [agent.quota :as quota]
@@ -15,6 +17,7 @@
             [agent.value :as value]
             [agent.verify :as verify]
             [agent.watch :as watch]
+            [agent.why :as why]
             [babashka.fs :as fs]
             [clojure.string :as str]
             [flatland.ordered.map :as ordered])
@@ -31,8 +34,6 @@
          is-active-task mono-seconds random-hex linux-platform?)
 
 (def ^:private report-chars 1200)
-(def ^:private grade-causes
-  ["regression" "incomplete" "scope" "stalled" "wrong-assumption" "false-report" "environment"])
 (def ^:private report-max-lines 15)
 
 (def ^:private doc-text
@@ -57,9 +58,9 @@
        "  ask --pending                    permission requests addressed to you\n"
        "  ask --allow|--deny <req-id> [reason...]\n"
        "  ask --verify <spec.json> [dir]   run the spec's accept[] commands\n"
-       "  ask --for <child> review ...      a review child grades <child> (its report starts \"VERDICT pass|partial|fail\")\n"
-       "  ask --grade <child> pass|partial|fail [--cause <cause>] [why...]   record your own verdict on a child's work\n"
-       "      causes: " (str/join ", " grade-causes) "\n"
+       "  ask --for <child> review ...      a review child grades <child> (its report starts \"VERDICT <grade> <reason>\")\n"
+       grade/help
+       "  ask --why <child>                one run: grade, task, checks, cost, what was kept, likely cause\n"
        "  ask --stats [--detail] [--days N] reports, duration and accept[] results per model\n"
        "  ask --stats --milestones [--days N] time, errors and pains per milestone kind; split of the work\n"
        "  ask --disable|--enable <id>      switch an agent, provider (copilot), provider/model or agent:model off or on\n"
@@ -297,15 +298,12 @@
                              "kit_checks" (:kit-checks kit-res)
                              "kit_bounces" (:kit-bounces kit-res)
                              "kit_result" (:kit-result kit-res)
-                             "work" work)
+                             "work" work
+                             "change" (change/measure! ctx rid))
                       extra-kvs (mapcat (fn [[k v]] (when (some? v) [k v])) extra)
-                      _ (apply spec/log ctx "report" name text (concat checks-kvs extra-kvs))
-                      verdict (re-find #"(?mi)^VERDICT (pass|partial|fail)\b(.*)$" text)]
-                  (when (and verdict (value/present (get env "ASK_REVIEWS")))
-                    (spec/log ctx "grade" (get env "ASK_REVIEWS")
-                              (trim-whitespace (nth verdict 2))
-                              "grade" (str/lower-case (nth verdict 1))
-                              "by" name))
+                      _ (apply spec/log ctx "report" name text (concat checks-kvs extra-kvs))]
+                  (when-let [reviewed (value/present (get env "ASK_REVIEWS"))]
+                    (grade/record-verdict! ctx text reviewed name))
                   (when (not= "1" (get-in own-info ["labels" "keep"]))
                     (close-later ctx (get own-info "address")))
                   (if delivered 0 3))))))))))
@@ -323,6 +321,7 @@
       (drop-packet! ctx outbox "checkin" text)
       (let [packet (state/parse-json! text)
             {:strs [minutes note done total subagent]} (merge packet (todo-progress packet))
+            tokens (usage/normalize (get packet "tokens"))
             counts (mapcat (fn [k] (when (nat-int? (get packet k)) [k (get packet k)])) ["calls" "errors"])
             short-text #(slice-code-points (str %) 0 80)
             {:strs [name address parent labels]} (spawn/terminal ctx (spawn/me ctx))
@@ -345,6 +344,7 @@
                    (concat (when (and (int? done) (int? total)) ["done" done "total" total])
                            ["source" (if (todo-progress packet) "todo" "manual")]
                            (when (value/present phase) ["phase" (short-text phase)])
+                           (when tokens ["tokens" tokens])
                            counts))
             0)
 
@@ -708,6 +708,7 @@
 
 (defn- stats-cli [ctx args]
   (reap-stale-runs ctx)
+  (change/record-fates! ctx)
   (let [filtered (remove #{"--detail"} args)
         args (if (some #{"--detail" "--milestones"} args) filtered (cons "--summary" filtered))]
     (exec-inherit ctx (str (fs/path (:bin-dir ctx) "agent-analytics")) args)))
@@ -719,7 +720,7 @@
   (when (< (count args) minimum) (spec/die doc-text 2)))
 
 (defn- dispatch-cli [ctx flag args]
-  (let [[arg1 arg2] args]
+  (let [[arg1] args]
     (case flag
       "--reply" (do (require-cli-args args 1) (report ctx (str/join " " args)))
       "--report" (report ctx (slurp *in*))
@@ -727,18 +728,13 @@
       "--failure" (failure ctx (slurp *in*))
       "--progress" (do (require-cli-args args 1) (checkin ctx (progress-packet (str/join " " args))))
       "--to" (do (require-cli-args args 2)
-                 (spawn/hc ctx "send" (get (own-child ctx arg1) "address") (str/join " " (next args)))
+                 (let [child (own-child ctx arg1)
+                       message (str/join " " (next args))]
+                   (spawn/hc ctx "send" (get child "address") message)
+                   (grade/log-follow-up! ctx child message))
                  0)
-      "--grade" (do (require-cli-args args 2)
-                    (when-not (#{"pass" "partial" "fail"} arg2)
-                      (spec/die "grade must be pass, partial or fail"))
-                    (let [[flag cause & why] (drop 2 args)
-                          cause (when (= "--cause" flag) cause)]
-                      (when (and (= "--cause" flag) (not (some #{cause} grade-causes)))
-                        (spec/die (str "cause must be one of " (str/join ", " grade-causes))))
-                      (apply spec/log ctx "grade" arg1 (str/join " " (if cause why (drop 2 args)))
-                             "grade" arg2 "by" "orchestrator" (when cause ["cause" cause])))
-                    0)
+      "--grade" (do (require-cli-args args 2) (grade/record! ctx arg1 (next args)))
+      "--why" (do (require-cli-args args 1) (why/run ctx arg1))
       "--stats" (stats-cli ctx args)
       ("--disable" "--enable") (do (require-cli-args args 1)
                                    (when (= flag "--enable") (cooldown/clear! ctx arg1))

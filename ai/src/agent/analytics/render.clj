@@ -6,7 +6,7 @@
             [clojure.string :as str]))
 
 (declare model-columns summary-columns kit-columns model-kit-columns kit-version-columns work-columns
-         pass-text grade-text tokens-text)
+         pass-text grade-text tokens-text kit-line)
 
 (defn fmt-dur [seconds]
   (cond
@@ -132,21 +132,20 @@
 
         (when (seq kits)
           (emit! "")
-          (emit! "Kits:")
-          (emit! (format kit-columns "kit" "runs" "pass" "checks" "bounces"))
+          (emit! "Kits (quality: great/good/ok/poor; old: pass/partial/fail without a word; late: tokens after the first stop):")
+          (emit! (format kit-columns "kit" "version" "runs" "quality" "old" "pass" "checks" "bnc" "fup"
+                         "tokens" "$/run" "$/100ln" "quota/run" "late" "kept"))
           (doseq [k kits]
-            (let [pass (if (some? (get k "pass_pct"))
-                         (format "%.0f%%" (double (get k "pass_pct")))
-                         "-")
-                  checks (if (pos? (get k "checked" 0))
-                           (str (state/value-text (get k "passed")) "/" (state/value-text (get k "checked")))
-                           "-")]
-              (emit! (format kit-columns
-                             (state/value-text (get k "kit"))
-                             (state/value-text (get k "runs"))
-                             pass
-                             checks
-                             (state/value-text (get k "bounces" 0)))))))
+            (emit! (kit-line k "all"))
+            (doseq [row (get k "versions")]
+              (emit! (kit-line row (get row "version"))))
+            (doseq [skill (get k "skills")]
+              (emit! (format "      skill %s: read in %s runs, %s chars"
+                             (get skill "skill")
+                             (if (pos? (get skill "measured" 0))
+                               (str (get skill "read") "/" (get skill "measured"))
+                               "-")
+                             (get skill "chars"))))))
 
         (when (pos? uncredited)
           (emit! "")
@@ -280,9 +279,34 @@
     (state/value-text (long (value/sum (vals avg))))
     "-"))
 
+(defn- kit-line
+  "One row of the kit table; `-` where nothing was recorded."
+  [row version]
+  (let [shown (fn [v pattern] (if (some? v) (format pattern v) "-"))
+        number (fn [k pattern] (shown (some-> (get row k) double) pattern))
+        counts (fn [k words] (if-let [found (get row k)] (str/join "/" (map #(get found % 0) words)) "-"))
+        checked (get row "checked" 0)
+        quota (get row "quota_pct")]
+    (format kit-columns
+            (state/value-text (get row "kit"))
+            (state/value-text version)
+            (state/value-text (get row "runs"))
+            (counts "quality" ["great" "good" "ok" "poor"])
+            (counts "old_grades" ["pass" "partial" "fail"])
+            (number "pass_pct" "%.0f%%")
+            (if (pos? checked) (str (get row "passed") "/" checked) "-")
+            (if (or (pos? checked) (pos? (get row "bounces" 0))) (str (get row "bounces")) "-")
+            (number "followups_per_run" "%.1f")
+            (shown (get row "median_tokens") "%d")
+            (number "cost_per_run" "$%.2f")
+            (number "cost_per_100_lines" "$%.2f")
+            (if (seq quota) (str/join " " (for [[window pct] quota] (str window ":" pct "%"))) "-")
+            (number "after_first_pct" "%.0f%%")
+            (number "kept_pct" "%.0f%%"))))
+
 (def ^:private model-columns "%-10s %-36s %4s %4s %4s %5s %5s %5s %7s %5s %5s %7s %s")
 (def ^:private summary-columns "%-10s %-40s %7s %8s %7s %9s %16s")
-(def ^:private kit-columns "  %-12s %4s %6s %7s %7s")
+(def ^:private kit-columns "  %-10s %-12s %4s %9s %7s %5s %6s %4s %4s %8s %6s %7s %-16s %4s %4s")
 (def ^:private model-kit-columns "%-34s %-8s %4s %8s %8s %8s %7s %6s %5s %8s %7s %4s")
 (def ^:private kit-version-columns "  %-10s %-12s %4s %-16s %7s %6s %6s %7s")
 (def ^:private work-columns "%-34s %4s %5s %5s %8s %6s %6s %7s %5s")

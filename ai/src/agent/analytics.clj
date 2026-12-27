@@ -5,6 +5,7 @@
             [agent.analytics.ranking :as ranking]
             [agent.analytics.render :as render]
             [agent.disabled :as disabled]
+            [agent.grade :as grade]
             [agent.models :as models]
             [agent.proc :as proc]
             [agent.quota :as quota]
@@ -17,7 +18,7 @@
             [clojure.string :as str]
             [flatland.ordered.map :as ordered]))
 
-(declare analyze rank load-events sync-remote parse-float cli-error record-event most-common
+(declare analyze rank load-events sync-remote parse-float cli-error record-event most-common model-pool
          aggregate-runs summarize-models summarize-gates summarize-verifies attributed-burn build-suggestions)
 
 ;; ---------------------------------------------------------------------------
@@ -141,17 +142,23 @@
 (defn analyze
   ([env events] (analyze env events nil))
   ([env events days]
-   (let [{:keys [runs grades gates verifies]}
+   (let [{:keys [runs grades qualities gates verifies]}
          (reduce record-event {:started {} :runs (ordered/ordered-map)
-                               :grades (ordered/ordered-map)
+                               :grades (ordered/ordered-map) :qualities {}
                                :gates [] :verifies []}
                  events)
-         roles (try
-                 (state/parse-json! (slurp (state/join-path (state/module-dir) "agents" "roles.json")))
-                 (catch Exception _ {}))
+         config (fn [file]
+                  (try
+                    (state/parse-json! (slurp (state/join-path (state/module-dir) "agents" file)))
+                    (catch Exception _ {})))
+         runs (reduce-kv (fn [runs name quality]
+                           (if (contains? runs name) (assoc-in runs [name :quality] quality) runs))
+                         runs
+                         qualities)
          kit-analysis (kits/analyze runs grades
                                     (partial models/prices (models/catalog env))
-                                    roles)
+                                    (config "roles.json")
+                                    (config "kits.json"))
          credited (:runs kit-analysis)
          owner (into {} (map (fn [[name run]] [name [(:role run) (:model run)]])) credited)
          grades-credited (into {} (keep (fn [[name run]]
@@ -471,11 +478,15 @@
   "A run never closed stops counting as a quota sharer after this many seconds."
   (* 2 3600))
 
+(defn- model-pool [model]
+  (let [[agent id] (str/split (str model) #":" 2)]
+    (quota/quota-row agent id)))
+
 (defn- mark-shared
   "Flag a starting run and the live runs on its pool: their quota drops overlap."
   [{:keys [started] :as acc} e]
   (let [pool #(or (value/present (get % "pool"))
-                  (apply quota/quota-row (str/split (str (get % "model") ":") #":" 2)))
+                  (model-pool (get % "model")))
         at (get e "at")
         sharers (for [[name start] started
                       :let [since (get start "at")]
@@ -543,6 +554,9 @@
                        :at (get e "at")
                        :kits (kits/event-kits e)
                        :versions (kits/kit-versions e)
+                       :kit-skills (when (map? (get e "kit_skills"))
+                                     (usage/normalize-skills (get e "kit_skills")))
+                       :pool (or (value/present (get e "pool")) (model-pool (get e "model")))
                        :routed (get e "routed")}))
         acc)
 
@@ -557,9 +571,23 @@
         acc)
 
       "grade"
-      (let [grade (get e "grade")]
-        (if (#{"pass" "partial" "fail"} grade)
-          (assoc-in acc [:grades name] grade)
+      (let [grade (get e "grade")
+            quality (get e "quality")]
+        (if (some #{grade} grade/buckets)
+          (cond-> (assoc-in acc [:grades name] grade)
+            (some #{quality} grade/quality-words) (assoc-in [:qualities name] quality)
+            (not (some #{quality} grade/quality-words)) (update :qualities dissoc name))
+          acc))
+
+      "followup"
+      (if (contains? (:runs acc) name)
+        (update-in acc [:runs name :followups] (fnil inc 0))
+        acc)
+
+      "fate"
+      (let [{:strs [kept added]} e]
+        (if (and (contains? (:runs acc) name) (nat-int? kept) (nat-int? added) (<= kept added))
+          (assoc-in acc [:runs name :fate] [kept added])
           acc))
 
       "work"

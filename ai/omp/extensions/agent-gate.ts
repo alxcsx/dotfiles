@@ -1,7 +1,8 @@
 // Send omp tool calls through the shared permission policy (bin/agent-gate).
 // A tool_call handler that throws blocks the call, so failures fail closed.
 // @ts-nocheck
-import { resolve as resolvePath } from "node:path";
+import { homedir } from "node:os";
+import { basename, resolve as resolvePath } from "node:path";
 import { callGate, runJsonCli } from "../../lib/agent-cli.ts";
 
 export default function (pi) {
@@ -71,6 +72,8 @@ function tokensUsed(ctx) {
 // including turns after a bounce. Sent with the stop payload as `work`.
 function trackWork(pi) {
   const stats = { requests: 0, calls: 0, failed: 0, repeated: 0, result_chars: 0, permission_waits: 0, models: {} };
+  const skillsRead = kitSkillReads(process.env.ASK_KIT_SKILLS);
+  if (skillsRead) stats.skills = {};
   const seen = new Set();
   pi.on("before_provider_request", () => { stats.requests++; });
   // The finished message names the model that answered, also after a fallback at the provider.
@@ -80,7 +83,9 @@ function trackWork(pi) {
     const id = message.provider ? `${message.provider}/${message.model}` : message.model;
     stats.models[id] = (stats.models[id] ?? 0) + 1;
   });
-  pi.on("tool_result", (event) => {
+  pi.on("tool_result", (event, ctx) => {
+    for (const id of skillsRead?.(event?.toolName, event?.input, ctx?.cwd) ?? [])
+      stats.skills[id] = (stats.skills[id] ?? 0) + resultChars(event?.content);
     stats.calls++;
     if (event?.isError) stats.failed++;
     const key = `${event?.toolName ?? ""}\u0000${stableStringify(event?.input)}`;
@@ -90,7 +95,38 @@ function trackWork(pi) {
   });
   return {
     permissionWait() { stats.permission_waits++; },
-    snapshot() { return { ...stats, models: { ...stats.models } }; },
+    snapshot() { return { ...stats, models: { ...stats.models }, ...(stats.skills && { skills: { ...stats.skills } }) }; },
+  };
+}
+
+// Which of the run's kit skills (ASK_KIT_SKILLS: {id: {dir, name}}) a tool call reads:
+// a `skill://name/...` URI, or a file below the skill's folder. Undefined without kits,
+// so that "unknown" and "none read" stay apart. Shared with the opencode plugin.
+export function kitSkillReads(index) {
+  let skills;
+  try {
+    skills = Object.entries(JSON.parse(index)).map(([id, { dir, name }]) => ({ id, dir, names: [name, basename(dir)] }));
+  } catch {
+    return undefined;
+  }
+  return (tool, input, cwd) => {
+    if (!input || typeof input !== "object") return [];
+    const shell = /bash|shell|command|eval/i.test(tool);
+    if (!shell && !/read|view|grep|search|skill/i.test(tool)) return [];
+    const texts = Object.entries(input)
+      .filter(([, value]) => typeof value === "string")
+      .map(([key, value]) => {
+        const text = value.replace(/(^|[\s"'=])~\//g, `$1${homedir()}/`);
+        return /path/i.test(key) && !text.includes("://") ? resolvePath(cwd ?? process.cwd(), text) : text;
+      });
+    if (shell && !texts.some(text => /(?:^|[\s;|&(])(?:cat|head|tail|sed|awk|rg|grep|less|bat)\s/.test(text))) return [];
+    return skills
+      .filter(({ dir, names }) => texts.some(text => {
+        if (text.includes(`${dir}/`) || text === dir) return true;
+        const [first, second] = (/skill:\/\/([^\s"'`]+)/.exec(text)?.[1] ?? "").split("/").map(part => part.split(":")[0]);
+        return names.includes(first) || names.includes(`${first}/${second}`);
+      }))
+      .map(skill => skill.id);
   };
 }
 
@@ -190,7 +226,8 @@ function trackMilestones(pi) {
     const state = JSON.stringify(phases);
     if (event.isError || !phases?.length || state === last) return;
     last = state;
-    const packet = { phases, calls, errors };
+    // The session total so far: `ask --why` splits it between the phases.
+    const packet = { phases, calls, errors, tokens: tokensUsed(ctx) };
     calls = errors = 0;
     await send(packet);
   });

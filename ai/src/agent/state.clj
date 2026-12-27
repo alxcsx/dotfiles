@@ -192,9 +192,9 @@
     (let [target (str path)
           parent (fs/parent target)]
       (when parent (fs/create-dirs parent))
-      (with-open [w (io/writer target :append true)]
-        (.write w (json-string entry))
-        (.write w "\n"))
+      ;; One write call, so that lines of concurrent processes never mix.
+      (with-open [out (io/output-stream target :append true)]
+        (.write out (.getBytes (str (json-string entry) "\n") "UTF-8")))
       true)
     (catch Exception _ false)))
 

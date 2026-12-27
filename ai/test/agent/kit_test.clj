@@ -825,3 +825,30 @@
       (is (= 1 (kit/increment-bounce! env rid)))
       (is (= {"count" 1 "first" nil "bounced" []}
              (json/parse-string (slurp path)))))))
+
+(deftest first-stop-tokens-survive-later-bounces
+  (fs/with-temp-dir [root {}]
+    (let [env {"ASK_KIT" "debunk" "ASK_WORKSPACE" (str root) "TMPDIR" (str (fs/create-dirs (fs/path root "tmp")))}
+          rid "first-tokens-run-0123456789"
+          gate (fn [input text]
+                 (kit/gate-report! {:env (assoc env "ASK_TOKENS" (str "{\"input\":" input "}"))} rid text nil))]
+      (with-redefs [kit/evaluate-report (fn [_ _ report]
+                                          (let [open (if (= "clean" report) [] [{:id "refs:a:1" :where "a:1" :message "no"}])]
+                                            {:kits ["debunk"] :open open :passed (- 1 (count open)) :total 1}))]
+        (is (some? (:bounce (gate 100 "dirty"))))
+        (is (some? (:bounce (gate 700 "dirty"))))
+        (is (= {"input" 100} (:first-tokens (kit/bounce-state env rid))))
+        (is (= {"input" 100} (get-in (gate 900 "clean") [:kit-result :first_tokens])))))))
+
+(deftest launches-tell-the-child-where-its-kit-skills-are
+  (fs/with-temp-dir [root {}]
+    (let [skill (fs/path root "skills" "debunk")]
+      (write-text! (fs/path skill "SKILL.md") "---\nname: \"debunking\"\n---\nbody\n")
+      (write-text! (fs/path root "agents" "kits.json")
+                   (json/generate-string {"debunk" {"skills" ["own/debunk" "own/missing"]}}))
+      (let [ctx {:bin-dir (str (fs/create-dirs (fs/path root "bin"))) :env {"HOME" (str root)}}
+            env (:env (kit/launch-additions ctx "claude" (kit/resolve-kit-bundle ctx ["debunk"])))]
+        (is (= {"own/debunk" {"dir" (str skill) "name" "debunking"}}
+               (json/parse-string (get env "ASK_KIT_SKILLS"))))
+        (is (= {"own/debunk" (count (slurp (str (fs/path skill "SKILL.md"))))}
+               (into {} (kit/skill-sizes ctx ["debunk"]))))))))

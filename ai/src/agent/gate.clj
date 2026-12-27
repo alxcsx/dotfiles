@@ -338,7 +338,7 @@
                   "finished")]
       (try
         (let [tokens (usage/of-payload payload)
-              work (get payload "work")
+              work (usage/with-skills env payload (get payload "work"))
               report-env (cond-> env
                            tokens (assoc "ASK_TOKENS" (json/generate-string tokens))
                            (some? work) (assoc "ASK_WORK" (json/generate-string work)))

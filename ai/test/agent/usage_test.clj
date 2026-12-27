@@ -46,3 +46,28 @@
            work)))
   (is (nil? (usage/normalize-work {"requests" -1 "models" {"m" -3}})))
   (is (= {"requests" 2} (usage/work-from-env {"ASK_WORK" "{\"requests\":2}"}))))
+
+(deftest counts-kit-skill-reads-in-transcripts
+  (fs/with-temp-dir [dir {}]
+    (let [env {"HOME" "/home/u" "ASK_KIT_SKILLS" (json/generate-string {"own/a" {"dir" "/home/u/skills/a"}
+                                                                        "own/b" {"dir" "/k/b"}})}
+          call (fn [id tool input] {"type" "tool_use" "id" id "name" tool "input" input})
+          result (fn [id content] {"type" "tool_result" "tool_use_id" id "content" content})
+          claude (transcript! dir "claude.jsonl"
+                              [{"message" {"content" [(call "1" "Read" {"file_path" "/home/u/skills/a/SKILL.md"})
+                                                      (call "2" "Bash" {"command" "cat ~/skills/a/x.md"})
+                                                      (call "3" "Bash" {"command" "ls /k/b/"})
+                                                      (call "4" "Write" {"file_path" "/k/b/SKILL.md"})]}}
+                               {"message" {"content" [(result "1" "12345") (result "2" [{"type" "text" "text" "123"}])
+                                                      (result "3" "1") (result "4" "1")]}}])
+          agy (transcript! dir "agy.jsonl"
+                           [{"type" "PLANNER_RESPONSE" "tool_calls" [{"name" "view_file" "args" {"AbsolutePath" "/k/b/SKILL.md"}}
+                                                                     {"name" "run_command" "args" {"CommandLine" "date"}}]}
+                            {"type" "GENERIC" "content" "1234567"}
+                            {"type" "GENERIC" "content" "now"}])
+          none (transcript! dir "none.jsonl" [{"message" {"content" "hi"}}])]
+      (is (= {"skills" {"own/a" 8}} (usage/with-skills env {"transcript_path" claude} nil)))
+      (is (= {"calls" 1 "skills" {"own/b" 7}} (usage/with-skills env {"transcriptPath" agy} {"calls" 1})))
+      (is (= {"skills" {}} (usage/with-skills env {"transcript_path" none} nil)) "none read")
+      (is (nil? (usage/with-skills env {"transcript_path" "/nonexistent"} nil)) "unknown")
+      (is (nil? (usage/with-skills (dissoc env "ASK_KIT_SKILLS") {"transcript_path" claude} nil))))))

@@ -176,9 +176,11 @@
 (defn normalize-kit-result [value]
   (when (map? value)
     (let [first-pair (normalize-kit-checks (get value "first"))
+          first-tokens (usage/normalize (get value "first_tokens"))
           result (into (array-map)
                        (concat
                         (when (some? first-pair) [["first" first-pair]])
+                        (when first-tokens [["first_tokens" first-tokens]])
                         (for [k ["bounced" "waived" "open" "not_run"]
                               :when (sequential? (get value k))]
                           [k (normalize-kit-ids (get value k))])))]
@@ -470,7 +472,7 @@
   ([env accept-s acceptance tokens kit-checks kit-bounces kit-result work]
    (let [clean (reduce dissoc env ["ASK_OUTBOX" "ASK_ACCEPT" "ASK_ACCEPT_S" "ASK_ACCEPTANCE" "ASK_TOKENS"
                                    "ASK_KIT" "ASK_KIT_DONE" "ASK_KIT_CHECKS" "ASK_KIT_BOUNCES"
-                                   "ASK_KIT_RESULT" "ASK_WORK"])]
+                                   "ASK_KIT_RESULT" "ASK_KIT_SKILLS" "ASK_WORK"])]
      (cond-> (assoc clean "ASK_KIT_DONE" "1")
        (some? accept-s) (assoc "ASK_ACCEPT_S" (str accept-s))
        (some? acceptance) (assoc "ASK_ACCEPTANCE" (encode-compact-json acceptance))

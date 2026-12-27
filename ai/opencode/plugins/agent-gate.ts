@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import { resolve as resolvePath } from "node:path";
 import { callGate, runJsonCli } from "../../lib/agent-cli.ts";
+import { kitSkillReads } from "../../omp/extensions/agent-gate.ts";
 
 export default {
   id: "agent-gate",
@@ -55,10 +56,29 @@ async function reportReply(ctx, { sessionID, background }) {
   const messages = await ctx.session.context({ sessionID });
   const text = lastReply(messages);
   // Without a text the gate reports a plain "finished", so the parent never waits in vain.
-  const result = await callGate("opencode", { ...(text && { last_assistant_message: text }), tokens: tokensUsed(messages) }, "stop");
+  const skills = skillChars(messages, ctx.location.directory);
+  const payload = { ...(text && { last_assistant_message: text }), tokens: tokensUsed(messages), ...(skills && { work: { skills } }) };
+  const result = await callGate("opencode", payload, "stop");
   if (result?.decision === "block" && result.reason) {
     await ctx.session.prompt({ sessionID, text: result.reason });
   }
+}
+
+// Characters read per kit skill; undefined without kits.
+function skillChars(messages, directory) {
+  const reads = kitSkillReads(process.env.ASK_KIT_SKILLS);
+  if (!reads) return undefined;
+  const found = {};
+  for (const message of messages) {
+    if (message.type !== "assistant") continue;
+    for (const part of message.content ?? []) {
+      if (part.type !== "tool") continue;
+      const content = Array.isArray(part.state?.content) ? part.state.content : [];
+      const chars = content.reduce((sum, item) => sum + (item?.text?.length ?? 0), 0);
+      for (const id of reads(part.name, part.state?.input, directory)) found[id] = (found[id] ?? 0) + chars;
+    }
+  }
+  return found;
 }
 
 function tokensUsed(messages) {
