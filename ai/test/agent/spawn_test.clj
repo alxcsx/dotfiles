@@ -183,7 +183,8 @@
         (is (not-any? #(= "--no-skills" %) argv-no-kit)))
 
       (let [bundle (kit/resolve-kit-bundle ctx ["debunk"])
-            omp-argv (#'spawn/child-argv ctx "omp" "openai-codex/sol" "" "task" {} "off" "" {} (:argv (kit/launch-additions ctx "omp" bundle)))
+            omp-argv (#'spawn/child-argv ctx "omp" "openai-codex/sol" "" "task" {} "off" "" {}
+                                         (:argv (kit/launch-additions ctx "omp" bundle)))
             omp-task (:task (kit/launch-additions ctx "omp" bundle))
             claude-task (:task (kit/launch-additions ctx "claude" bundle))]
         (is (some #(= (str "--skill=" skill-a) %) omp-argv))

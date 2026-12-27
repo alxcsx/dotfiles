@@ -39,7 +39,34 @@
    "purple-gradient" "gradient-text" "stock-font" "backdrop-blur" "hover-scale"])
 
 (def ^:private stock-font-re
-  #"(?i)\b(?:Inter|Roboto|Arial|Helvetica Neue|Helvetica|Segoe UI|Poppins|Montserrat|Open Sans|Lato|Nunito|DM Sans|Plus Jakarta Sans|system-ui|-apple-system)\b")
+  (re-pattern (str "(?i)\\b(?:Inter|Roboto|Arial|Helvetica Neue|Helvetica|Segoe UI|Poppins|Montserrat|Open Sans"
+                   "|Lato|Nunito|DM Sans|Plus Jakarta Sans|system-ui|-apple-system)\\b")))
+
+(def ^:private generic-family-re
+  (re-pattern (str "(?i)^(?:sans-serif|serif|monospace|cursive|fantasy|system-ui|-apple-system"
+                   "|BlinkMacSystemFont|ui-sans-serif|ui-serif|ui-monospace)$")))
+
+(def ^:private purple
+  (str "(?:purple|indigo|violet|fuchsia|#7c3aed|#6366f1|#4f46e5|#4338ca|#8b5cf6|#a855f7"
+       "|#c026d3|#d946ef|#9333ea|#6d28d9)"))
+
+(def ^:private purple-re (re-pattern (str "(?i)" purple)))
+
+(def ^:private purple-gradient-re
+  (re-pattern (str "(?i)(?:linear|radial|conic)-gradient\\([^)]*" purple)))
+
+(def ^:private gradient-text-re
+  (re-pattern (str "(?i)background-clip\\s*:\\s*text|bg-clip-text"
+                   "|-webkit-text-fill-color\\s*:\\s*transparent")))
+
+(def ^:private accented-tag-re
+  (re-pattern (str "(?i)<h[1-3][^>]*>[^<]*<(?:span|em|strong)[^>]*"
+                   "(?:accent|highlight|gradient|text-(?:primary|accent|brand|purple|indigo|violet)|color)"
+                   "[^>]*>[^<]+</(?:span|em|strong)>")))
+
+(def ^:private accented-class-re
+  (re-pattern (str "(?i)<h[1-3][^>]*>[^<]*<span[^>]*class=[\"'][^\"']*"
+                   "(?:accent|highlight|gradient|primary|purple|indigo|violet)[^\"']*[\"'][^>]*>[^<]+</span>")))
 
 (def ^:private emoji-re
   #"[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B50}\x{2B55}]")
@@ -49,8 +76,8 @@
 
 (defn- accent-word? [line]
   (boolean
-   (or (re-find #"(?i)<h[1-3][^>]*>[^<]*<(?:span|em|strong)[^>]*(?:accent|highlight|gradient|text-(?:primary|accent|brand|purple|indigo|violet)|color)[^>]*>[^<]+</(?:span|em|strong)>" line)
-       (re-find #"(?i)<h[1-3][^>]*>[^<]*<span[^>]*class=[\"'][^\"']*(?:accent|highlight|gradient|primary|purple|indigo|violet)[^\"']*[\"'][^>]*>[^<]+</span>" line)
+   (or (re-find accented-tag-re line)
+       (re-find accented-class-re line)
        (re-find #"(?i)\b(?:accent|highlight)\w*\s*:\s*[^;]*(?:purple|indigo|violet|#7c3aed|#6366f1|#4f46e5)" line))))
 
 (defn- emoji-icon? [line]
@@ -76,15 +103,15 @@
                                first-family (-> (str/split v #",") first str/trim
                                                 (str/replace #"^[\"']+|[\"']+$" ""))]
                            (or (re-find stock-font-re first-family)
-                               (when (re-find #"(?i)^(?:sans-serif|serif|monospace|cursive|fantasy|system-ui|-apple-system|BlinkMacSystemFont|ui-sans-serif|ui-serif|ui-monospace)$" first-family)
+                               (when (re-find generic-family-re first-family)
                                  first-family))))
                        (when (re-find #"(?i)fonts\.googleapis\.com/css2\?family=" line)
                          (second (re-find #"(?i)family=([^&\"']+)" line)))
                        (when (contains? toks "font-sans")
                          "font-sans"))
-        purple (or (re-find #"(?i)(?:linear|radial|conic)-gradient\([^)]*(?:purple|indigo|violet|fuchsia|#7c3aed|#6366f1|#4f46e5|#4338ca|#8b5cf6|#a855f7|#c026d3|#d946ef|#9333ea|#6d28d9)" line)
-                   (re-find #"(?i)(?:bg-gradient|from-|to-|via-)(?:purple|indigo|violet|fuchsia)" line)
-                   (re-find #"(?i)(?:purple|indigo|violet)[^;\n]*(?:linear|radial)-gradient" line))]
+        purple? (or (re-find purple-gradient-re line)
+                    (re-find #"(?i)(?:bg-gradient|from-|to-|via-)(?:purple|indigo|violet|fuchsia)" line)
+                    (re-find #"(?i)(?:purple|indigo|violet)[^;\n]*(?:linear|radial)-gradient" line))]
     (cond-> []
       (and rounded? shadow?)
       (conj {:kind "rounded-card-grid" :detail "rounded, shadowed card/block"})
@@ -104,10 +131,10 @@
       (emoji-icon? line)
       (conj {:kind "emoji-icon" :detail "emoji used as icon"})
 
-      (boolean purple)
+      (boolean purple?)
       (conj {:kind "purple-gradient" :detail "purple/indigo gradient"})
 
-      (boolean (re-find #"(?i)background-clip\s*:\s*text|bg-clip-text|-webkit-background-clip\s*:\s*text|-webkit-text-fill-color\s*:\s*transparent" line))
+      (boolean (re-find gradient-text-re line))
       (conj {:kind "gradient-text" :detail "gradient text"})
 
       (boolean stock-font)
@@ -157,7 +184,7 @@
              :detail "hover scale"})
 
       (and (re-find #"(?i)(?:linear|radial|conic)-gradient\(|bg-gradient" combined)
-           (re-find #"(?i)(?:purple|indigo|violet|fuchsia|#7c3aed|#6366f1|#4f46e5|#4338ca|#8b5cf6|#a855f7|#c026d3|#d946ef|#9333ea|#6d28d9)" combined))
+           (re-find purple-re combined))
       (conj {:line (or (first-line #"(?i)(?:linear|radial|conic)-gradient\(|bg-gradient")
                        (first-line #"(?i)(?:purple|indigo|violet|fuchsia)"))
              :kind "purple-gradient"
