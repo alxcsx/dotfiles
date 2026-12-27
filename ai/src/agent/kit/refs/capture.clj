@@ -39,9 +39,10 @@
 (def ^:private max-why-chars 500)
 (def ^:private max-by-chars 200)
 
-(declare measure-script classify-source check-robots! capture-page! capture-image!
-         capture-pdf! validate-fonts validate-palette validate-int-list validate-grid
-         validate-sections validate-motion validate-counts finite-number? pattern->regex)
+(declare measure-script declutter-script classify-source validate-source-url
+         check-robots! capture-page! capture-image! capture-pdf! validate-fonts
+         validate-palette validate-int-list validate-grid validate-sections
+         validate-motion validate-counts finite-number? pattern->regex)
 
 (defn derive-density
   "Map visible text elements per viewport to airy, medium, or dense."
@@ -120,12 +121,17 @@
 (defn add!
   "Capture `target` (URL, local HTML, image, or PDF) into the reference library.
   Requires `:by` on new cards. Atomic write: failures leave no folder.
-  Re-adding refreshes captures and measurements while keeping existing by, why and description."
-  [ctx {:keys [target type by why wait]}]
+  Re-adding refreshes captures and measurements while keeping existing by, why,
+  description, source_url (unless replaced), and described density."
+  [ctx {:keys [target type by why wait source]}]
   (when (and (some? type) (not (contains? library/page-types type)))
     (spec/die (str "design ref add: invalid --type '" type "' (expected app, slides, or landing)") 2))
   (let [env (:env ctx)
         src (classify-source ctx target)
+        clean-source-url (when (some? source)
+                           (when (= :url (:kind src))
+                             (spec/die "design ref add: --source cannot be used with a URL target" 2))
+                           (validate-source-url source))
         id (library/make-id (:label src) (:canonical src))
         existing (library/read-card env id)
         clean-by (or (value/present (get existing "by"))
@@ -135,6 +141,7 @@
         page-type (or type (get existing "type") (:default-type src))
         clean-why (or (value/present (get existing "why"))
                       (value/present (library/sanitize-text (or why "") max-why-chars)))
+        source-url (or clean-source-url (value/present (get existing "source_url")))
         refs-root (library/refs-dir env)
         _ (fs/create-dirs refs-root)
         tmp-dir (str (fs/create-temp-dir {:dir refs-root :prefix (str ".tmp-" id "-")}))]
@@ -146,6 +153,7 @@
               :html (capture-page! ctx (:file-url src) page-type tmp-dir false wait)
               :image (capture-image! ctx (:path src) (:magick-format src) tmp-dir)
               :pdf (capture-pdf! ctx (:path src) tmp-dir))
+            final-density (or density (value/present (get existing "density")))
             card (cond-> (state/omap "id" id
                                      "at" (common/now ctx)
                                      "source" (:canonical src)
@@ -155,8 +163,9 @@
                                      "title" (library/sanitize-text (or (value/present title) (:label src))
                                                                     max-title-chars)
                                      "captures" captures)
+                   source-url (assoc "source_url" source-url)
                    clean-why (assoc "why" clean-why)
-                   density (assoc "density" density)
+                   final-density (assoc "density" final-density)
                    measured (assoc "measured" measured)
                    (map? (get existing "description")) (assoc "description" (get existing "description")))]
         (library/commit-dir! env id tmp-dir card))
@@ -171,6 +180,23 @@
   (if-let [res (io/resource "agent/kit/refs/measure.js")]
     (slurp res :encoding "UTF-8")
     (spec/die "design ref add: missing measure.js resource")))
+
+(defn- declutter-script []
+  (if-let [res (io/resource "agent/kit/refs/declutter.js")]
+    (slurp res :encoding "UTF-8")
+    (spec/die "design ref add: missing declutter.js resource")))
+
+(defn- validate-source-url [raw]
+  (let [s (str/trim (if (string? raw) raw ""))]
+    (when-not (re-find #"(?i)^https?://" s)
+      (spec/die (str "design ref add: --source must be an http or https URL (got '" s "')") 2))
+    (let [uri (try (URI. s) (catch Exception _ nil))
+          host (some-> uri .getHost str/lower-case)]
+      (when-not (and uri (value/present host))
+        (spec/die (str "design ref add: invalid --source URL '" s "'") 2))
+      (when (or (.getUserInfo uri) (.getRawUserInfo uri))
+        (spec/die "design ref add: --source URL must not contain user info" 2))
+      s)))
 
 (defn- classify-source [ctx target]
   (when-not (value/present target)
@@ -260,6 +286,7 @@
                                                    {:sandbox? true
                                                     :check-status? true
                                                     :settle (cond wait (* 1000 wait) http? web-settle-ms :else browser/settle-ms)
+                                                    :declutter-js (when http? (declutter-script))
                                                     :measure-js (measure-script)
                                                     :label "design ref add"})]
     (when (and http? (integer? status) (>= status 400))

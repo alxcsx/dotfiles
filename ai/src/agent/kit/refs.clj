@@ -21,10 +21,12 @@
          read-describe-json)
 
 (defn usage []
-  (str "  agent-kit design ref add <url|image|pdf> --by \"<who, year>\" [--type app|slides|landing] [--wait s] [why...]\n"
-       "                                           capture a reference card into the library (--wait: slow intro or loader)\n"
+  (str "  agent-kit design ref add <url|image|pdf> --by \"<who, year>\" [--type app|slides|landing]\n"
+       "                                           [--source <url>] [--wait s] [why...]\n"
+       "                                           capture a reference card (--source: web URL for image/PDF)\n"
        "  agent-kit design ref describe <id> <file.json|->  save visual judgement on a card\n"
        "  agent-kit design ref show <id>           print full reference card and PNG paths\n"
+       "  agent-kit design ref rm <id>             remove a reference card from the library\n"
        "  agent-kit design refs [\"<brief>\"] [--type t] [--density d] [--limit n]\n"
        "                                           search references and build a contact sheet\n"
        "  agent-kit design use <id> [--axes a,b] <what is taken...>\n"
@@ -123,7 +125,7 @@
                  (when likeness-problem [likeness-problem])))))
 
 (defn run-ref
-  "Run `agent-kit design ref <add|describe|show ...>`; returns exit code."
+  "Run `agent-kit design ref <add|describe|show|rm ...>`; returns exit code."
   [ctx args]
   (let [[sub & rest-args] args]
     (case sub
@@ -140,7 +142,8 @@
         (let [raw (read-describe-json ctx src)
               card (library/describe! (:env ctx) id raw)]
           (println reference-header)
-          (println (str "updated " (get card "id") " (" (get card "type") ")"))
+          (println (str "updated " (get card "id") " (" (get card "type")
+                        (when-let [d (get card "density")] (str ", " d)) ")"))
           0))
 
       "show"
@@ -150,6 +153,16 @@
         (let [card (or (library/read-card (:env ctx) id)
                        (spec/die (str "design ref show: unknown ref '" id "'") 2))]
           (print-full-card (:env ctx) card)
+          0))
+
+      "rm"
+      (let [[id & extra] rest-args]
+        (when (or (nil? id) (seq extra))
+          (spec/die "usage: agent-kit design ref rm <id>" 2))
+        (let [card (library/remove! (:env ctx) id)]
+          (println (str "removed " (get card "id")
+                        " (" (get card "type") "): "
+                        (library/sanitize-text (get card "title") 80)))
           0))
 
       ("-h" "--help" nil) (do (println (usage)) 0)
@@ -196,15 +209,16 @@
         (when-not target
           (spec/die (str "usage: agent-kit design ref add <url|image|pdf> "
                          "--by \"<designer, studio or team, and year>\" [--type app|slides|landing] "
-                         "[--wait <seconds>] [why...]") 2))
+                         "[--source <url>] [--wait <seconds>] [why...]") 2))
         (when (and wait (not (and seconds (<= 1 seconds capture/max-wait-s))))
           (spec/die (str "design ref add: --wait must be 1 to " capture/max-wait-s " seconds") 2))
         {:target target
          :type (get opts "type")
          :by (get opts "by")
+         :source (get opts "source")
          :wait seconds
          :why (when (seq why-parts) (str/join " " why-parts))})
-      (let [[_ flag inline] (re-matches #"(?s)--(type|by|wait)(?:=(.*))?" (first rem))
+      (let [[_ flag inline] (re-matches #"(?s)--(type|by|wait|source)(?:=(.*))?" (first rem))
             v (or inline (second rem))]
         (cond
           (nil? flag) (recur (rest rem) opts (conj pos (first rem)))
@@ -321,12 +335,16 @@
   (let [id (get card "id")
         page-type (get card "type")
         density (get card "density")
+        measured? (map? (get card "measured"))
         pngs (library/card-png-paths env card)
-        template (state/json-string
-                  (state/omap "mood" "" "structure" "" "distinctive" "" "tags" [] "type" page-type))]
+        template-map (cond-> (state/omap "mood" "" "structure" "" "distinctive" "" "tags" [] "type" page-type)
+                       (not measured?) (assoc "density" (or density "airy|medium|dense")))
+        template (state/json-string template-map)]
     (println reference-header)
     (println (str "id: " id " (" page-type (when density (str ", " density)) ")"))
     (println (str "source: " (library/sanitize-text (get card "source") 120)))
+    (when-let [su (value/present (library/sanitize-text (get card "source_url") 120))]
+      (println (str "source_url: " su)))
     (when-let [by (value/present (library/sanitize-text (get card "by") 120))]
       (println (str "by: " by)))
     (doseq [p pngs]
@@ -342,6 +360,7 @@
         density (get card "density")
         title (library/sanitize-text (get card "title") 80)
         source (library/sanitize-text (get card "source") 120)
+        source-url (value/present (library/sanitize-text (get card "source_url") 120))
         by (value/present (library/sanitize-text (get card "by") 100))
         why (value/present (library/sanitize-text (get card "why") 100))
         look (format-look card)
@@ -356,6 +375,7 @@
                            tags (conj (str "tags: " tags)))))]
     (println (str "[" id "] (" page-type (when density (str ", " density)) ") " title))
     (println (str "  source: " source))
+    (when source-url (println (str "  source_url: " source-url)))
     (when by (println (str "  by: " by)))
     (when why (println (str "  why: " why)))
     (when look (println (str "  look: " (library/sanitize-text look 110))))
@@ -368,6 +388,8 @@
                 (when-let [d (get card "density")] (str "  density: " d))))
   (println (str "title: " (library/sanitize-text (get card "title") 200)))
   (println (str "source: " (library/sanitize-text (get card "source") 200)))
+  (when-let [su (value/present (library/sanitize-text (get card "source_url") 200))]
+    (println (str "source_url: " su)))
   (when-let [by (value/present (library/sanitize-text (get card "by") 200))]
     (println (str "by: " by)))
   (when-let [why (value/present (library/sanitize-text (get card "why") 500))]

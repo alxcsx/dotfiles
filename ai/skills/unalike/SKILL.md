@@ -28,6 +28,8 @@ Change colour or type only after the hierarchy works.
 Never use AI-built pages as references. Pick work with a known human designer, studio, or product team,
 or that predates 2023; skip AI site-builder output, template/UI-kit demos, and galleries of generated
 pages. When the origin is unclear, leave it out. Always record `--by "<designer, studio or team, year>"`.
+For image or PDF captures, pass `--source <url>` when it came from the web and set `density` in
+`ref describe`; remove bad or duplicate cards with `agent-kit design ref rm <id>`.
 
 - **Dashboards and tools:** what owns the first screen, how status and exceptions stand out, and table
   and control density. Vary identity without making people relearn familiar controls; keep labels, focus

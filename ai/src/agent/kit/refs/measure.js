@@ -1,5 +1,6 @@
 (() => {
   const MAX_ELEMENTS = 1500;
+  const MAX_VISITED = 20000;
   const MAX_FONTS = 12;
   const MAX_SCALE = 16;
   const MAX_PALETTE = 12;
@@ -59,6 +60,59 @@
     return Number.isFinite(n) ? Math.round(n) : null;
   };
 
+  // Hidden subtrees (menus, a hidden cookie banner) must not use up the budget.
+  const collectElements = (root, maxElements) => {
+    const out = [];
+    const visited = new Set();
+    let hasShadow = false;
+    const visit = (el) => {
+      if (!el || out.length >= maxElements || visited.size >= MAX_VISITED || visited.has(el)) return;
+      visited.add(el);
+      if (getComputedStyle(el).display === "none") return;
+      out.push(el);
+      if (out.length >= maxElements) return;
+      if (el.shadowRoot) {
+        hasShadow = true;
+        const kids = el.shadowRoot.children;
+        for (let i = 0; i < kids.length && out.length < maxElements; i++) {
+          visit(kids[i]);
+        }
+        return;
+      }
+      const tag = (el.tagName || "").toLowerCase();
+      if (tag === "slot" && typeof el.assignedElements === "function") {
+        const assigned = el.assignedElements({ flatten: true });
+        if (assigned.length > 0) {
+          for (let i = 0; i < assigned.length && out.length < maxElements; i++) {
+            visit(assigned[i]);
+          }
+          return;
+        }
+      }
+      const kids = el.children;
+      for (let i = 0; i < kids.length && out.length < maxElements; i++) {
+        visit(kids[i]);
+      }
+    };
+    if (root) {
+      if (root.shadowRoot) {
+        hasShadow = true;
+        const kids = root.shadowRoot.children;
+        for (let i = 0; i < kids.length && out.length < maxElements; i++) {
+          visit(kids[i]);
+        }
+      } else {
+        const kids = root.children;
+        for (let i = 0; i < kids.length && out.length < maxElements; i++) {
+          visit(kids[i]);
+        }
+      }
+    }
+    return { elements: out, hasShadow };
+  };
+
+  const { elements: all, hasShadow } = collectElements(document.body, MAX_ELEMENTS);
+
   const hasVisiblePassword = () => {
     const inputs = document.querySelectorAll('input[type="password"]');
     const limit = Math.min(inputs.length, 50);
@@ -68,6 +122,19 @@
       const cs = getComputedStyle(el);
       const rect = el.getBoundingClientRect();
       if (isVisible(el, cs, rect)) return true;
+    }
+    if (hasShadow) {
+      let checked = 0;
+      for (let i = 0; i < all.length && checked < 50; i++) {
+        const el = all[i];
+        if ((el.tagName || "").toLowerCase() !== "input") continue;
+        if ((el.type || "").toLowerCase() !== "password") continue;
+        checked += 1;
+        if (el.disabled || el.hidden) continue;
+        const cs = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        if (isVisible(el, cs, rect)) return true;
+      }
     }
     return false;
   };
@@ -92,7 +159,6 @@
   paletteAreas.set(rootBg, vw * vh);
 
   const bestGrid = { columns: 1, layout: "block", template: "", area: 0 };
-  const all = document.body ? document.body.querySelectorAll("*") : [];
   const visitLimit = Math.min(all.length, MAX_ELEMENTS);
 
   for (let i = 0; i < visitLimit; i++) {
@@ -207,32 +273,85 @@
     .slice(0, MAX_PALETTE)
     .map(([color, a]) => ({ color, share: Math.round((a / totalArea) * 1000) / 1000 }));
 
-  const sectionEls = document.querySelectorAll(
-    "header, nav, main, aside, section, article, footer, [role]"
-  );
+  const SECTION_TAGS = new Set(["header", "nav", "main", "aside", "section", "article", "footer"]);
   const sections = [];
-  const secLim = Math.min(sectionEls.length, 200);
-  for (let i = 0; i < secLim && sections.length < MAX_SECTIONS; i++) {
-    const el = sectionEls[i];
-    const cs = getComputedStyle(el);
-    const rect = el.getBoundingClientRect();
-    if (!isVisible(el, cs, rect)) continue;
-    const role = (el.getAttribute("role") || "").trim().toLowerCase().slice(0, 32);
-    sections.push({
-      tag: (el.tagName || "").toLowerCase().slice(0, 32),
-      role: role || null,
-      x: Math.round(rect.left),
-      y: Math.round(rect.top),
-      w: Math.round(rect.width),
-      h: Math.round(rect.height),
-    });
-  }
+  let tablesCount = 0;
+  let chartsCount = 0;
+  let formsCount = 0;
+  let navsCount = 0;
 
-  const countSel = (sel) => Math.min(document.querySelectorAll(sel).length, 1000);
-  const chartEls = new Set();
-  const chartList = document.querySelectorAll('canvas, svg[role="img"], [data-chart], [class*="chart" i]');
-  for (let i = 0; i < Math.min(chartList.length, 1000); i++) {
-    chartEls.add(chartList[i]);
+  if (hasShadow) {
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      const tag = (el.tagName || "").toLowerCase();
+      if (tag === "script" || tag === "style" || tag === "noscript" || tag === "template") {
+        continue;
+      }
+      const role = (el.getAttribute("role") || "").trim().toLowerCase().slice(0, 32);
+      if (tablesCount < 1000 && (tag === "table" || role === "table" || role === "grid")) {
+        tablesCount += 1;
+      }
+      if (
+        chartsCount < 1000 &&
+        (tag === "canvas" ||
+          (tag === "svg" && role === "img") ||
+          el.hasAttribute("data-chart") ||
+          (typeof el.className === "string" && /chart/i.test(el.className)))
+      ) {
+        chartsCount += 1;
+      }
+      if (formsCount < 1000 && tag === "form") {
+        formsCount += 1;
+      }
+      if (navsCount < 1000 && (tag === "nav" || role === "navigation")) {
+        navsCount += 1;
+      }
+      if (sections.length < MAX_SECTIONS && (SECTION_TAGS.has(tag) || el.hasAttribute("role"))) {
+        const cs = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        if (isVisible(el, cs, rect)) {
+          sections.push({
+            tag: tag.slice(0, 32),
+            role: role || null,
+            x: Math.round(rect.left),
+            y: Math.round(rect.top),
+            w: Math.round(rect.width),
+            h: Math.round(rect.height),
+          });
+        }
+      }
+    }
+  } else {
+    const sectionEls = document.querySelectorAll(
+      "header, nav, main, aside, section, article, footer, [role]"
+    );
+    const secLim = Math.min(sectionEls.length, 2000);
+    for (let i = 0; i < secLim && sections.length < MAX_SECTIONS; i++) {
+      const el = sectionEls[i];
+      const cs = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      if (!isVisible(el, cs, rect)) continue;
+      const role = (el.getAttribute("role") || "").trim().toLowerCase().slice(0, 32);
+      sections.push({
+        tag: (el.tagName || "").toLowerCase().slice(0, 32),
+        role: role || null,
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        w: Math.round(rect.width),
+        h: Math.round(rect.height),
+      });
+    }
+
+    const countSel = (sel) => Math.min(document.querySelectorAll(sel).length, 1000);
+    const chartEls = new Set();
+    const chartList = document.querySelectorAll('canvas, svg[role="img"], [data-chart], [class*="chart" i]');
+    for (let i = 0; i < Math.min(chartList.length, 1000); i++) {
+      chartEls.add(chartList[i]);
+    }
+    tablesCount = countSel('table, [role="table"], [role="grid"]');
+    chartsCount = chartEls.size;
+    formsCount = countSel("form");
+    navsCount = countSel('nav, [role="navigation"]');
   }
 
   const viewports = Math.max(docH / vh, 1);
@@ -257,10 +376,10 @@
       transitions: hasTransitions,
     },
     counts: {
-      tables: countSel('table, [role="table"], [role="grid"]'),
-      charts: chartEls.size,
-      forms: countSel("form"),
-      navs: countSel('nav, [role="navigation"]'),
+      tables: tablesCount,
+      charts: chartsCount,
+      forms: formsCount,
+      navs: navsCount,
     },
     density_score: densityScore,
   };

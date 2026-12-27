@@ -15,7 +15,7 @@
 (def default-limit 6)
 (def max-limit 50)
 
-(def ^:private describe-keys #{"mood" "structure" "distinctive" "tags" "type"})
+(def ^:private describe-keys #{"mood" "structure" "distinctive" "tags" "type" "density"})
 (def ^:private max-field-chars 400)
 (def ^:private max-tags 20)
 (def ^:private max-tag-chars 40)
@@ -29,7 +29,7 @@
    "-limit" "height" "16384"
    "-limit" "time" "30"])
 
-(declare move-dir! card-tokens)
+(declare move-dir! delete-dir-no-follow! card-tokens)
 
 (defn refs-dir [env]
   (state/join-path (common/directory env) "refs"))
@@ -205,7 +205,7 @@
   (let [unknown (remove describe-keys (keys raw))]
     (when (seq unknown)
       (spec/die (str "design ref describe: unknown key(s): " (str/join ", " (sort unknown))
-                     " (allowed: mood, structure, distinctive, tags, type)") 2)))
+                     " (allowed: mood, structure, distinctive, tags, type, density)") 2)))
   (let [check-str (fn [k]
                     (when (contains? raw k)
                       (let [v (get raw k)]
@@ -236,26 +236,51 @@
                       (when-not (contains? page-types v)
                         (spec/die (str "design ref describe: 'type' must be one of: "
                                        (str/join ", " (sort page-types))) 2))
-                      v))]
+                      v))
+        density (when (contains? raw "density")
+                  (let [v (get raw "density")]
+                    (when-not (contains? density-levels v)
+                      (spec/die (str "design ref describe: 'density' must be one of: "
+                                     (str/join ", " (sort density-levels))) 2))
+                    v))]
     {:description (cond-> (state/omap)
                     (some? mood) (assoc "mood" mood)
                     (some? structure) (assoc "structure" structure)
                     (some? distinctive) (assoc "distinctive" distinctive)
                     (some? tags) (assoc "tags" tags))
-     :type page-type}))
+     :type page-type
+     :density density}))
 
 (defn describe!
   "Merge validated judgement into `card.json` of `id` and return the updated card."
   [env id raw]
   (let [card (or (read-card env id)
                  (spec/die (str "design ref describe: unknown ref '" id "'") 2))
-        {:keys [description type]} (validate-description raw)
+        {:keys [description type density]} (validate-description raw)
+        _ (when (and (some? density) (some? (get-in card ["measured" "density_score"])))
+            (spec/die "design ref describe: cannot override measured density" 2))
         existing (let [d (get card "description")] (if (map? d) d (state/omap)))
         merged (merge existing description)
         updated (cond-> (assoc card "description" merged)
-                  (some? type) (assoc "type" type))]
+                  (some? type) (assoc "type" type)
+                  (some? density) (assoc "density" density))]
     (state/write-json! (card-path env id) updated)
     updated))
+
+(defn remove!
+  "Delete the single card folder for `id`, refusing unknown ids and symlinks.
+  Returns the removed card map."
+  [env id]
+  (let [dir (ref-dir env id)
+        p (fs/path dir)]
+    (when (fs/sym-link? p)
+      (spec/die (str "design ref rm: refusing symlink for ref '" id "'") 2))
+    (when-not (fs/directory? p {:nofollow-links true})
+      (spec/die (str "design ref rm: unknown ref '" id "'") 2))
+    (let [card (or (read-card env id)
+                   (spec/die (str "design ref rm: unknown ref '" id "'") 2))]
+      (delete-dir-no-follow! p)
+      card)))
 
 (defn search
   "Rank cards by rarity-weighted word overlap over title, why, description, tags,
@@ -343,6 +368,14 @@
         (if atomic?
           (Files/move (fs/path from) (fs/path to) (into-array CopyOption []))
           (throw e))))))
+
+(defn- delete-dir-no-follow! [root-path]
+  (doseq [entry (fs/list-dir root-path)]
+    (if (and (not (fs/sym-link? entry))
+             (fs/directory? entry {:nofollow-links true}))
+      (delete-dir-no-follow! entry)
+      (fs/delete entry)))
+  (fs/delete root-path))
 
 (defn- card-tokens [card]
   (let [desc (let [d (get card "description")] (if (map? d) d {}))

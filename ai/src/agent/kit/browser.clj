@@ -27,7 +27,7 @@
   Uses Chromium's own sandbox unless `:sandbox? false` is passed explicitly.
   Returns {:status int-or-nil :measured value-or-nil}."
   ([ctx url shots] (browse! ctx url shots {}))
-  ([ctx url shots {:keys [sandbox? check-status? measure-js label settle]
+  ([ctx url shots {:keys [sandbox? check-status? declutter-js measure-js label settle]
                    :or {sandbox? true check-status? false label "design ref add" settle settle-ms}}]
    (let [bin (chromium-bin ctx label)
          profile (str (fs/create-temp-dir {:prefix "agent-kit-chromium-"}))
@@ -70,6 +70,16 @@
                    {:status status :measured nil}
                    (do
                      (Thread/sleep (long settle))
+                     (when (string? declutter-js)
+                       (let [res (call! session label "Runtime.evaluate"
+                                        {"expression" declutter-js
+                                         "returnByValue" true
+                                         "awaitPromise" false
+                                         "timeout" 5000})]
+                         (when-let [ex (get res "exceptionDetails")]
+                           (spec/die (str label ": page declutter failed: "
+                                          (or (get-in ex ["exception" "description"])
+                                              (get ex "text") "error"))))))
                      (let [m (if (and (zero? idx) (string? measure-js))
                                (let [res (call! session label "Runtime.evaluate"
                                                 {"expression" measure-js

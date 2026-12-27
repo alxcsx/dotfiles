@@ -415,6 +415,57 @@
   (str "<!doctype html><html><head><title>Sign in</title></head>"
        "<body><form><input type='password' style='width:200px;height:30px'></form></body></html>"))
 
+(def ^:private cookies-fixture-html
+  (str "<!doctype html><html><head><title>Cookies Fixture</title><style>"
+       "html, body { margin: 0; overflow: hidden; background: #f5f5f0; font-family: Georgia, serif; }"
+       ".top-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #224466; color: #fff; }"
+       "main { padding-top: 64px; height: 2400px; }"
+       "#onetrust-banner-sdk { position: fixed; bottom: 0; left: 0; right: 0; height: 260px; background: #ff0000; }"
+       ".side-bar { position: fixed; top: 60px; right: 0; width: 240px; height: 500px; background: #775511; color: #fff; }"
+       ".pt-notice { position: fixed; top: 80px; left: 40px; width: 420px; height: 180px; background: #00ff00; }"
+       "</style></head><body>"
+       "<div id='onetrust-banner-sdk'><p>We use cookies.</p><button>Accept</button>"
+       (str/join (repeat 1600 "<i></i>")) "</div>" ; alone more than the measurement budget
+       "<div class='top-bar'>Workspace Status</div>"
+       "<header><nav><a href='#'>Home</a></nav></header>"
+       "<main><h1>Clean Content</h1><p>Visible article text.</p></main>"
+       "<div class='side-bar'><p>Projects</p><a href='#p'>Cookie policy</a> <button>Cookie settings</button></div>"
+       "<div class='pt-notice'><p>Usamos cookies para melhorar sua experiência.</p>"
+       "<button>Aceitar todos</button><button>Recusar</button></div>"
+       "<div id='cmp-shadow-host'></div><div id='nested-host'></div>"
+       "<script>"
+       "const host = document.getElementById('cmp-shadow-host');"
+       "const sr = host.attachShadow({mode: 'open'});"
+       "sr.innerHTML = `<div role='dialog' aria-label='Cookie consent' "
+       "style='position:fixed;inset:0;background:#ff00ff;height:300px'>Manage cookies</div>`;"
+       "const nested = document.getElementById('nested-host').attachShadow({mode: 'open'});"
+       "nested.innerHTML = `<div style='position:fixed;inset:0;background:#00ffff;height:300px'><span></span></div>`;"
+       "nested.querySelector('span').attachShadow({mode: 'open'}).innerHTML ="
+       "'<p>We and third parties use cookies.</p><button>Accept</button>';"
+       "</script></body></html>"))
+
+(def ^:private shadow-fixture-html
+  (str "<!doctype html><html><head><title>Shadow DOM Fixture</title><style>"
+       "body { margin: 0; background: #ffffff; }"
+       "</style></head><body>"
+       "<ha-shell><span slot='heading' style=\"font-family:'Trebuchet MS',sans-serif;font-size:20px\">"
+       "Energy Overview</span></ha-shell>"
+       "<closed-widget></closed-widget>"
+       "<script>"
+       "const shell = document.querySelector('ha-shell');"
+       "const s1 = shell.attachShadow({mode: 'open'});"
+       "s1.innerHTML = `<nav style='background:#335577;padding:12px;font-family:Verdana,sans-serif;color:#fff'>"
+       "<slot name='heading'></slot></nav><ha-panel></ha-panel>`;"
+       "const panel = s1.querySelector('ha-panel');"
+       "const s2 = panel.attachShadow({mode: 'open'});"
+       "s2.innerHTML = `<section style='background:#335577;padding:16px;font-family:Verdana,sans-serif'>"
+       "<p>Solar production</p><table><tr><td>4.2 kWh</td></tr></table>"
+       "<canvas width='120' height='60'></canvas></section>`;"
+       "const closed = document.querySelector('closed-widget');"
+       "const sc = closed.attachShadow({mode: 'closed'});"
+       "sc.innerHTML = `<div style='background:#abcdef;font-family:\"Comic Sans MS\";height:100px'>Hidden</div>`;"
+       "</script></body></html>"))
+
 (defn- fixture-server []
   (srv/run-server
    (fn [{:keys [uri]}]
@@ -424,6 +475,8 @@
        "/app" {:status 200 :headers {"Content-Type" "text/html; charset=utf-8"} :body app-fixture-html}
        "/slides" {:status 200 :headers {"Content-Type" "text/html; charset=utf-8"} :body slides-fixture-html}
        "/login" {:status 200 :headers {"Content-Type" "text/html; charset=utf-8"} :body login-fixture-html}
+       "/cookies" {:status 200 :headers {"Content-Type" "text/html; charset=utf-8"} :body cookies-fixture-html}
+       "/shadow" {:status 200 :headers {"Content-Type" "text/html; charset=utf-8"} :body shadow-fixture-html}
        "/private/secret" {:status 200 :headers {"Content-Type" "text/html"} :body "<h1>Secret</h1>"}
        {:status 404 :headers {"Content-Type" "text/html"} :body "<h1>Not found</h1>"}))
    {:ip "127.0.0.1" :port 0 :legacy-return-value? false}))
@@ -479,6 +532,202 @@
         code (binding [*out* w] (f))]
     (reset! out-atom (str w))
     code))
+
+(deftest cookie-banners-hidden-and-shadow-dom-measured
+  (fs/with-temp-dir [root {}]
+    (let [ctx (test-ctx root)
+          server (fixture-server)
+          base-url (str "http://127.0.0.1:" (srv/server-port server))]
+      (try
+        (testing "cookie banners (CMP, Portuguese fixed, shadow-DOM) are hidden, scroll lock undone, fixed bar kept"
+          (let [card (add-local! ctx {:target (str base-url "/cookies")
+                                      :type nil
+                                      :by "Europa Studio, 2023"
+                                      :why "Cookie declutter fixture"})
+                m (get card "measured")
+                colors (set (map #(get % "color") (get m "palette")))
+                fonts (set (map #(get % "family") (get m "fonts")))]
+            (is (not (contains? colors "#ff0000")) "CMP banner (#onetrust-banner-sdk) must be hidden")
+            (is (not (contains? colors "#00ff00")) "Portuguese fixed cookie banner must be hidden")
+            (is (not (contains? colors "#ff00ff")) "Shadow-DOM consent dialog must be hidden")
+            (is (not (contains? colors "#00ffff")) "banner text in a nested shadow root must be read")
+            (is (contains? colors "#775511") "a fixed sidebar that only links to the cookie policy must stay visible")
+            (is (contains? colors "#224466") "ordinary fixed top bar must stay visible")
+            (is (contains? fonts "Georgia") "main page content must stay visible")
+            (is (< (double (get m "density_score")) 4.0)
+                "scroll lock undone so tall page spans multiple viewports")))
+
+        (testing "open shadow roots and slotted content are measured once; closed roots ignored"
+          (let [card (add-local! ctx {:target (str base-url "/shadow")
+                                      :type nil
+                                      :by "Home Assistant Team, 2023"
+                                      :why "Web components fixture"})
+                m (get card "measured")
+                colors (set (map #(get % "color") (get m "palette")))
+                fonts (set (map #(get % "family") (get m "fonts")))]
+            (is (contains? fonts "Verdana") "font inside open shadow root is measured")
+            (is (contains? fonts "Trebuchet MS") "font on slotted light-DOM element is measured")
+            (is (not (contains? fonts "Comic Sans MS")) "closed shadow root is ignored")
+            (is (contains? colors "#335577") "palette inside open shadow root is measured")
+            (is (not (contains? colors "#abcdef")) "closed shadow root palette is ignored")
+            (is (= 3.0 (double (get m "density_score")))
+                "each visible text element (including slotted) is counted exactly once")
+            (is (= "airy" (get card "density")))
+            (is (= 1 (get-in m ["counts" "tables"])))
+            (is (= 1 (get-in m ["counts" "charts"])))
+            (is (= 1 (get-in m ["counts" "navs"])))))
+        (finally
+          (srv/server-stop! server))))))
+
+(deftest source-url-and-density-for-images-and-pdfs
+  (fs/with-temp-dir [root {}]
+    (let [ctx (test-ctx root)
+          env (:env ctx)
+          img (str (fs/path root "dashboard.png"))
+          _ (make-png! ctx img "rectangle 0,0 40,20")
+          p1 (make-png! ctx (fs/path root "d1.png") "rectangle 0,0 20,60")
+          pdf (str (fs/path root "slides.pdf"))
+          _ (spec/run ctx ["magick" p1 pdf])]
+      (testing "--source rejects bad schemes, user info, and URL targets"
+        (doseq [bad ["ftp://example.com/a" "file:///etc/passwd" "javascript:alert(1)" "example.com"
+                     "https://user:pass@example.com/a" "https://user@example.com/a"]]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"--source"
+                                (capture/add! ctx {:target img :by "Team, 2022" :source bad}))))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"URL target"
+                              (capture/add! ctx {:target "https://example.com" :by "Team, 2022"
+                                                 :source "https://other.example"}))))
+
+      (testing "image --source persists, keeps on re-add without flag, replaces when given, and prints"
+        (let [add-out (atom nil)
+              _ (is (= 0 (with-out-str-code
+                           #(design/run-cli ctx root ["ref" "add" img "--by" "Linear, 2022"
+                                                      "--source" "https://linear.app/features" "Clean UI"])
+                           add-out)))
+              card (first (filter #(= (state/resolve-path* img) (get % "source")) (library/list-cards env)))
+              id (get card "id")]
+          (is (= "https://linear.app/features" (get card "source_url")))
+          (is (= (state/resolve-path* img) (get card "source")))
+          (is (str/includes? @add-out "source_url: https://linear.app/features"))
+          (is (str/includes? @add-out "\"density\"") "image add template includes density")
+
+          (testing "describe accepts density for image card, rejects invalid value, and refs --density finds it"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"'density' must be one of"
+                                  (library/describe! env id {"density" "packed"})))
+            (let [updated (library/describe! env id {"mood" "crisp" "density" "dense"})]
+              (is (= "dense" (get updated "density")))
+              (is (= [id] (mapv #(get % "id") (:cards (library/search env {:density "dense"})))))
+              (is (empty? (:cards (library/search env {:density "airy"}))))))
+
+          (testing "re-adding image without --source keeps source_url and described density"
+            (let [refreshed (capture/add! ctx {:target img :by nil :why nil})]
+              (is (= id (get refreshed "id")))
+              (is (= "https://linear.app/features" (get refreshed "source_url")))
+              (is (= "dense" (get refreshed "density")))))
+
+          (testing "re-adding image with new --source replaces source_url"
+            (let [replaced (capture/add! ctx {:target img :by nil :source "https://linear.app/changelog"})]
+              (is (= id (get replaced "id")))
+              (is (= "https://linear.app/changelog" (get replaced "source_url")))))
+
+          (testing "refs summary and ref show print source_url"
+            (let [refs-out (atom nil)
+                  show-out (atom nil)]
+              (is (= 0 (with-out-str-code #(refs/run-refs ctx ["--density" "dense"]) refs-out)))
+              (is (str/includes? @refs-out "source_url: https://linear.app/changelog"))
+              (is (= 0 (with-out-str-code #(refs/run-ref ctx ["show" id]) show-out)))
+              (is (str/includes? @show-out "source_url: https://linear.app/changelog"))
+              (is (str/includes? @show-out "density: dense"))))))
+
+      (testing "PDF add prints density in template and re-add keeps described density"
+        (let [add-out (atom nil)
+              _ (is (= 0 (with-out-str-code
+                           #(design/run-cli ctx root ["ref" "add" pdf "--by" "Studio, 2021"
+                                                      "--source" "https://studio.example/deck"])
+                           add-out)))
+              card (first (filter #(= (state/resolve-path* pdf) (get % "source")) (library/list-cards env)))
+              id (get card "id")]
+          (is (str/includes? @add-out "\"density\""))
+          (library/describe! env id {"density" "airy"})
+          (let [refreshed (capture/add! ctx {:target pdf :by nil})]
+            (is (= "airy" (get refreshed "density")))
+            (is (= "https://studio.example/deck" (get refreshed "source_url"))))))
+
+      (testing "describe rejects density on cards with measured density; old cards without new keys work"
+        (let [old-id "old-card-12345678"
+              measured-id "measured-12345678"]
+          (seed-card! env {:id old-id :at 10 :type "app" :title "Legacy Card" :png img})
+          (let [dir (library/ref-dir env measured-id)]
+            (fs/create-dirs dir)
+            (fs/copy img (fs/path dir "desktop.png") {:replace-existing true})
+            (state/write-json! (fs/path dir "card.json")
+                               (state/omap "id" measured-id "at" 20 "source" "https://m.example"
+                                           "source_kind" "url" "type" "app" "by" "Team, 2021"
+                                           "title" "Measured" "density" "medium"
+                                           "measured" {"density_score" 20.0}
+                                           "captures" {"desktop" "desktop.png"})))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"cannot override measured density"
+                                (library/describe! env measured-id {"density" "airy"})))
+          (let [show-out (atom nil)]
+            (is (= 0 (with-out-str-code #(refs/run-ref ctx ["show" old-id]) show-out)))
+            (is (not (str/includes? @show-out "source_url:")))
+            (is (str/includes? @show-out "Legacy Card"))))))))
+
+(deftest ref-rm-deletes-single-card-refuses-symlinks-and-preserves-old-logs
+  (fs/with-temp-dir [root {}]
+    (let [ctx (test-ctx root)
+          env (:env ctx)
+          png (make-png! ctx (fs/path root "p.png") "rectangle 0,0 30,30")
+          keep-id "keep-card-11111111"
+          drop-id "drop-card-22222222"
+          sym-id "sym-card-33333333"
+          nested-id "nested-44444444"
+          outside-dir (fs/create-dirs (fs/path root "outside-target"))
+          sentinel (fs/path outside-dir "keep-me.txt")]
+      (spit (str sentinel) "important")
+      (seed-card! env {:id keep-id :at 10 :type "app" :title "Keep Me" :png png})
+      (seed-card! env {:id drop-id :at 20 :type "app" :title "Drop Me" :png png})
+
+      (testing "unknown and invalid ids are refused"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unknown ref"
+                              (refs/run-ref ctx ["rm" "no-such-99999999"])))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"invalid ref id"
+                              (refs/run-ref ctx ["rm" "../outside"]))))
+
+      (testing "symlink card folder is refused and outside target is untouched"
+        (fs/create-sym-link (fs/path (library/refs-dir env) sym-id) outside-dir)
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"refusing symlink"
+                              (refs/run-ref ctx ["rm" sym-id])))
+        (is (fs/regular-file? sentinel)))
+
+      (testing "symlink inside a real card folder is not followed out of the store"
+        (seed-card! env {:id nested-id :at 25 :type "app" :title "Nested Link" :png png})
+        (fs/create-sym-link (fs/path (library/ref-dir env nested-id) "escape") outside-dir)
+        (let [out (atom nil)]
+          (is (= 0 (with-out-str-code #(refs/run-ref ctx ["rm" nested-id]) out)))
+          (is (str/includes? @out (str "removed " nested-id)))
+          (is (not (fs/exists? (library/ref-dir env nested-id))))
+          (is (fs/regular-file? sentinel) "symlink target outside store must remain intact")))
+
+      (testing "removing a used ref leaves sibling cards intact and old designs.jsonl entries working"
+        (let [proj (design-project! (fs/path root "proj") "<html><body>page</body></html>")
+              own-png (make-png! ctx (fs/path root "own.png") "rectangle 20,20 50,50")
+              at (proc/now-seconds)]
+          (with-out-str
+            (refs/use! ctx proj {:id drop-id :axes "layout" :text "card rhythm"}))
+          (let [out (atom nil)]
+            (is (= 0 (with-out-str-code #(refs/run-ref ctx ["rm" drop-id]) out)))
+            (is (str/includes? @out (str "removed " drop-id)))
+            (is (str/includes? @out "Drop Me")))
+          (is (nil? (library/read-card env drop-id)))
+          (is (some? (library/read-card env keep-id)))
+          (is (= {:layout drop-id}
+                 (refs/taken-axes (design/read-log env) (str (state/resolve-path* proj)) nil)))
+          (design/append! env {"at" (- at 1.0) "kind" "draw" "id" "d1" "project" (str (state/resolve-path* proj))
+                               "values" {"type" "grotesk sans"}})
+          (design/append! env {"at" (+ at 1.0) "kind" "shot" "id" "s1" "before" false
+                               "project" (str (state/resolve-path* proj))
+                               "desktop" own-png "phone" own-png})
+          (is (= [] (design/check-design ctx {:root (str proj) :changed ["index.html"]}))))))))
 
 (deftest long-decks-are-sampled-from-start-to-end
   (is (= [1 2 3] (capture/sample-pages 3)))
