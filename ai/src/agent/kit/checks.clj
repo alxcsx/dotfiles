@@ -1,6 +1,10 @@
 (ns agent.kit.checks
   "Deterministic kit checks over changed files, added lines and report text."
-  (:require [agent.spec :as spec]
+  (:require [agent.kit.design :as design]
+            [agent.kit.proof :as proof]
+            [agent.kit.support :as support]
+            [agent.kit.tells :as tells]
+            [agent.spec :as spec]
             [agent.text :as text]
             [agent.value :as value]
             [babashka.fs :as fs]
@@ -32,7 +36,10 @@
    "blender" #'check-blender
    "meta" #'check-meta
    "cites" #'check-cites
-   "render" #'check-render})
+   "render" #'check-render
+   "proof" #'proof/check
+   "design" #'design/check
+   "tells" #'tells/check})
 
 (defn parse-waivers
   "Parse `WAIVE <id> <reason>` lines from report text. An empty reason does not count."
@@ -64,7 +71,7 @@
                {:name check-name :status :not-run :why "deadline expired"}
 
                :else
-               (let [check-ctx (assoc ctx :check-timeout left)
+               (let [check-ctx (assoc ctx :check-timeout left :check-deadline deadline)
                      fut (future
                            (try
                              {:ok (check-fn {:root root :changed changed :added added
@@ -84,9 +91,9 @@
                    (if-let [why (:not-run outcome)]
                      {:name check-name :status :not-run :why why}
                      (let [res (:ok outcome)]
-                       (if (and (map? res) (contains? res :skipped))
-                         {:name check-name :status :not-run :why (str (:skipped res))}
-                         (let [probs (vec (if (sequential? res) res []))
+                       (if-not (sequential? res)
+                         {:name check-name :status :not-run :why (str (or (:skipped res) "check gave no result"))}
+                         (let [probs (vec res)
                                waived (vec (keep (fn [p]
                                                    (when-let [r (get waivers (:id p))]
                                                      (assoc p :reason r)))
@@ -109,16 +116,13 @@
 ;; ---------------------------------------------------------------------------
 ;; 1. refs
 
-(def ^:private file-ref-re
-  #"(?:^|[\s(`\"\[,])([A-Za-z0-9_./-]+(?:/[A-Za-z0-9_./-]+|\.[A-Za-z][A-Za-z0-9_+-]*)):(\d+)(?:-(\d+))?(?=$|[\s)`\"\],;.?])")
-
 (defn- check-refs [{:keys [root report]}]
   (let [cleaned (-> (strip-report-meta report)
                     (str/replace #"https?://\S+" " ")
                     (str/replace #"file://\S+" " "))
         seen (atom #{})
         problems (atom [])]
-    (doseq [[_ raw-path start-s end-s] (re-seq file-ref-re cleaned)
+    (doseq [[_ raw-path start-s end-s] (support/file-refs cleaned)
             :let [clean-path (str/replace raw-path #"^\./" "")
                   start (parse-long start-s)
                   end (when end-s (parse-long end-s))
@@ -256,9 +260,9 @@
     (if (empty? ex-files)
       []
       (if-let [mix ((:which-fn ctx) "mix")]
-        (let [res (spec/run ctx (into [mix "format" "--check-formatted"] ex-files)
-                            (cond-> {:dir root :merge-stderr? true}
-                              (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))]
+        (let [res (support/run ctx (into [mix "format" "--check-formatted"] ex-files)
+                               (cond-> {:dir root :merge-stderr? true}
+                                 (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))]
           (if (zero? (:exit res))
             []
             (let [out (:out res)
@@ -428,10 +432,10 @@
       (if-let [blender ((:which-fn ctx) "blender")]
         (vec (keep (fn [rel]
                      (let [abs (str (fs/path root rel))
-                           res (spec/run ctx [blender "--background" "--factory-startup"
-                                              "--python-exit-code" "1" "--python" abs]
-                                         (cond-> {:dir root :merge-stderr? true}
-                                           (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))]
+                           res (support/run ctx [blender "--background" "--factory-startup"
+                                                 "--python-exit-code" "1" "--python" abs]
+                                            (cond-> {:dir root :merge-stderr? true}
+                                              (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))]
                        (when-not (zero? (:exit res))
                          {:id (str "blender:" rel)
                           :where (str rel ":1")
@@ -537,9 +541,9 @@
                           abs (str (fs/path root rel))]]
               (let [check-pdf!
                     (fn [pdf-path]
-                      (let [res (spec/run ctx [pdftotext (str pdf-path) "-"]
-                                          (cond-> {:dir root}
-                                            (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))
+                      (let [res (support/run ctx [pdftotext (str pdf-path) "-"]
+                                             (cond-> {:dir root}
+                                               (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))
                             out (or (:out res) "")]
                         (when (or (not (zero? (:exit res)))
                                   (and (not (str/includes? out "\f")) (str/blank? out)))
@@ -552,12 +556,12 @@
                   (check-pdf! abs)
                   (fs/with-temp-dir [tmp {}]
                     (let [profile (str "file://" (fs/path tmp "profile"))
-                          conv (spec/run ctx [soffice "--headless"
-                                              (str "-env:UserInstallation=" profile)
-                                              "--convert-to" "pdf"
-                                              "--outdir" (str tmp) abs]
-                                         (cond-> {:dir root :merge-stderr? true}
-                                           (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))
+                          conv (support/run ctx [soffice "--headless"
+                                                 (str "-env:UserInstallation=" profile)
+                                                 "--convert-to" "pdf"
+                                                 "--outdir" (str tmp) abs]
+                                            (cond-> {:dir root :merge-stderr? true}
+                                              (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))
                           pdf (first (fs/glob tmp "*.pdf"))]
                       (if (and (zero? (:exit conv)) (some? pdf) (fs/regular-file? pdf))
                         (check-pdf! pdf)
@@ -586,9 +590,7 @@
   (text/split-lines-or-empty (slurp (str path) :encoding "UTF-8")))
 
 (defn- test-file? [rel]
-  (boolean
-   (re-find #"(?i)(?:^|/)(?:test|tests|__tests__|spec|specs)/|(?:_test|\.test|_spec|\.spec)\.[^./]+$|(?:^|/)test_[^/]+$"
-            rel)))
+  (support/test-file? rel))
 
 (defn- extract-defs [ext added-lines]
   (let [pat (case ext
@@ -637,8 +639,8 @@
                      (or (and (= rel def-file) (= ln def-line))
                          (and clj? (= rel def-file)
                               (some? (re-find #"^\s*\(declare\b" text)))))
-        git-res (spec/run ctx ["git" "-C" (str root) "grep" "--untracked" "-n" "-I" "-F" "--" sym]
-                          {:dir root})]
+        git-res (support/run ctx ["git" "-C" (str root) "grep" "--untracked" "-n" "-I" "-F" "--" sym]
+                             {:dir root})]
     (if (contains? #{0 1} (:exit git-res))
       (boolean
        (some (fn [hit]
@@ -783,9 +785,9 @@
       false)))
 
 (defn- run-checker [ctx root {:keys [bin cmd files]}]
-  (let [res (spec/run ctx (cmd bin)
-                      (cond-> {:dir root :merge-stderr? true}
-                        (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))]
+  (let [res (support/run ctx (cmd bin)
+                         (cond-> {:dir root :merge-stderr? true}
+                           (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))]
     (if (zero? (:exit res))
       []
       (checker-problems root files (:out res)))))

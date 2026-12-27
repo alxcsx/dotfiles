@@ -2,6 +2,12 @@
   (:require [agent.ask :as ask]
             [agent.kit :as kit]
             [agent.kit.checks :as checks]
+            [agent.kit.design :as design]
+            [agent.kit.mutate :as mutate]
+            [agent.kit.proof :as proof]
+            [agent.proc :as proc]
+            [agent.sandbox :as sandbox]
+            [agent.spec :as spec]
             [babashka.fs :as fs]
             [babashka.process :as bp]
             [cheshire.core :as json]
@@ -401,3 +407,358 @@
   (let [res (kit/gate-report! {:env {"ASK_KIT" "debunk"} :bin-dir "/nonexistent/bin"} "r" "done" nil)]
     (is (str/starts-with? (:kit-line res) "KIT debunk not run: "))
     (is (nil? (:bounce res)))))
+
+;; ---------------------------------------------------------------------------
+;; part 2: tells, design, proof, mutate
+
+(deftest check-tells-fires-and-stays-silent
+  (fs/with-temp-dir [root {}]
+    (let [lines ["<div class=\"grid rounded-xl shadow-lg\">"
+                 "<p>01</p>"
+                 "<h1>Build <span class=\"text-purple-500\">faster</span></h1>"
+                 "<p class=\"uppercase tracking-widest\">Features</p>"
+                 "<span class=\"icon\">🚀</span>"
+                 "background: linear-gradient(90deg, #6366f1, #a855f7);"
+                 "background-clip: text;"
+                 "font-family: Inter, sans-serif;"
+                 "backdrop-filter: blur(12px);"
+                 ".card:hover { transform: scale(1.05); }"]
+          added {"index.html" (vec (map-indexed (fn [i l] {:line (inc i) :text l}) lines))}
+          r (checks/run-checks (test-ctx root) ["tells"]
+                               {:root (str root) :changed ["index.html"] :added added :report ""})
+          kinds (mapv #(nth (str/split (:id %) #":") 1) (:open r))]
+      (is (= 0 (:passed r)))
+      (is (= ["rounded-card-grid" "number-markers" "accented-headline" "eyebrow" "emoji-icon"
+              "purple-gradient" "gradient-text" "stock-font" "backdrop-blur" "hover-scale"]
+             kinds)
+          "structure first, then colour, font and effects")
+      (is (every? #(re-find #"^(structure|colour|font|effect): " (:message %)) (:open r)))
+      (is (= "tells:rounded-card-grid:index.html:1" (:id (first (:open r)))))
+      (testing "silent on clean markup and non-UI files"
+        (let [clean {"index.html" [{:line 1 :text "<main class=\"layout\"><h1>Inventory</h1><p>Rows sorted by quantity.</p></main>"}]
+                     "src/app.clj" [{:line 1 :text "(def x \"font-family: Inter; background: linear-gradient(#a855f7, #6366f1)\")"}]}]
+          (is (empty? (:open (checks/run-checks (test-ctx root) ["tells"]
+                                                {:root (str root) :changed ["index.html" "src/app.clj"]
+                                                 :added clean :report ""}))))))
+      (testing "multi-line CSS rules are reported at the offending line"
+        (let [css ["<style>"
+                   ".card {"
+                   "  border-radius: 16px;"
+                   "  box-shadow: 0 8px 24px #000;"
+                   "  text-transform: uppercase;"
+                   "  letter-spacing: 0.2em;"
+                   "}"
+                   "</style>"]
+              r2 (checks/run-checks (test-ctx root) ["tells"]
+                                    {:root (str root) :changed ["styles/site.css"]
+                                     :added {"styles/site.css" (vec (map-indexed (fn [i l] {:line (inc i) :text l}) css))}
+                                     :report ""})]
+          (is (= #{"tells:rounded-card-grid:styles/site.css:4"
+                   "tells:eyebrow:styles/site.css:6"}
+                 (set (map :id (:open r2))))))))))
+
+(deftest design-draw-never-repeats-recent-values
+  (let [first-values (into {} (for [[axis [choice & _]] design/axes] [(name axis) choice]))
+        blocked (vec (repeat 6 {"values" first-values}))
+        rng (java.util.Random. 42)]
+    (dotimes [_ 50]
+      (let [v (design/draw-values blocked rng)]
+        (is (= (set (map first design/axes)) (set (keys v))))
+        (doseq [[axis choices] design/axes]
+          (is (not= (first choices) (get v axis))
+              (str axis " excluded from the last 6 entries")))))
+    (testing "only the last 6 entries are excluded"
+      (let [second-values (into {} (for [[axis [_ second & _]] design/axes] [(name axis) second]))
+            entries (vec (concat [{"values" first-values}]
+                                 (repeat 6 {"values" second-values})))
+            v (design/draw-values entries (fn [] 0))]
+        (doseq [[axis choices] design/axes]
+          (is (= (first choices) (get v axis))
+              "the 7th-oldest value may come back")))))
+  (fs/with-temp-dir [root {}]
+    (let [ctx (test-ctx root)
+          _ (with-out-str (design/draw! ctx))
+          second-entry (with-out-str (design/draw! ctx))
+          entries (design/read-log (:env ctx))]
+      (is (= 2 (count entries)))
+      (is (every? #(= "draw" (get % "kind")) entries))
+      (is (= (set (map (fn [[axis _]] (name axis)) design/axes))
+             (set (keys (get (first entries) "values")))))
+      (is (str/includes? second-entry "DESIGN CONSTRAINTS"))
+      (is (not= (get (first entries) "values") (get (second entries) "values"))
+          "consecutive draws exclude each other"))))
+
+(deftest design-shot-takes-desktop-and-phone-pngs
+  (fs/with-temp-dir [root {}]
+    (let [ctx (test-ctx root)
+          _ (fs/write-bytes (fs/path root "index.html")
+                            (.getBytes (str "<meta name=viewport content='width=device-width'>"
+                                            "<style>body{background:#fff}@media(max-width:400px){body{background:#000}}</style>")
+                                       "UTF-8"))
+          result (with-out-str
+                   (design/shot! ctx root {:before false :target "index.html"}))]
+      (is (str/includes? result "desktop: "))
+      (is (str/includes? result "phone: "))
+      (is (str/includes? result "closest: none logged"))
+      (let [entries (design/read-log (:env ctx))
+            shot (first entries)]
+        (is (= "shot" (get shot "kind")))
+        (is (fs/regular-file? (get shot "desktop")))
+        (is (fs/regular-file? (get shot "phone")))
+        (is (every? #(= 255 %) (design/grayscale-grid ctx (get shot "desktop"))))
+        (is (every? zero? (design/grayscale-grid ctx (get shot "phone")))
+            "the page itself is laid out at phone width")))))
+
+(defn- make-png!
+  "Write a non-constant greyscale PNG with magick."
+  [ctx path draw]
+  (let [res (spec/run ctx ["magick" "-size" "64x64" "xc:white" "-fill" "black" "-draw" draw (str path)])]
+    (when-not (zero? (:exit res))
+      (throw (ex-info "magick failed" {:out (:out res) :err (:err res)})))
+    (str path)))
+
+(defn- design-project!
+  "Git project with a modified UI file older than now."
+  [root html]
+  (init-git-repo! root)
+  (write-text! (fs/path root "index.html") "<html><body>base</body></html>")
+  (bp/shell {:dir (str root) :out :discard :err :discard} "git" "add" ".")
+  (bp/shell {:dir (str root) :out :discard :err :discard} "git" "commit" "-m" "init")
+  (write-text! (fs/path root "index.html") html)
+  (fs/set-last-modified-time (fs/path root "index.html")
+                             (java.time.Instant/ofEpochSecond (- (long (proc/now-seconds)) 30)))
+  root)
+
+(defn- add-log-shot!
+  [ctx project desktop phone]
+  (let [at (proc/now-seconds)
+        entry {"at" at "kind" "shot" "id" (str "shot-" (System/nanoTime))
+               "before" false "project" project "desktop" desktop "phone" phone}]
+    (design/append! (:env ctx) entry)
+    entry))
+
+(defn- add-log-draw! [ctx project at]
+  (design/append! (:env ctx) {"at" at "kind" "draw" "id" (str "draw-" (System/nanoTime))
+                              "project" project
+                              "values" {"layout" "asymmetric split" "type" "grotesk sans"
+                                        "colour" "warm paper and ink" "density" "airy"
+                                        "media" "iconographic"}}))
+
+(deftest design-check-fires-and-stays-silent
+  (fs/with-temp-dir [root {}]
+    (let [a-root (fs/create-dirs (fs/path root "a"))
+          b-root (fs/create-dirs (fs/path root "b"))
+          c-root (fs/create-dirs (fs/path root "c"))
+          _ (design-project! a-root "<html><body>clean page</body></html>")
+          _ (design-project! b-root "<html><body>clean page</body></html>")
+          _ (design-project! c-root "<html><body>clean page</body></html>")
+          ctx (test-ctx root)
+          a-png (make-png! ctx (fs/path root "a.png") "rectangle 0,0 31,63")
+          a-png2 (make-png! ctx (fs/path root "a2.png") "rectangle 0,0 31,63")
+          b-png (make-png! ctx (fs/path root "b.png") "rectangle 0,0 63,15")
+          before-png (make-png! ctx (fs/path root "before.png") "rectangle 0,0 63,15")
+          diff-png (make-png! ctx (fs/path root "diff.png") "rectangle 20,20 44,44")]
+      (testing "skips without UI file changes"
+        (is (= {:skipped "no UI files changed"}
+               (design/check-design ctx {:root (str a-root) :changed ["src/app.clj"]}))))
+      (testing "new work needs a fresh shot newer than the last UI edit"
+        (let [res (design/check-design ctx {:root (str a-root) :changed ["index.html"]})]
+          (is (= ["design:shot"] (mapv :id res)))))
+      (testing "new work needs a draw"
+        (add-log-shot! ctx (str a-root) a-png a-png)
+        (let [res (design/check-design ctx {:root (str a-root) :changed ["index.html"]})]
+          (is (= ["design:draw"] (mapv :id res)))))
+      (testing "passing design is added to the log once"
+        (add-log-draw! ctx (str a-root) (- (proc/now-seconds) 5))
+        (is (= [] (design/check-design ctx {:root (str a-root) :changed ["index.html"]})))
+        (let [designs (filter #(= "design" (get % "kind")) (design/read-log (:env ctx)))]
+          (is (= 1 (count designs)))
+          (is (= a-png (get (first designs) "desktop"))))
+        (is (= [] (design/check-design ctx {:root (str a-root) :changed ["index.html"]}))
+            "re-checking the same shot stays silent")
+        (is (= 1 (count (filter #(= "design" (get % "kind")) (design/read-log (:env ctx)))))))
+      (testing "a later edit of the same page may look like its logged version"
+        (add-log-shot! ctx (str a-root) a-png2 a-png2)
+        (is (= [] (design/check-design ctx {:root (str a-root) :changed ["index.html"]}))))
+      (testing "different project with the same look is over the likeness limit"
+        (add-log-draw! ctx (str b-root) (- (proc/now-seconds) 5))
+        (add-log-shot! ctx (str b-root) a-png2 a-png2)
+        (let [res (design/check-design ctx {:root (str b-root) :changed ["index.html"]})]
+          (is (= ["design:likeness"] (mapv :id res)))))
+      (testing "a page with a different structure passes"
+        (add-log-draw! ctx (str c-root) (- (proc/now-seconds) 5))
+        (add-log-shot! ctx (str c-root) b-png b-png)
+        (is (= [] (design/check-design ctx {:root (str c-root) :changed ["index.html"]}))))
+      (testing "redesign needs fewer tells and a different before shot"
+        (let [r-root (fs/create-dirs (fs/path root "r"))
+              _ (design-project! r-root "<html><body>clean page</body></html>")
+              at (proc/now-seconds)]
+          (design/append! (:env ctx)
+                          {"at" (- at 10) "kind" "shot" "id" "before-1" "before" true
+                           "project" (str r-root) "desktop" before-png "phone" before-png
+                           "tells" 1})
+          (add-log-shot! ctx (str r-root) before-png before-png)
+          (let [res (design/check-design ctx {:root (str r-root) :changed ["index.html"]})]
+            (is (contains? (set (map :id res)) "design:before-likeness")))
+          (write-text! (fs/path r-root "index.html")
+                       "<style>.x{background:linear-gradient(90deg,#6366f1,#a855f7)}</style>")
+          (fs/set-last-modified-time (fs/path r-root "index.html")
+                                     (java.time.Instant/ofEpochSecond (- (long (proc/now-seconds)) 20)))
+          (add-log-shot! ctx (str r-root) diff-png diff-png)
+          (let [res (design/check-design ctx {:root (str r-root) :changed ["index.html"]})]
+            (is (contains? (set (map :id res)) "design:tells")))
+          (write-text! (fs/path r-root "index.html") "<html><body>clean page</body></html>")
+          (fs/set-last-modified-time (fs/path r-root "index.html")
+                                     (java.time.Instant/ofEpochSecond (- (long (proc/now-seconds)) 20)))
+          (add-log-shot! ctx (str r-root) diff-png diff-png)
+          (let [res (design/check-design ctx {:root (str r-root) :changed ["index.html"]})]
+            (is (empty? res) (str res))))))))
+
+(defn- commit-all! [root]
+  (bp/shell {:dir (str root) :out :discard :err :discard} "git" "add" ".")
+  (bp/shell {:dir (str root) :out :discard :err :discard} "git" "commit" "-m" "init"))
+
+(deftest check-proof-fires-and-stays-silent
+  (fs/with-temp-dir [root {}]
+    (let [repo (fs/create-dirs (fs/path root "repo"))
+          _ (init-git-repo! repo)
+          _ (write-text! (fs/path repo "src/calc.clj") "(ns calc)\n(defn add [a b] (+ a b))\n")
+          _ (commit-all! repo)]
+      (write-text! (fs/path repo "src/calc.clj") "(ns calc)\n(defn add [a b] (+ a b 1))\n")
+      (let [ctx (assoc (test-ctx root) :env (assoc (:env (test-ctx root)) "XDG_CACHE_HOME" (str (fs/path root "cache")))
+                       :check-timeout 120)
+            accept "test ! -d .git && bb -cp src -e '(require (quote calc)) (assert (= 6 (calc/add 2 3)))'"]
+        (testing "passes when accept[] fails after restoring non-test files"
+          (is (= [] (proof/check-proof (assoc ctx :proof-accept [accept])
+                                       {:root (str repo) :changed ["src/calc.clj"]})))
+          (is (empty? (fs/list-dir (fs/path root "cache" "agent-kits")))
+              "the proof copy is removed"))
+        (testing "fires when the tests still pass after restoring the base"
+          (let [res (proof/check-proof
+                     (assoc ctx :proof-accept
+                            ["test ! -d .git && bb -cp src -e '(require (quote calc)) (assert (= 0 (* 0 (calc/add 2 3))))'"])
+                     {:root (str repo) :changed ["src/calc.clj"]})]
+            (is (= ["proof:tests"] (map :id res)))
+            (is (str/includes? (:message (first res)) "prove nothing")))
+          (is (= ["proof:tests"]
+                 (map :id (:open (checks/run-checks
+                                  (assoc ctx :proof-accept ["true"]) ["proof"]
+                                  {:root (str repo) :changed ["src/calc.clj"] :added {} :report ""}))))
+              "the runner reports it as open, not passed"))
+        (testing "not run when accept[] fails in the copy"
+          (let [res (proof/check-proof (assoc ctx :proof-accept ["exit 1"])
+                                       {:root (str repo) :changed ["src/calc.clj"]})]
+            (is (str/includes? (:skipped res) "does not pass"))))
+        (testing "tests-only changes need a recorded mutate run of 60% or more"
+          (let [args {:root (str repo) :changed ["test/calc_test.clj"]}]
+            (is (str/includes? (:message (first (proof/check-proof ctx args))) "mutate"))
+            (proof/record-mutation! ctx (str repo) "src/calc.clj" {:killed 3 :total 5 :survivors []})
+            (is (= [] (proof/check-proof ctx args)))
+            (is (seq (proof/check-proof (assoc-in ctx [:env "ASK_RUN_ID"] "other-run") args))
+                "a run recorded by another child does not count")
+            (proof/record-mutation! ctx (str repo) "src/calc.clj" {:killed 2 :total 5 :survivors []})
+            (is (str/includes? (:message (first (proof/check-proof ctx args))) "2/5"))))))))
+
+(deftest mutate-flips-tokens-and-leaves-the-tree-untouched
+  (testing "token categories: operator, comparison, boolean, boundary, return"
+    (let [clj (set (map #(str (:old %) "->" (:new %))
+                        (mutate/candidates-in-line 1 "(defn f [x] (and (>= x 0) true))" "clj")))
+          js (set (map #(str (:old %) "->" (:new %))
+                       (mutate/candidates-in-line 1 "if (a === b && flag) return 1;" "js")))]
+      (is (contains? clj "and->or"))
+      (is (contains? clj ">=->>"))
+      (is (contains? clj "0->1"))
+      (is (contains? clj "true->false"))
+      (is (contains? js "===->!=="))
+      (is (contains? js "&&->||"))
+      (is (contains? js "return->return null"))
+      (is (contains? js "1->0"))))
+  (testing "strings, docstrings, comments, arrows and generics are not mutated"
+    (let [olds (fn [rel content] (map (juxt :line :old) (mutate/mutation-candidates rel content)))]
+      (is (= [[4 "+"]] (olds "a.clj" "(defn f\n  \"one and 1\n  or true\"\n  [x] (+ 'x \\\" x)) ; and 1")))
+      (is (= [[2 "<"]] (olds "a.ts" "const f = (a: Array<T>) => a; /* 1\n 1 */ a < b; i++ // 0")))
+      (is (= [[3 "+"]] (olds "a.py" "\"\"\"doc 1\nTrue\"\"\"\na + b # 0")))))
+  (testing "at most 20 mutants, spread over the file"
+    (let [content (str/join "\n" (repeat 40 "(+ x 1)"))
+          cands (mutate/mutation-candidates "src/x.clj" content)
+          picked (mutate/spread cands 20)]
+      (is (> (count cands) 20))
+      (is (= 20 (count picked)))
+      (is (= (first cands) (first picked)))
+      (is (= (last cands) (last picked)))))
+  (fs/with-temp-dir [root {}]
+    (let [repo (fs/create-dirs (fs/path root "repo"))
+          _ (init-git-repo! repo)
+          source "(ns calc)\n(defn add [a b] (+ a b))\n"
+          _ (write-text! (fs/path repo "src/calc.clj") source)
+          _ (commit-all! repo)
+          ctx (assoc (test-ctx root)
+                     :cwd (str repo)
+                     :env (assoc (:env (test-ctx root)) "XDG_CACHE_HOME" (str (fs/path root "cache")))
+                     :mutate-timeout 60)
+          src-file (fs/path repo "src/calc.clj")]
+      (testing "killed mutant and recorded run"
+        (let [res (mutate/run-mutate ctx "src/calc.clj" "grep -q '(+ a b)' src/calc.clj")]
+          (is (= 0 (:exit res)))
+          (is (= 1 (:killed res)))
+          (is (= 1 (:total res)))
+          (is (= source (slurp (str src-file))))
+          (is (empty? (fs/list-dir (fs/path root "cache" "agent-kits")))
+              "the mutation copy is removed")
+          (let [recorded (proof/mutation-run ctx (str repo) "src/calc.clj")]
+            (is (= 1 (get recorded "killed")))
+            (is (= 1 (get recorded "total"))))))
+      (testing "survivors are printed as file:line and the real tree stays untouched"
+        (let [out (java.io.StringWriter.)
+              res (binding [*out* out]
+                    (mutate/run-mutate ctx "src/calc.clj" "true"))]
+          (is (= 0 (:killed res)))
+          (is (= 1 (:total res)))
+          (is (str/includes? (str out) "src/calc.clj:2: + -> -"))
+          (is (= source (slurp (str src-file))))
+          (is (empty? (fs/list-dir (fs/path root "cache" "agent-kits")))))))))
+
+(deftest ui-kit-wires-unalike-and-design-checks
+  (let [cwd (System/getProperty "user.dir")
+        kits-path (first (filter fs/regular-file?
+                                 [(fs/path cwd "ai/agents/kits.json")
+                                  (fs/path cwd "agents/kits.json")
+                                  (fs/path cwd "../ai/agents/kits.json")]))
+        kits (json/parse-string (slurp (str kits-path)))
+        skill-path (fs/path (fs/parent (fs/parent kits-path)) "skills" "unalike" "SKILL.md")]
+    (is (some #{"own/unalike"} (get-in kits ["ui" "skills"])))
+    (is (= ["design" "tells"] (get-in kits ["ui" "checks"])))
+    (is (some #{"proof"} (get-in kits ["testing" "checks"])))
+    (is (fs/regular-file? skill-path))
+    (let [skill (slurp (str skill-path))]
+      (is (< (count (str/split-lines skill)) 60))
+      (is (str/includes? skill "agent-kit design draw"))
+      (is (str/includes? skill "agent-kit design shot --before"))
+      (is (str/includes? skill "agent-kit check")))))
+
+(deftest design-polarity-and-launch-additions
+  (fs/with-temp-dir [root {}]
+    (let [ctx (test-ctx root)
+          a (make-png! ctx (fs/path root "a.png") "rectangle 0,0 31,63")
+          b (str (fs/path root "inv.png"))
+          _ (spec/run ctx ["magick" "-size" "64x64" "xc:black" "-fill" "white"
+                           "-draw" "rectangle 0,0 31,63" b])
+          ga (design/grayscale-grid ctx a)
+          gb (design/grayscale-grid ctx b)]
+      (is (< (design/correlation ga gb) -0.99))
+      (is (> (design/similarity ctx a b) 0.99)
+          "either polarity counts as looking alike"))
+    (let [ctx (test-ctx root)
+          dir (design/directory (:env ctx))]
+      (is (not (fs/exists? dir)))
+      (let [add (kit/launch-additions ctx "claude"
+                                      {:kits ["ui"] :paths ["/skills/unalike"]
+                                       :briefs [["ui" "Use unalike."]]
+                                       :design? true})]
+        (is (fs/directory? dir) "spawn creates the shared design log directory for the ui kit")
+        (is (= {"ASK_KIT" "ui"} (:env add)))
+        (is (nil? (:argv add)))
+        (is (str/includes? (:task add) "Kit (ui):\nUse unalike."))
+        (is (str/includes? (:task add) "- /skills/unalike/SKILL.md")))
+      (is (some #(= dir (str %)) (sandbox/writable-paths (:env ctx)))
+          "the sandbox may write to the shared design log"))))

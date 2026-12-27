@@ -167,13 +167,13 @@
                        (value/round (- (spec/mono-now ctx) t0) 1))
             stripped (trim-whitespace text)
             rid (trusted-run-id ctx nil true)
-            kit-res (kit/gate-report! ctx rid stripped acceptance)]
+            kit-res (kit/finalize-report ctx rid stripped acceptance
+                                         (str accept-out (if (empty? stripped) "finished" stripped)))]
         (if (:bounce kit-res)
           (do
             (println (:bounce kit-res))
             5)
-          (let [body (if (empty? stripped) "finished" stripped)
-                text (kit/insert-line (str accept-out body) (:kit-line kit-res))
+          (let [text (:text kit-res)
                 tokens (usage/from-env env)
                 payload (cond-> (state/omap "text" text)
                           tokens (assoc "tokens" tokens)
@@ -225,14 +225,14 @@
                   labels (or (get own-info "labels") {})
                   rid (trusted-run-id ctx labels true)
                   stripped (trim-whitespace text)
-                  kit-res (kit/gate-report! ctx rid stripped acceptance)]
+                  body (verify/without-sibling-edits
+                        ctx name (str accept-out (if (empty? stripped) "finished" stripped)))
+                  kit-res (kit/finalize-report ctx rid stripped acceptance body)]
               (if (:bounce kit-res)
                 (do
                   (println (:bounce kit-res))
                   5)
-                (let [text (verify/without-sibling-edits
-                            ctx name (str accept-out (if (empty? stripped) "finished" stripped)))
-                      text (kit/insert-line text (:kit-line kit-res))
+                (let [text (:text kit-res)
                       found (re-find #"^CHECKS (\d+)/(\d+)" text)
                       checks-kvs (if found
                                    ["checks" [(parse-long (nth found 1))

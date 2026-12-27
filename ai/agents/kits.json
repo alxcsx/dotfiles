@@ -18,21 +18,22 @@
     "checks": ["refs", "unused", "deps", "compile"]
   },
   "ui": {
-    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nDesign with deliberate visual hierarchy, typography, and layout tailored to the brief rather than generic defaults.\nChecks that will run when you stop: none.",
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nDesign with deliberate visual hierarchy, typography, and layout tailored to the brief rather than generic defaults.\nUse `agent-kit design draw` before building new work and `agent-kit design shot` before checking.\nChecks that will run when you stop: design (fresh screenshot, likeness limit, before/after redesign, draw), tells (generic AI-look patterns in added lines).\nRun `agent-kit check` before finishing, or justify any exception with `WAIVE <id> <reason>`.",
     "skills": [
-      "anthropics/skills/skills/frontend-design"
+      "anthropics/skills/skills/frontend-design",
+      "own/unalike"
     ],
-    "checks": []
+    "checks": ["design", "tells"]
   },
   "testing": {
-    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nPrioritize high-risk behavior and real boundaries; every new test must fail when the behavior under test breaks.\nChecks that will run when you stop: test-lint (missing assertions, always-true assertions, sleeps, .only/skip).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nPrioritize high-risk behavior and real boundaries; every new test must fail when the behavior under test breaks.\nChecks that will run when you stop: test-lint (missing assertions, always-true assertions, sleeps, .only/skip), proof (accept[] must fail when non-test changes are reverted; tests-only changes need a recorded `agent-kit mutate` run with 60% or more killed).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
     "skills": [
       "petrkindlmann/qa-skills/skills/unit-testing",
       "trailofbits/skills/plugins/property-based-testing/skills/property-based-testing",
       "petrkindlmann/qa-skills/skills/ai-qa-review",
       "own/test-value"
     ],
-    "checks": ["test-lint"]
+    "checks": ["test-lint", "proof"]
   },
   "unity": {
     "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nNever run Unity skill installers or skill sync commands.\nChecks that will run when you stop: meta (missing .meta, orphan .meta, duplicate guids under Assets/).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",

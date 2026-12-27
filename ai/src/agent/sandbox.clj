@@ -58,7 +58,8 @@
    (state/claude-config-dir env)
    (pjoin (state/home env) ".claude")
    (pjoin (state/home env) ".gemini")
-   (pjoin (state/home env) ".cache")])
+   (pjoin (state/home env) ".cache")
+   (pjoin (state/data-home env) "agent-designs")])
 
 (defn protected-paths [env bin]
   [(pjoin (state/home env) ".omp/agent/extensions")

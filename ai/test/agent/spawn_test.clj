@@ -105,7 +105,7 @@
                :which-fn (fn [cmd] (str "/bin/" cmd))}
           big-spec {"goal" "g" "files" ["a" "b"]}
           route (fn [target] (first (#'spawn/route-task ctx target [] big-spec {"local" {} "free" {}})))
-          argv (fn [model] (#'spawn/child-argv ctx "omp" model "" "task" {} "off" "" {}))]
+          argv (fn [model] (#'spawn/child-argv ctx "omp" model "" "task" {} "off" "" {} []))]
       (write-text! (fs/path root "agents" "roles.json")
                    (json/generate-string {"local" {"agents" ["opencode:opencode/x-free" "omp:opencode-go/flash"
                                                              "omp:llamacpp/local-fast"]}}))
@@ -178,14 +178,14 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unknown kit 'nope'.*debunk.*writer"
                             (kit/resolve-kits ctx "nope" nil nil)))
 
-      (let [argv-no-kit (#'spawn/child-argv ctx "omp" "openai-codex/sol" "" "task" {} "off" "" {})]
+      (let [argv-no-kit (#'spawn/child-argv ctx "omp" "openai-codex/sol" "" "task" {} "off" "" {} [])]
         (is (not-any? #(str/starts-with? % "--skill") argv-no-kit))
         (is (not-any? #(= "--no-skills" %) argv-no-kit)))
 
       (let [bundle (kit/resolve-kit-bundle ctx ["debunk"])
-            omp-argv (#'spawn/child-argv ctx "omp" "openai-codex/sol" "" "task" {} "off" "" {} (:paths bundle))
-            omp-task (#'spawn/child-task "task" "" "" "omp" bundle)
-            claude-task (#'spawn/child-task "task" "" "" "claude" bundle)]
+            omp-argv (#'spawn/child-argv ctx "omp" "openai-codex/sol" "" "task" {} "off" "" {} (:argv (kit/launch-additions ctx "omp" bundle)))
+            omp-task (:task (kit/launch-additions ctx "omp" bundle))
+            claude-task (:task (kit/launch-additions ctx "claude" bundle))]
         (is (some #(= (str "--skill=" skill-a) %) omp-argv))
         (is (not-any? #(= "--no-skills" %) omp-argv))
         (is (str/includes? omp-task "Debunk brief."))

@@ -1,6 +1,9 @@
 (ns agent.kit
   "Agent kits: skill sync, spawn resolution, diff base and deterministic stop checks."
   (:require [agent.kit.checks :as checks]
+            [agent.kit.design :as design]
+            [agent.kit.mutate :as mutate]
+            [agent.kit.support :as support]
             [agent.proc :as proc]
             [agent.spec :as spec]
             [agent.state :as state]
@@ -87,7 +90,31 @@
      :paths (vec (keep #(when (:exists? %) (:path %)) resolved))
      :missing (vec (keep #(when-not (:exists? %) (:id %)) resolved))
      :briefs briefs
-     :checks check-names}))
+     :checks check-names
+     :design? (boolean (some #(= "design" %) check-names))}))
+
+(defn task-additions
+  "Briefs and skill paths appended to the child's task text."
+  [agent {:keys [briefs paths]}]
+  (cond-> ""
+    (seq briefs)
+    (str "\n\n" (str/join "\n\n" (map (fn [[k brief]] (str "Kit (" k "):\n" brief)) briefs)))
+
+    (and (not= agent "omp") (seq paths))
+    (str "\n\nKit skills (read SKILL.md in each):\n"
+         (str/join "\n" (map #(str "- " % "/SKILL.md") paths)))))
+
+(defn launch-additions
+  "Everything a kit adds to a launch: task text, agent argv items and env.
+  Creates the shared design log directory for kits with the design check."
+  [ctx agent kit-bundle]
+  (when (:design? kit-bundle)
+    (fs/create-dirs (design/directory (:env ctx))))
+  {:task (task-additions agent kit-bundle)
+   :argv (when (= agent "omp")
+           (mapv #(str "--skill=" %) (:paths kit-bundle)))
+   :env (when (seq (:kits kit-bundle))
+          {"ASK_KIT" (str/join "," (:kits kit-bundle))})})
 
 (defn capture-diff-base
   "Snapshot the repo base commit (`git stash create`, else HEAD) and untracked file digests."
@@ -114,11 +141,7 @@
 (defn load-diff-base
   "Read the recorded diff base from launch-path for ASK_RUN_ID, or nil without a run id."
   [ctx]
-  (let [rid (get-in ctx [:env "ASK_RUN_ID"])]
-    (when (state/valid-run-id? rid)
-      (let [launch (state/read-json (state/launch-path (:env ctx) rid))]
-        (when (map? (get launch "diff_base"))
-          (get launch "diff_base"))))))
+  (support/load-diff-base ctx))
 
 (defn diff-changes
   "Compute {:changed [...] :added {rel [{:line n :text s}...]}} relative to diff-base (or HEAD)."
@@ -176,6 +199,11 @@
     (spit p (str next-n))
     next-n))
 
+(defn- proof-accept [env]
+  (let [parsed (state/parse-json (get env "ASK_ACCEPT"))]
+    (when (sequential? parsed)
+      (vec parsed))))
+
 (defn evaluate-report
   "Run checks for `kit-names` against the current project diff and report text."
   [ctx kit-names report-text]
@@ -184,7 +212,10 @@
         root (or (value/present (get-in ctx [:env "ASK_WORKSPACE"])) (spec/project-root ctx))
         diff-base (load-diff-base ctx)
         {:keys [changed added]} (diff-changes ctx root diff-base)
-        result (checks/run-checks ctx checks {:root root :changed changed :added added :report report-text})]
+        accept (proof-accept (:env ctx))
+        run-ctx (cond-> ctx
+                  (seq accept) (assoc :proof-accept accept))
+        result (checks/run-checks run-ctx checks {:root root :changed changed :added added :report report-text})]
     (assoc result :kits kits)))
 
 (defn format-problems
@@ -244,6 +275,15 @@
     (let [[headers body] (split-with #(re-find #"^(?:CHECKS |SCOPE|SIBLING )" %) (text/split-lines-or-empty report))]
       (str/join "\n" (concat headers [kit-line] body)))))
 
+(defn finalize-report
+  "Decide whether the report bounces; otherwise return the report text with the KIT
+  line inserted (and the counters that go into the journal)."
+  [ctx run-id report-text acceptance body]
+  (let [res (gate-report! ctx run-id report-text acceptance)]
+    (if (:bounce res)
+      res
+      (assoc res :text (insert-line body (:kit-line res))))))
+
 (defn list-kits [ctx]
   (let [data (kits-data ctx)]
     (doseq [k (sort (keys data))]
@@ -294,6 +334,8 @@
       "list" (list-kits ctx)
       "sync" (sync-kits! ctx)
       "check" (check-cli ctx rest-args)
+      "mutate" (mutate/run-cli ctx rest-args)
+      "design" (design/run-cli ctx (spec/project-root ctx) rest-args)
       ("-h" "--help" nil) (do (println usage) 0)
       (spec/die (str "unknown command '" cmd "'\n" usage) 2))))
 
@@ -302,6 +344,7 @@
         ctx {:env env
              :bin-dir (or (not-empty (get env "AGENT_BB_BIN_DIR")) (state/tool-bin-dir))
              :cwd (System/getProperty "user.dir")
+             :now-fn (fn [] (proc/now-seconds))
              :mono-fn (fn [] (/ (double (System/nanoTime)) 1e9))
              :which-fn (fn [cmd] (proc/which-in env cmd))
              :kit-check-seconds check-seconds}]
@@ -324,7 +367,9 @@
   (str "Manage and check agent kits.\n\n"
        "  agent-kit list            list kits, skills and checks from ai/agents/kits.json\n"
        "  agent-kit sync            sparse shallow clone upstream skills into <data home>/agent-kits\n"
-       "  agent-kit check [kit...]  run kit checks against current changes (uses ASK_KIT if omitted)"))
+       "  agent-kit check [kit...]  run kit checks against current changes (uses ASK_KIT if omitted)\n"
+       (mutate/usage) "\n"
+       (design/usage)))
 
 (defn- accept-failed? [{:strs [passed total]}]
   (and (integer? passed) (integer? total) (< passed total)))
