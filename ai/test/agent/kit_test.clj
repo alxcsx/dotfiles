@@ -789,9 +789,9 @@
           skill (fs/path root "skills" "demo")
           _ (write-text! (fs/path skill "SKILL.md") "# Demo v1\n")
           _ (write-text! (fs/path root "agents/kits.json")
-                       (json/generate-string
-                        {"demo" {"brief" "Brief" "skills" ["own/demo"] "checks" ["refs"]}
-                         "missing" {"brief" "B" "skills" ["acme/pack/nope"] "checks" []}}))
+                         (json/generate-string
+                          {"demo" {"brief" "Brief" "skills" ["own/demo"] "checks" ["refs"]}
+                           "missing" {"brief" "B" "skills" ["acme/pack/nope"] "checks" []}}))
           ctx (assoc (test-ctx root) :bin-dir (str bin))
           v1 (kit/kit-version ctx "demo")]
       (is (re-matches #"[0-9a-f]{12}" v1))

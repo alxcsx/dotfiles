@@ -125,22 +125,22 @@
           long-string (apply str (repeat 250 "z"))
           ctx {:bin (str bin) :env {"PATH" (System/getenv "PATH") "HOME" (str root)}}
           write-ask! (fn [n]
-                        (spit (str ask)
-                              (str "#!/bin/sh\n"
-                                   "printf '%s' \"$ASK_KIT_RESULT\" > " root "/kit-result-" n "\n"
-                                   "printf '%s' \"$ASK_WORK\" > " root "/work-" n "\n"
-                                   "cat > " root "/body-" n "\n"))
-                        (fs/set-posix-file-permissions ask "rwx------"))]
+                       (spit (str ask)
+                             (str "#!/bin/sh\n"
+                                  "printf '%s' \"$ASK_KIT_RESULT\" > " root "/kit-result-" n "\n"
+                                  "printf '%s' \"$ASK_WORK\" > " root "/work-" n "\n"
+                                  "cat > " root "/body-" n "\n"))
+                       (fs/set-posix-file-permissions ask "rwx------"))]
       (write-ask! 1)
       (spit (str (fs/path outbox "report-1.json"))
             (sandbox/encode-json
              {"text" "Done"
               "kit_result" {"first" [1 9]
-                             "bounced" ["refs:a.clj:1" "refs:a.clj:1" long-string 42]
-                             "waived" []
-                             "open" (vec (repeat 600 "x"))
-                             "not_run" ["compile"]
-                             "unknown" "drop"}
+                            "bounced" ["refs:a.clj:1" "refs:a.clj:1" long-string 42]
+                            "waived" []
+                            "open" (vec (repeat 600 "x"))
+                            "not_run" ["compile"]
+                            "unknown" "drop"}
               "work" {"requests" 4 "calls" 5 "failed" 1 "repeated" 2 "result_chars" 100
                       "permission_waits" 3
                       "models" {"openai-codex/gpt-6.2-sol" 3 "opencode-go/x" 1 "bad" "many"}

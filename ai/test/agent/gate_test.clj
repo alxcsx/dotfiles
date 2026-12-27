@@ -102,23 +102,23 @@
                                            (reset! captured opts)
                                            {:exit 0 :out "" :err ""})]
       (is (nil? (#'gate/report-stop! {"ASK_PARENT" "boss"}
-                                      {"last_assistant_message" "done"
-                                       "tokens" {"input" 2}
-                                       "work" {"requests" 3 "calls" 4
-                                               "models" {"openai-codex/gpt-6.2-sol" 3}}}))))
+                                     {"last_assistant_message" "done"
+                                      "tokens" {"input" 2}
+                                      "work" {"requests" 3 "calls" 4
+                                              "models" {"openai-codex/gpt-6.2-sol" 3}}}))))
     (is (= {"input" 2}
            (json/parse-string (get-in @captured [:env "ASK_TOKENS"]))))
     (is (= {"requests" 3 "calls" 4 "models" {"openai-codex/gpt-6.2-sol" 3}}
            (json/parse-string (get-in @captured [:env "ASK_WORK"])))))
   (let [out (with-out-str
               (#'gate/emit! {"ASK_OUTBOX" "/tmp/out"} "omp" "bash"
-                             ["allow" "Approved by orchestrator" 3 true "git-write"]))
+                            ["allow" "Approved by orchestrator" 3 true "git-write"]))
         hook (get (json/parse-string out) "hookSpecificOutput")]
     (is (= true (get hook "permissionWait")))
     (is (= "allow" (get hook "permissionDecision"))))
   (let [out (with-out-str
               (#'gate/emit! {"ASK_OUTBOX" "/tmp/out"} "omp" "bash"
-                             ["allow" "Trusted internal tool." 0 nil]))
+                            ["allow" "Trusted internal tool." 0 nil]))
         hook (get (json/parse-string out) "hookSpecificOutput")]
     (is (not (contains? hook "permissionWait")))))
 

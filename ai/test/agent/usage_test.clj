@@ -36,11 +36,11 @@
 (deftest normalizes-work-with-bounds
   (let [long-model (apply str (repeat 201 "m"))
         work (usage/normalize-work {"requests" 3 "calls" 4 "failed" -1 "repeated" 1
-                                     "result_chars" 99 "permission_waits" 2 "evil" 8
-                                     "models" {"openai-codex/gpt-6.2-sol" 2
-                                               "bad" -2
-                                               long-model 1
-                                               "huge" 1000000000001}})]
+                                    "result_chars" 99 "permission_waits" 2 "evil" 8
+                                    "models" {"openai-codex/gpt-6.2-sol" 2
+                                              "bad" -2
+                                              long-model 1
+                                              "huge" 1000000000001}})]
     (is (= {"requests" 3 "calls" 4 "repeated" 1 "result_chars" 99 "permission_waits" 2
             "models" {"openai-codex/gpt-6.2-sol" 2}}
            work)))

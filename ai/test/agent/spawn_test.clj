@@ -244,9 +244,9 @@
       (write-text! (fs/path root "agents" "roles.json")
                    (json/generate-string
                     {"implement" {"agents" ["claude:sonnet" "agy:hydrogen"]
-                                   "expiring" ["agy:neon"]
-                                   "kits" {"ui" ["claude:opus" "omp:openai-codex/gpt-6.2-sol"]
-                                           "testing" ["claude:haiku"]}}}))
+                                  "expiring" ["agy:neon"]
+                                  "kits" {"ui" ["claude:opus" "omp:openai-codex/gpt-6.2-sol"]
+                                          "testing" ["claude:haiku"]}}}))
       (let [pick (fn [rows kits] (vec (rest (spawn/pick ctx "implement" rows #{} kits))))]
         (is (= ["claude" "sonnet"] (pick rows [])) "no kit keeps agents order")
         (is (= ["claude" "opus"] (pick rows ["ui"]))

@@ -168,20 +168,20 @@
 
 (defn normalize-kit-ids [value]
   (vec (for [item (take max-kit-items value)
-              :when (string? item)]
-          (if (> (count item) max-kit-text)
-            (subs item 0 max-kit-text)
-            item))))
+             :when (string? item)]
+         (if (> (count item) max-kit-text)
+           (subs item 0 max-kit-text)
+           item))))
 
 (defn normalize-kit-result [value]
   (when (map? value)
     (let [first-pair (normalize-kit-checks (get value "first"))
           result (into (array-map)
-                        (concat
-                         (when (some? first-pair) [["first" first-pair]])
-                         (for [k ["bounced" "waived" "open" "not_run"]
-                               :when (sequential? (get value k))]
-                           [k (normalize-kit-ids (get value k))])))]
+                       (concat
+                        (when (some? first-pair) [["first" first-pair]])
+                        (for [k ["bounced" "waived" "open" "not_run"]
+                              :when (sequential? (get value k))]
+                          [k (normalize-kit-ids (get value k))])))]
       (when (seq result) result))))
 
 (defn normalize-work [value]

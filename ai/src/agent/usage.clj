@@ -51,9 +51,9 @@
                           (take max-work-models
                                 (for [[k v] raw-models
                                       :when (and (string? k)
-                                                  (<= 1 (count k) max-model-id)
-                                                  (integer? v)
-                                                  (<= 0 v max-work-count))]
+                                                 (<= 1 (count k) max-model-id)
+                                                 (integer? v)
+                                                 (<= 0 v max-work-count))]
                                   [k v])))))
           result (cond-> counts
                    (some? models) (assoc "models" models))]

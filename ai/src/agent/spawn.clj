@@ -138,10 +138,10 @@
             usable? (fn [[agent model :as candidate]]
                       (and (ready? candidate) (not (models/unknown? ctx agent model))))
             kit-candidates (->> (kit/parse-kit-names kits)
-                                 (mapcat (fn [k]
-                                           (let [v (get-in roles [target "kits" k])]
-                                             (cond (sequential? v) v (string? v) [v] :else []))))
-                                 (filter string?))
+                                (mapcat (fn [k]
+                                          (let [v (get-in roles [target "kits" k])]
+                                            (cond (sequential? v) v (string? v) [v] :else []))))
+                                (filter string?))
             candidates (for [id (concat kit-candidates (get-in roles [target "agents"]))
                              :let [[agent model :as listed] (partition-colon id)]
                              :when (or (not= target "local") (local-model? agent model))

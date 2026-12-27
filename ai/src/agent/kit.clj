@@ -306,13 +306,13 @@
               accept-failed (accept-failed? acceptance)
               bounce? (and (seq open) (< count max-bounces) (not accept-failed))
               bounced (if bounce?
-                         (vec (distinct (concat bounced open-ids)))
-                         bounced)
+                        (vec (distinct (concat bounced open-ids)))
+                        bounced)
               kit-result {:first first
-                           :bounced bounced
-                           :waived (mapv :id waived)
-                           :open open-ids
-                           :not_run (mapv :check not-run)}]
+                          :bounced bounced
+                          :waived (mapv :id waived)
+                          :open open-ids
+                          :not_run (mapv :check not-run)}]
           (if bounce?
             (do (write-bounce! env run-id {:count (inc count) :first first :bounced bounced})
                 {:bounce (format-problems open)})
@@ -474,13 +474,13 @@
 
 (defn- kit-skill-entries [ctx skills]
   (->> (for [id skills
-              :let [p (try (skill-path ctx id) (catch Exception _ nil))]]
+             :let [p (try (skill-path ctx id) (catch Exception _ nil))]]
          (if-not (and p (fs/directory? p))
            [[:missing id id]]
            (let [files (->> (file-seq (java.io.File. (str p)))
-                             (filter fs/regular-file?)
-                             (map (fn [f] [(str id "/" (fs/relativize p f)) f]))
-                             (sort-by first))]
+                            (filter fs/regular-file?)
+                            (map (fn [f] [(str id "/" (fs/relativize p f)) f]))
+                            (sort-by first))]
              (if (seq files)
                (map (fn [[rel f]] [:file rel f]) files)
                [[:empty id id]]))))
