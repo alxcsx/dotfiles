@@ -1,6 +1,7 @@
 (ns agent.ask-test
   (:require [agent.ask :as ask]
             [agent.cooldown :as cooldown]
+            [agent.kit :as kit]
             [agent.runs :as runs]
             [agent.spawn :as spawn]
             [agent.spec :as spec]
@@ -246,7 +247,9 @@
           (let [events (map json/parse-string (str/split-lines (read-text (state/history-path env))))
                 rep (last (filter #(= "report" (get % "event")) events))]
             (is (= [0 1] (get rep "kit_checks")))
-            (is (= 2 (get rep "kit_bounces"))))))
+            (is (= 2 (get rep "kit_bounces")))
+            (is (= {"first" [0 1] "bounced" ["refs:missing.clj:9"] "waived" [] "open" ["refs:missing.clj:9"] "not_run" []}
+                   (get rep "kit_result"))))))
 
       ;; Accept failure keeps today's behavior (reports immediately without bouncing)
       (let [rid2 "kit-accept-run-0123456789"
@@ -264,7 +267,15 @@
                       ask/refresh-quota (fn [& _] nil)]
           (is (= 0 (ask/report ctx2 "Broken missing.clj:9")))
           (is (= 1 (count @sent2)))
-          (is (str/includes? (first @sent2) "CHECKS 0/1")))))))
+          (is (str/includes? (first @sent2) "CHECKS 0/1"))
+          (is (str/includes? (first @sent2) "KIT debunk 0/1"))
+          (let [events (map json/parse-string (str/split-lines (read-text (state/history-path env2))))
+                rep (last (filter #(= "report" (get % "event")) events))]
+            (is (= [0 1] (get rep "kit_checks")))
+            (is (= 0 (get rep "kit_bounces")))
+            (is (= {"first" [0 1] "bounced" [] "waived" [] "open" ["refs:missing.clj:9"] "not_run" []}
+                   (get rep "kit_result")))
+            (is (= 0 (kit/bounce-count env2 rid2)) "accept failure never bounces")))))))
 
 (defn- read-text [path]
   (slurp (str path) :encoding "UTF-8"))
@@ -283,3 +294,47 @@
      "GIT_CONFIG_NOSYSTEM" "1"
      "LC_ALL" "C.UTF-8"
      "AGENT_GATE_HC" (str (fs/path root "no-hc"))}))
+
+(deftest kit-result-keeps-first-and-bounced-across-bounces
+  (fs/with-temp-dir [root {}]
+    (let [repo (fs/create-dirs (fs/path root "repo"))
+          bin (fs/create-dirs (fs/path root "bin"))
+          _ (write-text! (fs/path root "agents/kits.json")
+                         (json/generate-string {"debunk" {"brief" "B" "skills" [] "checks" ["refs"]}}))
+          rid "kit-two-bounces-0123456789"
+          env (merge (isolated-env root)
+                     {"HC_TERMINAL_ID" "t1"
+                      "ASK_WORKSPACE" (str repo)
+                      "ASK_BASE" (str repo)
+                      "ASK_RUN_ID" rid
+                      "ASK_KIT" "debunk"
+                      "TMPDIR" (str (fs/create-dirs (fs/path root "tmp")))})
+          child {"name" "kid" "address" "t1" "parent" "boss"
+                 "labels" {"ask" "1" "run_id" rid "agent" "claude" "model" "sonnet"}}
+          sent (atom [])
+          ctx (ask/context env {:bin-dir (str bin) :cwd (str repo) :now-fn (constantly 1000)})]
+      (with-redefs [spec/run (fn [_ [_ command & args] & _]
+                               (when (= "send" command) (swap! sent conj (vec args)))
+                               {:exit 0 :out (json/generate-string child)})
+                    ask/close-later (fn [& _] nil)
+                    ask/refresh-quota (fn [& _] nil)]
+        (is (= 5 (binding [*out* (java.io.StringWriter.)]
+                   (ask/report ctx "Missing missing.clj:9"))))
+        (is (= 5 (binding [*out* (java.io.StringWriter.)]
+                   (ask/report ctx "Missing other.clj:4"))))
+        (let [stored (kit/bounce-state env rid)]
+          (is (= 2 (:count stored)))
+          (is (= [0 1] (:first stored)))
+          (is (= ["refs:missing.clj:9" "refs:other.clj:4"] (:bounced stored))))
+        (is (= 0 (ask/report ctx "All clean.")))
+        (is (= 1 (count @sent)))
+        (let [events (map json/parse-string (str/split-lines (read-text (state/history-path env))))
+              rep (last (filter #(= "report" (get % "event")) events))]
+          (is (= [1 1] (get rep "kit_checks")))
+          (is (= 2 (get rep "kit_bounces")))
+          (is (= {"first" [0 1]
+                  "bounced" ["refs:missing.clj:9" "refs:other.clj:4"]
+                  "waived" []
+                  "open" []
+                  "not_run" []}
+                 (get rep "kit_result"))))))))

@@ -32,3 +32,17 @@
     (is (= 12.1 (usage/cost {"input" 1000000 "output" 1000000 "cache_read" 1000000} prices)))
     (is (nil? (usage/cost {"input" 1} nil)))
     (is (nil? (usage/cost nil prices)))))
+
+(deftest normalizes-work-with-bounds
+  (let [long-model (apply str (repeat 201 "m"))
+        work (usage/normalize-work {"requests" 3 "calls" 4 "failed" -1 "repeated" 1
+                                     "result_chars" 99 "permission_waits" 2 "evil" 8
+                                     "models" {"openai-codex/gpt-6.2-sol" 2
+                                               "bad" -2
+                                               long-model 1
+                                               "huge" 1000000000001}})]
+    (is (= {"requests" 3 "calls" 4 "repeated" 1 "result_chars" 99 "permission_waits" 2
+            "models" {"openai-codex/gpt-6.2-sol" 2}}
+           work)))
+  (is (nil? (usage/normalize-work {"requests" -1 "models" {"m" -3}})))
+  (is (= {"requests" 2} (usage/work-from-env {"ASK_WORK" "{\"requests\":2}"}))))

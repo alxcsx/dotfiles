@@ -196,8 +196,8 @@
                 (zero? (:exit (proc/run-process {:cmd [hc "send" parent msg] :env env
                                                  :in :closed :out :discard :err :discard}
                                                 nil)))))
-        (wait-for-decision env decision-file parent tag id)
-        (shell/deny (str "Could not reach orchestrator '" parent "' to review " tag " request.")))
+        (conj (wait-for-decision env decision-file parent tag id) true)
+        (conj (shell/deny (str "Could not reach orchestrator '" parent "' to review " tag " request.")) false))
       (finally
         (gate-io/drop-request-files! {:request file :decision decision-file})))))
 
@@ -286,14 +286,15 @@
                                  :shell? shell? :write? write? :read? read?}
                                 workspace path targets))))))
 
-(defn- emit! [env client tool [decision reason wait-s tag]]
+(defn- emit! [env client tool [decision reason wait-s waited tag]]
   (when-not (seq (env "ASK_OUTBOX"))
     (append-event! (state/gate-history-path env)
                    (cond-> {"event" "gate" "name" (or (value/present (env "HC_TERMINAL_ID")) "unknown")
                             "client" client "tool" tool "decision" decision "reason" reason "wait_s" wait-s}
                      tag (assoc "tag" tag))))
   (print-json {"hookSpecificOutput" (cond-> (array-map "hookEventName" "PreToolUse" "permissionDecision" decision)
-                                      (seq reason) (assoc "permissionDecisionReason" reason))}))
+                                      (seq reason) (assoc "permissionDecisionReason" reason)
+                                      (true? waited) (assoc "permissionWait" true))}))
 
 (defn- agy-output [env payload event]
   (if (= event "stop")
@@ -336,10 +337,13 @@
     (let [msg (or (some #(value/present (get payload %)) ["last_assistant_message" "transcript_summary" "reason"])
                   "finished")]
       (try
-        (let [res (proc/run-process {:cmd [(state/join-path (state/tool-bin-dir) "ask") "--report"]
-                                     :env (if-let [tokens (usage/of-payload payload)]
-                                            (assoc env "ASK_TOKENS" (json/generate-string tokens))
-                                            env)
+        (let [tokens (usage/of-payload payload)
+              work (get payload "work")
+              report-env (cond-> env
+                           tokens (assoc "ASK_TOKENS" (json/generate-string tokens))
+                           (some? work) (assoc "ASK_WORK" (json/generate-string work)))
+              res (proc/run-process {:cmd [(state/join-path (state/tool-bin-dir) "ask") "--report"]
+                                     :env report-env
                                      :dir (value/present (env "ASK_BASE")) :in msg
                                      :out :string :err :discard}
                                     nil)]

@@ -56,8 +56,9 @@
         [rows forced expiring] (quota* ctx)
         [target routed] (route-task ctx target args spec roles)
         routed (if (pos? attempt) "respawn" routed)
-        [role agent model] (pick ctx target rows (if forced #{} expiring))
-        role-cfg (get roles role)
+        role-cfg (get roles target)
+        kits (kit/resolve-kits ctx (get request "kit") (get spec "kit") (get role-cfg "kit"))
+        [role agent model] (pick ctx target rows (if forced #{} expiring) kits)
         effort (if (and spec (not (value/present effort))) (get spec "effort" "") effort)
         effort (if (value/present effort)
                  effort
@@ -69,7 +70,6 @@
                    (when (true? (get spec "needs_sudo")) "declared in spec"))
                sudo)
         sandbox (sandbox-level ctx agent model sudo [sandbox (get spec "sandbox") (get role-cfg "sandbox")])
-        kits (kit/resolve-kits ctx (get request "kit") (get spec "kit") (get role-cfg "kit"))
         kit-bundle (when (seq kits) (kit/resolve-kit-bundle ctx kits))
         kit-additions (when (seq kits) (kit/launch-additions ctx agent kit-bundle))
         root (spec/project-root ctx)
@@ -118,8 +118,9 @@
   "Resolve a role or agent[:model] to [role agent model]. The free copy of a paid
   model goes first; models that failed lately are skipped. Pools in `expiring` reset
   soon with quota to spare: they go before all, starting with the role's stronger
-  `expiring` models."
-  [ctx target rows & [expiring]]
+  `expiring` models. A role's `kits` map adds candidates per kit, after `expiring`
+  and before its `agents`."
+  [ctx target rows & [expiring kits]]
   (let [roles (spec/roles-data ctx)
         off (disabled/entries (:bin-dir ctx))
         cooling (cooldown/active ctx)
@@ -136,7 +137,12 @@
       (let [pool (fn [[agent model]] (quota/quota-row agent model))
             usable? (fn [[agent model :as candidate]]
                       (and (ready? candidate) (not (models/unknown? ctx agent model))))
-            candidates (for [id (get-in roles [target "agents"])
+            kit-candidates (->> (kit/parse-kit-names kits)
+                                 (mapcat (fn [k]
+                                           (let [v (get-in roles [target "kits" k])]
+                                             (cond (sequential? v) v (string? v) [v] :else []))))
+                                 (filter string?))
+            candidates (for [id (concat kit-candidates (get-in roles [target "agents"]))
                              :let [[agent model :as listed] (partition-colon id)]
                              :when (or (not= target "local") (local-model? agent model))
                              :let [twin (free-twin model)]
@@ -511,7 +517,8 @@
 (defn- record-start! [ctx name own labels project routed spec text kits]
   (let [{:strs [role agent model effort project_id run_id worktree task]} labels
         pool (quota/quota-row agent model)
-        quota (quota/quota-snapshot ctx pool)]
+        quota (quota/quota-snapshot ctx pool)
+        kit-versions (when (seq kits) (kit/kit-versions ctx kits))]
     (apply spec/log ctx "start" name (str agent ":" model "\n\n" text)
            "role" role "model" (str agent ":" model)
            "pool" pool "routed" routed "effort" effort "run_id" run_id
@@ -519,7 +526,7 @@
            "cwd" (state/resolve-path* (:cwd ctx)) "parent" own "task" task
            "spec_files" (count (get spec "files" [])) "files" (get spec "files" []) "accept_n" (count (get spec "accept" []))
            "quota_age_s" (quota/quota-age ctx)
-           (concat (when (seq kits) ["kit" (vec kits)])
+           (concat (when (seq kits) ["kit" (vec kits) "kit_version" kit-versions])
                    (when (seq quota) ["quota" quota])))))
 
 (defn- env-argv-strings [env ask-context]

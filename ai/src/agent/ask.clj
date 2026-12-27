@@ -175,12 +175,15 @@
             5)
           (let [text (:text kit-res)
                 tokens (usage/from-env env)
+                work (usage/work-from-env env)
                 payload (cond-> (state/omap "text" text)
                           tokens (assoc "tokens" tokens)
                           (some? accept-s) (assoc "accept_s" accept-s)
                           (some? acceptance) (assoc "acceptance" acceptance)
                           (some? (:kit-checks kit-res)) (assoc "kit_checks" (:kit-checks kit-res))
-                          (some? (:kit-bounces kit-res)) (assoc "kit_bounces" (:kit-bounces kit-res)))
+                          (some? (:kit-bounces kit-res)) (assoc "kit_bounces" (:kit-bounces kit-res))
+                          (some? (:kit-result kit-res)) (assoc "kit_result" (:kit-result kit-res))
+                          (some? work) (assoc "work" work))
                 token ((:token-hex ctx) 4)
                 draft (str (fs/path (str outbox) (str ".report-" token)))
                 final (str (fs/path (str outbox) (str "report-" token ".json")))]
@@ -227,7 +230,8 @@
                   stripped (trim-whitespace text)
                   body (verify/without-sibling-edits
                         ctx name (str accept-out (if (empty? stripped) "finished" stripped)))
-                  kit-res (kit/finalize-report ctx rid stripped acceptance body)]
+                  kit-res (kit/finalize-report ctx rid stripped acceptance body)
+                  work (usage/work-from-env env)]
               (if (:bounce kit-res)
                 (do
                   (println (:bounce kit-res))
@@ -291,7 +295,9 @@
                              "run_id" rid
                              "acceptance" acceptance
                              "kit_checks" (:kit-checks kit-res)
-                             "kit_bounces" (:kit-bounces kit-res))
+                             "kit_bounces" (:kit-bounces kit-res)
+                             "kit_result" (:kit-result kit-res)
+                             "work" work)
                       extra-kvs (mapcat (fn [[k v]] (when (some? v) [k v])) extra)
                       _ (apply spec/log ctx "report" name text (concat checks-kvs extra-kvs))
                       verdict (re-find #"(?mi)^VERDICT (pass|partial|fail)\b(.*)$" text)]

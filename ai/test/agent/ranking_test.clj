@@ -29,3 +29,24 @@
     (is (= [false true] (map #(get % "disabled") [big fresh])))
     (is (= ["implement"] (get big "roles")))
     (is (= ["agy:new" "agy:lucky" "agy:big"] (get-in report ["roles" 0 "agents"])))))
+
+(deftest work-models-credit-grades-in-ranking
+  (let [events [{"event" "start" "name" "r1" "role" "implement" "model" "omp:starter" "at" 0}
+                {"event" "report" "name" "r1" "at" 10 "checks" [1 1]
+                 "work" {"requests" 10 "calls" 20 "failed" 0 "repeated" 0
+                         "result_chars" 100 "permission_waits" 0
+                         "models" {"worker" 10}}}
+                {"event" "grade" "name" "r1" "grade" "pass"}
+                {"event" "start" "name" "r2" "role" "implement" "model" "omp:starter" "at" 20}
+                {"event" "report" "name" "r2" "at" 30 "checks" [1 1]
+                 "work" {"requests" 10 "calls" 20 "failed" 0 "repeated" 0
+                         "result_chars" 100 "permission_waits" 0
+                         "models" {"worker" 5 "starter" 5}}}
+                {"event" "grade" "name" "r2" "grade" "fail"}]
+        roles {"implement" {"agents" ["omp:worker" "omp:starter"]}}
+        models (get (analytics/analyze {"HOME" "/nonexistent"} (ranking/across-roles events)) "models")
+        report (ranking/build roles [] (fn [_ _] nil) models)
+        [worker starter] (get report "models")]
+    (is (= ["omp:worker" "omp:starter"] (map #(get % "id") [worker starter])))
+    (is (= [1 1 100.0] (mapv #(get worker %) ["graded" "pass" "quality_pct"])))
+    (is (= [0 nil] (mapv #(get starter %) ["graded" "quality_pct"])))))

@@ -9,6 +9,12 @@
 
 (def kinds "`input` leaves out what came from the cache." ["input" "output" "cache_read" "cache_write"])
 
+(def ^:private work-count-keys
+  ["requests" "calls" "failed" "repeated" "result_chars" "permission_waits"])
+(def ^:private max-work-count 1000000000000)
+(def ^:private max-work-models 200)
+(def ^:private max-model-id 200)
+
 (defn normalize
   "Only known counts, as the packet may come from a sandboxed child. Nil when there are none."
   [tokens]
@@ -27,6 +33,34 @@
 
 (defn from-env [env]
   (normalize (state/parse-json (or (get env "ASK_TOKENS") ""))))
+
+(defn normalize-work
+  "Validated work telemetry from a stop payload, as an untrusted child sends it.
+  Keeps only known fields within bounds; nil when nothing valid remains."
+  [work]
+  (when (map? work)
+    (let [counts (into (array-map)
+                       (for [k work-count-keys
+                             :let [v (get work k)]
+                             :when (and (integer? v) (<= 0 v max-work-count))]
+                         [k v]))
+          raw-models (get work "models")
+          models (when (map? raw-models)
+                   (not-empty
+                    (into (array-map)
+                          (take max-work-models
+                                (for [[k v] raw-models
+                                      :when (and (string? k)
+                                                  (<= 1 (count k) max-model-id)
+                                                  (integer? v)
+                                                  (<= 0 v max-work-count))]
+                                  [k v])))))
+          result (cond-> counts
+                   (some? models) (assoc "models" models))]
+      (when (seq result) result))))
+
+(defn work-from-env [env]
+  (normalize-work (state/parse-json (or (get env "ASK_WORK") ""))))
 
 (defn cost
   "Dollars for tokens at prices per million; a missing cache price counts as input. Nil without prices."

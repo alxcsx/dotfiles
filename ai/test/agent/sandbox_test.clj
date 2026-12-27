@@ -2,6 +2,7 @@
   (:require [agent.sandbox :as sandbox]
             [babashka.fs :as fs]
             [babashka.process :as proc]
+            [cheshire.core :as json]
             [clojure.test :refer [deftest is]]))
 
 (deftest cli-parsing
@@ -114,3 +115,58 @@
             (proc/destroy-tree p {:force true})
             (is false "Reading an unwritten FIFO timed out"))
           (is (= [0 "nil\n"] ((juxt :exit :out) result)) (:err result)))))))
+
+(deftest relay-validates-kit-result-and-work
+  (fs/with-temp-dir [root {}]
+    (let [bin (fs/create-dirs (fs/path root "bin"))
+          outbox (fs/create-dirs (fs/path root "outbox"))
+          ask (fs/path bin "ask")
+          reported (atom [])
+          long-string (apply str (repeat 250 "z"))
+          ctx {:bin (str bin) :env {"PATH" (System/getenv "PATH") "HOME" (str root)}}
+          write-ask! (fn [n]
+                        (spit (str ask)
+                              (str "#!/bin/sh\n"
+                                   "printf '%s' \"$ASK_KIT_RESULT\" > " root "/kit-result-" n "\n"
+                                   "printf '%s' \"$ASK_WORK\" > " root "/work-" n "\n"
+                                   "cat > " root "/body-" n "\n"))
+                        (fs/set-posix-file-permissions ask "rwx------"))]
+      (write-ask! 1)
+      (spit (str (fs/path outbox "report-1.json"))
+            (sandbox/encode-json
+             {"text" "Done"
+              "kit_result" {"first" [1 9]
+                             "bounced" ["refs:a.clj:1" "refs:a.clj:1" long-string 42]
+                             "waived" []
+                             "open" (vec (repeat 600 "x"))
+                             "not_run" ["compile"]
+                             "unknown" "drop"}
+              "work" {"requests" 4 "calls" 5 "failed" 1 "repeated" 2 "result_chars" 100
+                      "permission_waits" 3
+                      "models" {"openai-codex/gpt-6.2-sol" 3 "opencode-go/x" 1 "bad" "many"}
+                      "unknown" 99}}))
+      (sandbox/relay! ctx (str outbox) (str root) (atom {}) reported)
+      (is (= [true] @reported))
+      (is (empty? (fs/list-dir outbox)))
+      (let [kit-result (json/parse-string (slurp (str (fs/path root "kit-result-1"))))
+            work (json/parse-string (slurp (str (fs/path root "work-1"))))]
+        (is (= [1 9] (get kit-result "first")))
+        (is (= ["refs:a.clj:1" "refs:a.clj:1" (apply str (repeat 200 "z"))]
+               (get kit-result "bounced")))
+        (is (= [] (get kit-result "waived")))
+        (is (= 500 (count (get kit-result "open"))))
+        (is (= ["compile"] (get kit-result "not_run")))
+        (is (not (contains? kit-result "unknown")))
+        (is (= {"requests" 4 "calls" 5 "failed" 1 "repeated" 2 "result_chars" 100
+                "permission_waits" 3
+                "models" {"openai-codex/gpt-6.2-sol" 3 "opencode-go/x" 1}}
+               work)))
+      (write-ask! 2)
+      (spit (str (fs/path outbox "report-2.json"))
+            (sandbox/encode-json
+             {"text" "Junk"
+              "kit_result" {"first" "bad" "open" "nope" "evil" 1}
+              "work" {"requests" -1 "calls" 1.5 "evil" 2 "models" {"m" -3}}}))
+      (sandbox/relay! ctx (str outbox) (str root) (atom {}) (atom []))
+      (is (= "" (slurp (str (fs/path root "kit-result-2")))))
+      (is (= "" (slurp (str (fs/path root "work-2"))))))))

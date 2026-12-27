@@ -19,11 +19,15 @@
 
 (declare parse-skill-id file-digest git-out parse-unified-diff binary-file?
          sync-repo! move-dir! check-cli list-kits sync-kits! usage
-         accept-failed? relayed-result)
+         accept-failed? relayed-result kit-skill-entries normalize-pair normalize-ids
+         write-bounce! digest-string! digest-file!)
 
 (def max-bounces 2)
 (def check-seconds 180)
 (def ^:private max-printed-problems 20)
+(def ^:private max-bounce-count 1000000)
+(def ^:private max-kit-ids 1000)
+(def ^:private max-kit-id-length 500)
 (def ^:private ^HexFormat hex (HexFormat/of))
 
 (defn kits-path [ctx]
@@ -92,6 +96,29 @@
      :briefs briefs
      :checks check-names
      :design? (boolean (some #(= "design" %) check-names))}))
+
+(defn kit-version
+  "12-hex hash of a kit's brief, check names, skill ids and the bytes of every file in its skill folders."
+  [ctx kit-name]
+  (let [cfg (let [c (get (kits-data ctx) kit-name)] (if (map? c) c {}))
+        brief (get cfg "brief" "")
+        checks (if (sequential? (get cfg "checks")) (vec (get cfg "checks")) [])
+        skills (if (sequential? (get cfg "skills")) (vec (get cfg "skills")) [])
+        digest (MessageDigest/getInstance "SHA-256")]
+    (digest-string! digest "brief" brief)
+    (doseq [c checks] (digest-string! digest "check" c))
+    (doseq [id skills] (digest-string! digest "skill" id))
+    (doseq [[kind rel file] (kit-skill-entries ctx skills)]
+      (if (= kind :file)
+        (do (digest-string! digest "file" rel)
+            (digest-file! digest file))
+        (digest-string! digest (name kind) rel)))
+    (subs (.formatHex hex (.digest digest)) 0 12)))
+
+(defn kit-versions
+  "Map of kit name to its 12-hex version hash."
+  [ctx kit-names]
+  (into {} (map (fn [k] [k (kit-version ctx k)])) kit-names))
 
 (defn task-additions
   "Briefs and skill paths appended to the child's task text."
@@ -186,17 +213,31 @@
         safe (str/replace (or (value/present run-id) "default") #"[^A-Za-z0-9._-]+" "_")]
     (state/join-path tmp (str "agent-kit-bounces-" safe))))
 
-(defn bounce-count [env run-id]
+(defn bounce-state
+  "The run's bounce state {:count n :first [passed total] :bounced [ids]}.
+  Reads an old plain-number file and tolerates a broken one."
+  [env run-id]
   (let [p (bounce-path env run-id)]
     (if (fs/regular-file? p)
-      (or (parse-long (str/trim (slurp p))) 0)
-      0)))
+      (let [raw (try (str/trim (slurp p)) (catch Exception _ ""))
+            plain (parse-long raw)]
+        (if plain
+          {:count (max 0 plain) :first nil :bounced []}
+          (let [data (state/parse-json raw)
+                data (if (map? data) data {})
+                count (get data "count")]
+            {:count (if (and (integer? count) (<= 0 count max-bounce-count)) count 0)
+             :first (normalize-pair (get data "first"))
+             :bounced (normalize-ids (get data "bounced"))})))
+      {:count 0 :first nil :bounced []})))
+
+(defn bounce-count [env run-id]
+  (:count (bounce-state env run-id)))
 
 (defn increment-bounce! [env run-id]
-  (let [p (bounce-path env run-id)
-        next-n (inc (bounce-count env run-id))]
-    (fs/create-dirs (fs/parent p))
-    (spit p (str next-n))
+  (let [{:keys [count first bounced]} (bounce-state env run-id)
+        next-n (inc count)]
+    (write-bounce! env run-id {:count next-n :first first :bounced bounced})
     next-n))
 
 (defn- proof-accept [env]
@@ -247,22 +288,38 @@
 
 (defn gate-report!
   "Decide what happens to a child's report: {:bounce text} sends it back to work,
-  {:kit-line :kit-checks :kit-bounces} goes out with the report, nil without a kit.
+  {:kit-line :kit-checks :kit-bounces :kit-result} goes out with the report, nil without a kit.
+  When accept[] fails, checks still run and the result is reported without bouncing.
   A crash here is reported as not run: the report itself must never be lost."
   [ctx run-id report-text acceptance]
   (let [env (:env ctx)
         kit-names (value/present (get env "ASK_KIT"))]
     (cond
       (= "1" (get env "ASK_KIT_DONE")) (relayed-result env)
-      (or (nil? kit-names) (accept-failed? acceptance)) nil
+      (nil? kit-names) nil
       :else
       (try
-        (let [{:keys [open passed total] :as summary} (evaluate-report ctx kit-names report-text)
-              bounces (bounce-count env run-id)]
-          (if (and (seq open) (< bounces max-bounces))
-            (do (increment-bounce! env run-id)
+        (let [{:keys [open passed total waived not-run] :as summary} (evaluate-report ctx kit-names report-text)
+              {:keys [count first bounced]} (bounce-state env run-id)
+              first (or first [passed total])
+              open-ids (mapv :id open)
+              accept-failed (accept-failed? acceptance)
+              bounce? (and (seq open) (< count max-bounces) (not accept-failed))
+              bounced (if bounce?
+                         (vec (distinct (concat bounced open-ids)))
+                         bounced)
+              kit-result {:first first
+                           :bounced bounced
+                           :waived (mapv :id waived)
+                           :open open-ids
+                           :not_run (mapv :check not-run)}]
+          (if bounce?
+            (do (write-bounce! env run-id {:count (inc count) :first first :bounced bounced})
                 {:bounce (format-problems open)})
-            {:kit-line (format-kit-line summary) :kit-checks [passed total] :kit-bounces bounces}))
+            {:kit-line (format-kit-line summary)
+             :kit-checks [passed total]
+             :kit-bounces count
+             :kit-result kit-result}))
         (catch Exception e
           {:kit-line (str "KIT " kit-names " not run: "
                           (str/replace (or (::spec/message (ex-data e)) (ex-message e) (str (class e))) #"\s+" " "))})))))
@@ -375,10 +432,60 @@
   (and (integer? passed) (integer? total) (< passed total)))
 
 (defn- relayed-result
-  "The checks already ran inside the sandbox; the relay passes only their counts."
+  "The checks already ran inside the sandbox; the relay passes their results."
   [env]
   {:kit-checks (state/parse-json (get env "ASK_KIT_CHECKS"))
-   :kit-bounces (some-> (value/present (get env "ASK_KIT_BOUNCES")) parse-long)})
+   :kit-bounces (some-> (value/present (get env "ASK_KIT_BOUNCES")) parse-long)
+   :kit-result (state/parse-json (get env "ASK_KIT_RESULT"))})
+
+(defn- normalize-pair [v]
+  (when (and (sequential? v) (= 2 (count v))
+             (every? #(and (integer? %) (<= 0 % max-bounce-count)) v))
+    (vec v)))
+
+(defn- normalize-ids [v]
+  (if (sequential? v)
+    (->> v
+         (take max-kit-ids)
+         (keep (fn [s]
+                 (when (string? s)
+                   (if (> (count s) max-kit-id-length)
+                     (subs s 0 max-kit-id-length)
+                     s))))
+         (vec))
+    []))
+
+(defn- write-bounce! [env run-id {:keys [count first bounced]}]
+  (let [p (bounce-path env run-id)]
+    (fs/create-dirs (fs/parent p))
+    (spit p (state/json-string (state/omap "count" count
+                                           "first" (when first (vec first))
+                                           "bounced" (vec bounced))))))
+
+(defn- digest-string! [^MessageDigest digest tag s]
+  (.update digest (byte-array [0]))
+  (.update digest (.getBytes (str tag) StandardCharsets/UTF_8))
+  (.update digest (byte-array [0]))
+  (.update digest (.getBytes (str s) StandardCharsets/UTF_8)))
+
+(defn- digest-file! [^MessageDigest digest path]
+  (with-open [in (DigestInputStream. (Files/newInputStream (fs/path path) (into-array OpenOption [])) digest)]
+    (.transferTo in (OutputStream/nullOutputStream))))
+
+(defn- kit-skill-entries [ctx skills]
+  (->> (for [id skills
+              :let [p (try (skill-path ctx id) (catch Exception _ nil))]]
+         (if-not (and p (fs/directory? p))
+           [[:missing id id]]
+           (let [files (->> (file-seq (java.io.File. (str p)))
+                             (filter fs/regular-file?)
+                             (map (fn [f] [(str id "/" (fs/relativize p f)) f]))
+                             (sort-by first))]
+             (if (seq files)
+               (map (fn [[rel f]] [:file rel f]) files)
+               [[:empty id id]]))))
+       (apply concat)
+       (sort-by (fn [[_ rel _]] rel))))
 
 (defn- parse-skill-id [skill-id]
   (let [parts (str/split (str skill-id) #"/" 3)]

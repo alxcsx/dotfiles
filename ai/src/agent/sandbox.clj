@@ -13,7 +13,8 @@
            [java.nio.charset StandardCharsets]))
 
 (declare start-model-bridge! eprintln try-parse-json pjoin current-cwd decode-utf8 now-seconds
-         filtered-ask-env outbox-json-paths unlink-ignore home-refusal? supervise!)
+         filtered-ask-env outbox-json-paths unlink-ignore home-refusal? supervise!
+         normalize-kit-ids)
 
 (def usage
   (str "Run a delegated agent under bubblewrap (Linux), brokering its messages.\n\n"
@@ -152,15 +153,39 @@
              (<= 0 value) (<= value 86400))
     value))
 
+(def ^:private max-count 1000000000000)
+(def ^:private max-kit-items 500)
+(def ^:private max-kit-text 200)
+
 (defn normalize-kit-checks [value]
   (when (and (sequential? value) (= 2 (count value))
-             (integer? (first value)) (integer? (second value))
-             (not (neg? (first value))) (not (neg? (second value))))
+             (every? #(and (integer? %) (<= 0 % max-count)) value))
     [(first value) (second value)]))
 
 (defn normalize-kit-bounces [value]
   (when (and (integer? value) (not (neg? value)) (<= value 100))
     value))
+
+(defn normalize-kit-ids [value]
+  (vec (for [item (take max-kit-items value)
+              :when (string? item)]
+          (if (> (count item) max-kit-text)
+            (subs item 0 max-kit-text)
+            item))))
+
+(defn normalize-kit-result [value]
+  (when (map? value)
+    (let [first-pair (normalize-kit-checks (get value "first"))
+          result (into (array-map)
+                        (concat
+                         (when (some? first-pair) [["first" first-pair]])
+                         (for [k ["bounced" "waived" "open" "not_run"]
+                               :when (sequential? (get value k))]
+                           [k (normalize-kit-ids (get value k))])))]
+      (when (seq result) result))))
+
+(defn normalize-work [value]
+  (usage/normalize-work value))
 
 ;; ---------------------------------------------------------------------------
 ;; Outbox handling
@@ -202,10 +227,12 @@
 (defn forward-report
   "Run ask --report with text; true on 0, false on 3, nil on failure."
   ([ctx text accept-s acceptance tokens]
-   (forward-report ctx text accept-s acceptance tokens nil nil))
+   (forward-report ctx text accept-s acceptance tokens nil nil nil nil))
   ([ctx text accept-s acceptance tokens kit-checks kit-bounces]
+   (forward-report ctx text accept-s acceptance tokens kit-checks kit-bounces nil nil))
+  ([ctx text accept-s acceptance tokens kit-checks kit-bounces kit-result work]
    (let [ask (pjoin (:bin ctx) "ask")
-         env (filtered-ask-env (:env ctx) accept-s acceptance tokens kit-checks kit-bounces)]
+         env (filtered-ask-env (:env ctx) accept-s acceptance tokens kit-checks kit-bounces kit-result work)]
      (try
        (let [exit (:exit (proc/run-process {:cmd [ask "--report"]
                                             :in text
@@ -268,8 +295,10 @@
 (defn retain-report!
   "Save the exact packet outside the child's writable outbox, then journal it."
   ([ctx packet original text accept-s acceptance tokens]
-   (retain-report! ctx packet original text accept-s acceptance tokens nil nil))
+   (retain-report! ctx packet original text accept-s acceptance tokens nil nil nil nil))
   ([ctx packet original text accept-s acceptance tokens kit-checks kit-bounces]
+   (retain-report! ctx packet original text accept-s acceptance tokens kit-checks kit-bounces nil nil))
+  ([ctx packet original text accept-s acceptance tokens kit-checks kit-bounces kit-result work]
    (let [env (:env ctx)
          recovery (state/undelivered-dir env)
          saved (try
@@ -304,6 +333,8 @@
                        tokens (assoc "tokens" tokens)
                        (some? kit-checks) (assoc "kit_checks" kit-checks)
                        (some? kit-bounces) (assoc "kit_bounces" kit-bounces)
+                       (some? kit-result) (assoc "kit_result" kit-result)
+                       (some? work) (assoc "work" work)
                        (state/valid-run-id? run-id) (assoc "run_id" run-id))]
            (state/append-jsonl! (state/history-path env) entry)
            true))))))
@@ -330,9 +361,11 @@
                           tokens (usage/normalize (get value "tokens"))
                           kit-checks (normalize-kit-checks (get value "kit_checks"))
                           kit-bounces (normalize-kit-bounces (get value "kit_bounces"))
-                          delivered (forward-report ctx report-text accept-s acceptance tokens kit-checks kit-bounces)]
+                          kit-result (normalize-kit-result (get value "kit_result"))
+                          work (normalize-work (get value "work"))
+                          delivered (forward-report ctx report-text accept-s acceptance tokens kit-checks kit-bounces kit-result work)]
                       (if (nil? delivered)
-                        (if (retain-report! ctx packet path report-text accept-s acceptance tokens kit-checks kit-bounces)
+                        (if (retain-report! ctx packet path report-text accept-s acceptance tokens kit-checks kit-bounces kit-result work)
                           (do (swap! reported conj false) false)
                           true)
                         (do (swap! reported conj delivered) false)))
@@ -431,16 +464,21 @@
 
 (defn- filtered-ask-env
   ([env accept-s acceptance tokens]
-   (filtered-ask-env env accept-s acceptance tokens nil nil))
+   (filtered-ask-env env accept-s acceptance tokens nil nil nil nil))
   ([env accept-s acceptance tokens kit-checks kit-bounces]
+   (filtered-ask-env env accept-s acceptance tokens kit-checks kit-bounces nil nil))
+  ([env accept-s acceptance tokens kit-checks kit-bounces kit-result work]
    (let [clean (reduce dissoc env ["ASK_OUTBOX" "ASK_ACCEPT" "ASK_ACCEPT_S" "ASK_ACCEPTANCE" "ASK_TOKENS"
-                                   "ASK_KIT" "ASK_KIT_DONE" "ASK_KIT_CHECKS" "ASK_KIT_BOUNCES"])]
+                                   "ASK_KIT" "ASK_KIT_DONE" "ASK_KIT_CHECKS" "ASK_KIT_BOUNCES"
+                                   "ASK_KIT_RESULT" "ASK_WORK"])]
      (cond-> (assoc clean "ASK_KIT_DONE" "1")
        (some? accept-s) (assoc "ASK_ACCEPT_S" (str accept-s))
        (some? acceptance) (assoc "ASK_ACCEPTANCE" (encode-compact-json acceptance))
        tokens (assoc "ASK_TOKENS" (encode-compact-json tokens))
        (some? kit-checks) (assoc "ASK_KIT_CHECKS" (encode-compact-json kit-checks))
-       (some? kit-bounces) (assoc "ASK_KIT_BOUNCES" (str kit-bounces))))))
+       (some? kit-bounces) (assoc "ASK_KIT_BOUNCES" (str kit-bounces))
+       (some? kit-result) (assoc "ASK_KIT_RESULT" (encode-compact-json kit-result))
+       (some? work) (assoc "ASK_WORK" (encode-compact-json work))))))
 
 (defn- list-outbox-entries [outbox]
   (try

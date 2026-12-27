@@ -782,3 +782,46 @@
         (is (str/includes? (:task add) "- /skills/unalike/SKILL.md")))
       (is (some #(= dir (str %)) (sandbox/writable-paths (:env ctx)))
           "the sandbox may write to the shared design log"))))
+
+(deftest kit-version-hashes-kit-content-and-skill-files
+  (fs/with-temp-dir [root {}]
+    (let [bin (fs/create-dirs (fs/path root "bin"))
+          skill (fs/path root "skills" "demo")
+          _ (write-text! (fs/path skill "SKILL.md") "# Demo v1\n")
+          _ (write-text! (fs/path root "agents/kits.json")
+                       (json/generate-string
+                        {"demo" {"brief" "Brief" "skills" ["own/demo"] "checks" ["refs"]}
+                         "missing" {"brief" "B" "skills" ["acme/pack/nope"] "checks" []}}))
+          ctx (assoc (test-ctx root) :bin-dir (str bin))
+          v1 (kit/kit-version ctx "demo")]
+      (is (re-matches #"[0-9a-f]{12}" v1))
+      (is (= v1 (kit/kit-version ctx "demo")))
+      (is (re-matches #"[0-9a-f]{12}" (kit/kit-version ctx "missing"))
+          "a missing skill is part of the hash and does not crash")
+      (write-text! (fs/path skill "SKILL.md") "# Demo v2\n")
+      (is (not= v1 (kit/kit-version ctx "demo")) "bytes of skill files are hashed")
+      (let [v2 (kit/kit-version ctx "demo")]
+        (write-text! (fs/path skill "extra.md") "more\n")
+        (is (not= v2 (kit/kit-version ctx "demo")) "new files in the skill folder change the hash"))
+      (is (= {"demo" (kit/kit-version ctx "demo")
+              "missing" (kit/kit-version ctx "missing")}
+             (kit/kit-versions ctx ["demo" "missing"]))))))
+
+(deftest bounce-state-reads-plain-broken-and-json
+  (fs/with-temp-dir [root {}]
+    (let [env {"TMPDIR" (str root)}
+          rid "run-bounce-0123456789"
+          path (kit/bounce-path env rid)]
+      (is (= {:count 0 :first nil :bounced []} (kit/bounce-state env rid)))
+      (spit path "2")
+      (is (= 2 (kit/bounce-count env rid)))
+      (is (= {:count 2 :first nil :bounced []} (kit/bounce-state env rid)))
+      (spit path "{not json")
+      (is (= 0 (kit/bounce-count env rid)) "a broken file does not crash")
+      (spit path (json/generate-string {"count" 1 "first" [1 2] "bounced" ["refs:a"]}))
+      (is (= {:count 1 :first [1 2] :bounced ["refs:a"]} (kit/bounce-state env rid)))
+      (spit path (json/generate-string {"count" "x" "first" ["a"] "bounced" "no"}))
+      (is (= {:count 0 :first nil :bounced []} (kit/bounce-state env rid)))
+      (is (= 1 (kit/increment-bounce! env rid)))
+      (is (= {"count" 1 "first" nil "bounced" []}
+             (json/parse-string (slurp path)))))))

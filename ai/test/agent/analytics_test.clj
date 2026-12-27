@@ -1,5 +1,7 @@
 (ns agent.analytics-test
   (:require [agent.analytics :as analytics]
+            [agent.analytics.kits :as kits]
+            [agent.state :as state]
             [babashka.fs :as fs]
             [cheshire.core :as json]
             [clojure.string :as str]
@@ -105,3 +107,299 @@
              (mapv (get kits "debunk") ["runs" "pass_pct" "passed" "checked" "bounces"])))
       (is (= [1 100.0 1 1 1]
              (mapv (get kits "testing") ["runs" "pass_pct" "passed" "checked" "bounces"]))))))
+
+(defn- start-event [name role model at extra]
+  (merge {"event" "start" "name" name "role" role "model" model "at" at} extra))
+
+(defn- report-event [name at extra]
+  (merge {"event" "report" "name" name "at" at "checks" [1 1]} extra))
+
+(defn- work [requests calls failed repeated chars waits models]
+  {"requests" requests "calls" calls "failed" failed "repeated" repeated
+   "result_chars" chars "permission_waits" waits "models" models})
+
+(defn- graded-runs [prefix role model kit grades]
+  (vec
+   (mapcat
+    (fn [i grade]
+      (let [name (str prefix i)]
+        [(start-event name role model (* i 10)
+                      (if kit
+                        {"kit" [kit] "kit_version" {kit "aaaaaaaaaaaa"}}
+                        {}))
+         (report-event name (+ 5 (* i 10))
+                       (if kit
+                         {"kit_checks" [1 1] "kit_bounces" 0
+                          "kit_result" {"first" [1 1] "bounced" []
+                                        "waived" [] "open" [] "not_run" []}}
+                         {}))
+         {"event" "grade" "name" name "grade" grade}]))
+    (range)
+    grades)))
+
+(deftest work-models-credit-runs-and-model-kit-table
+  (fs/with-temp-dir [root {}]
+    (let [cache (fs/path root "cache")
+          _ (fs/create-dirs (fs/path cache "opencode"))
+          _ (spit (str (fs/path cache "opencode" "models.json"))
+                  (json/generate-string
+                   {"openai" {"models" {"gpt-6.2-sol" {"cost" {"input" 2 "output" 4}}}}}))
+          env {"AGENT_ANALYTICS_HISTORY" (str (fs/path root "history.jsonl"))
+               "XDG_CACHE_HOME" (str cache)}
+          events
+          [(start-event "r1" "implement" "omp:opencode-go/subq-savant-1.5" 0
+                        {"kit" ["debunk"] "kit_version" {"debunk" "aaaa00000001"}})
+           (report-event "r1" 10
+                         {"kit_checks" [2 2] "kit_bounces" 0
+                          "kit_result" {"first" [2 2] "bounced" [] "waived" [] "open" [] "not_run" []}
+                          "tokens" {"input" 1000000 "output" 500000}
+                          "work" (work 10 20 2 4 1000 1
+                                       {"openai-codex/gpt-6.2-sol" 8
+                                        "opencode-go/subq-savant-1.5" 2})})
+           {"event" "grade" "name" "r1" "grade" "pass"}
+           (start-event "r2" "implement" "omp:openai-codex/gpt-6.2-sol" 20 {})
+           (report-event "r2" 30
+                         {"work" (work 4 8 0 0 300 2
+                                       {"openai-codex/gpt-6.2-sol" 4})})
+           {"event" "grade" "name" "r2" "grade" "fail"}
+           (start-event "r3" "review" "omp:openai-codex/gpt-6.2-sol" 40 {})
+           (report-event "r3" 50
+                         {"work" (work 6 12 1 1 400 0
+                                       {"openai-codex/gpt-6.2-sol" 6})})
+           {"event" "grade" "name" "r3" "grade" "pass"}
+           (start-event "r4" "implement" "omp:opencode-go/subq-savant-1.5" 60 {})
+           (report-event "r4" 70
+                         {"work" (work 10 10 0 0 100 0
+                                       {"openai-codex/gpt-6.2-sol" 5
+                                        "opencode-go/subq-savant-1.5" 5})})
+           {"event" "grade" "name" "r4" "grade" "partial"}]
+          report (analytics/analyze env events)
+          models (get report "models")
+          model-row (fn [role model]
+                      (first (filter #(and (= role (get % "role"))
+                                           (= model (get % "model")))
+                                     models)))
+          gpt-impl (model-row "implement" "omp:openai-codex/gpt-6.2-sol")
+          gpt-review (model-row "review" "omp:openai-codex/gpt-6.2-sol")
+          subq-impl (model-row "implement" "omp:opencode-go/subq-savant-1.5")
+          model-kits (get report "model_kits")
+          kit-row (fn [model kit]
+                    (first (filter #(and (= model (get % "model"))
+                                         (= kit (get % "kit")))
+                                   model-kits)))]
+      (is (= [2 1 50.0]
+             [(get gpt-impl "started") (get-in gpt-impl ["grades" "pass"])
+              (get gpt-impl "quality_pct")]))
+      (is (= [1 1 100.0]
+             [(get gpt-review "started") (get-in gpt-review ["grades" "pass"])
+              (get gpt-review "quality_pct")]))
+      (is (= [1 {} nil]
+             [(get subq-impl "started") (into {} (get subq-impl "grades"))
+              (get subq-impl "quality_pct")]))
+      (is (= 1 (get report "uncredited_grades")))
+      (let [r (kit-row "omp:openai-codex/gpt-6.2-sol" "debunk")]
+        (is (= [1 [1 1] [1 1] [1 1] 100.0 10 0]
+               (mapv #(get r %) ["runs" "accept" "kit_first" "kit_final" "pass_pct"
+                                 "p50_s" "bounces"])))
+        (is (= 4.0 (get r "cost_per_run"))))
+      (let [r (kit-row "omp:openai-codex/gpt-6.2-sol" "none")]
+        (is (= [1 [1 1] [0 0] [0 0] 0.0]
+               (mapv #(get r %) ["runs" "accept" "kit_first" "kit_final" "pass_pct"]))
+            "kit checks never count against runs without a kit"))
+      (is (nil? (kit-row "omp:opencode-go/subq-savant-1.5" "none")))
+      (is (= ["omp:openai-codex/gpt-6.2-sol" "omp:opencode-go/subq-savant-1.5"]
+             (mapv #(get % "model") (get report "model_work"))))
+      (is (= [1 0] [(get (first (get report "kit_versions")) "runs")
+                    (count (get (first (get report "kit_versions")) "checks"))])))))
+
+(deftest no-qualifying-model-credits-start-but-not-grade
+  (let [env {"HOME" "/nonexistent"}
+        report (analytics/analyze
+                env
+                [(start-event "r1" "implement" "omp:starter" 0
+                              {"kit" ["debunk"] "kit_version" {"debunk" "abc123abc123"}})
+                 (report-event "r1" 10
+                               {"kit_checks" [1 1] "kit_bounces" 1
+                                "kit_result" {"first" [1 2] "bounced" ["prose:ai-word:x"]
+                                              "waived" [] "open" [] "not_run" []}
+                                "work" (work 2 4 1 1 20 1 {"openai/one" 1 "other/two" 1})})
+                 {"event" "grade" "name" "r1" "grade" "fail"}])
+        models (get report "models")
+        row (first (get report "model_kits"))]
+    (is (= [1 "omp:starter" {} nil]
+           [(get (first models) "started") (get (first models) "model")
+            (into {} (get (first models) "grades")) (get (first models) "quality_pct")]))
+    (is (= 1 (get report "uncredited_grades")))
+    (is (= [1 [0 1] [1 1] {} nil 1 1.0]
+           (mapv #(get row %) ["runs" "kit_first" "kit_final" "grades"
+                               "pass_pct" "bounces" "bounces_per_run"])))
+    (is (= ["omp:starter"] (mapv #(get % "model") (get report "model_work"))))
+    (is (nil? (get (first (get report "kits")) "pass_pct")))))
+
+(deftest accept-and-kit-checks-are-counted-apart
+  (let [report (analytics/analyze
+                {"HOME" "/nonexistent"}
+                [(start-event "r1" "implement" "omp:m" 0
+                              {"kit" ["debunk"] "kit_version" {"debunk" "aaaa00000001"}})
+                 (report-event "r1" 10
+                               {"checks" [1 2] "kit_checks" [1 1] "kit_bounces" 0
+                                "kit_result" {"first" [1 1] "bounced" [] "waived" []
+                                              "open" [] "not_run" []}})])
+        row (first (get report "model_kits"))]
+    (is (= [1 1 [0 1] [1 1] [1 1]]
+           (mapv #(get row %) ["runs" "reported" "accept" "kit_first" "kit_final"])))))
+
+(deftest work-event-corrects-report-work
+  (let [env {"HOME" "/nonexistent"}
+        report (analytics/analyze
+                env
+                [(start-event "r1" "implement" "omp:starter" 0 {})
+                 (report-event "r1" 10
+                               {"work" (work 10 10 0 0 100 0 {"starter" 10})})
+                 {"event" "grade" "name" "r1" "grade" "pass"}
+                 {"event" "work" "name" "r1"
+                  "work" (work 2 4 1 1 20 1 {"worker" 10})}])
+        models (get report "models")
+        work-row (first (get report "model_work"))]
+    (is (= ["omp:worker"]
+           (mapv #(get % "model") models)))
+    (is (= [1 100.0] [(get (first models) "started") (get (first models) "quality_pct")]))
+    (is (= ["omp:worker" 1 2 4 2.0 25.0 25.0 20 1]
+           (mapv #(get work-row %) ["model" "runs" "requests" "calls" "calls_per_request"
+                                    "failed_pct" "repeated_pct" "result_chars"
+                                    "permission_waits"])))
+    (is (empty? (get report "model_kits")))
+    (is (= 0 (get report "uncredited_grades")))))
+
+(deftest kit-version-table-groups-ids-by-check-newest-first
+  (let [env {"HOME" "/nonexistent"}
+        report (analytics/analyze
+                env
+                [(start-event "r1" "implement" "omp:m" 0
+                              {"kit" ["debunk"] "kit_version" {"debunk" "aaaa00000001"}})
+                 (report-event "r1" 10
+                               {"kit_checks" [1 3] "kit_bounces" 2
+                                "kit_result" {"first" [1 3]
+                                              "bounced" ["prose:ai-word:a" "prose:ai-word:b"
+                                                         "refs:a:1"]
+                                              "waived" ["test-lint:skip:f:1"]
+                                              "open" ["unused:foo" "unused:bar"]
+                                              "not_run" ["proof"]}})
+                 (start-event "r2" "implement" "omp:m" 100
+                              {"kit" ["debunk"] "kit_version" {"debunk" "bbbb00000002"}})
+                 (report-event "r2" 110
+                               {"kit_checks" [1 1] "kit_bounces" 0
+                                "kit_result" {"first" [1 1]
+                                              "bounced" ["prose:summary-closer:z"]
+                                              "waived" [] "open" []
+                                              "not_run" ["design" "proof"]}})
+                 (start-event "r3" "implement" "omp:m" 50
+                              {"kit" ["debunk"] "kit_version" {"debunk" "aaaa00000001"}})
+                 (report-event "r3" 60
+                               {"kit_checks" [1 2] "kit_bounces" 1
+                                "kit_result" {"first" [1 2] "bounced" ["refs:b:2"]
+                                              "waived" [] "open" [] "not_run" []}})
+                 (start-event "r4" "implement" "omp:m" 200 {"kit" ["debunk"]})
+                 (report-event "r4" 210
+                               {"kit_checks" [1 1] "kit_bounces" 0
+                                "kit_result" {"first" [1 1] "bounced" ["meta:missing:x"]
+                                              "waived" [] "open" [] "not_run" []}})])
+        versions (get report "kit_versions")
+        by-version (into {} (map (juxt #(get % "version") identity)) versions)
+        aaaa (get by-version "aaaa00000001")
+        bbbb (get by-version "bbbb00000002")
+        unknown (get by-version "unknown")
+        counts (fn [row check] (into {} (get-in row ["checks" check])))]
+    (is (= ["refs" "proof" "test-lint"]
+           (mapv kits/check-group ["refs:a:1" "proof" "test-lint:skip:x:1"])))
+    (is (= ["unknown" "bbbb00000002" "aaaa00000001"]
+           (mapv #(get % "version") versions)))
+    (is (= [2 "bounced" 2] [(get aaaa "runs") "bounced" (get (counts aaaa "prose") "bounced")]))
+    (is (= {"bounced" 2 "waived" 0 "open" 0 "not_run" 0} (counts aaaa "refs")))
+    (is (= [1 0 2 1]
+           [(get-in aaaa ["checks" "test-lint" "waived"])
+            (get-in aaaa ["checks" "design" "not_run"] 0)
+            (get-in aaaa ["checks" "unused" "open"])
+            (get-in aaaa ["checks" "proof" "not_run"])]))
+    (is (= [1 1 1]
+           [(get-in bbbb ["checks" "prose" "bounced"])
+            (get-in bbbb ["checks" "design" "not_run"])
+            (get-in bbbb ["checks" "proof" "not_run"])]))
+    (is (= 1 (get-in unknown ["checks" "meta" "bounced"])))))
+
+(deftest model-work-table-medians-per-run
+  (let [env {"HOME" "/nonexistent"}
+        events (vec
+                (mapcat
+                 (fn [[i requests calls failed repeated chars waits]]
+                   (let [name (str "r" i)]
+                     [(start-event name "implement" "omp:openai-codex/gpt-6.2-sol" (* i 10) {})
+                      (report-event name (+ 5 (* i 10))
+                                    {"work" (work requests calls failed repeated chars waits
+                                                  {"openai-codex/gpt-6.2-sol" requests})})]))
+                 [[1 10 20 2 2 100 1]
+                  [2 20 40 8 8 200 2]
+                  [3 30 60 18 18 300 3]]))
+        report (analytics/analyze env events)
+        row (first (get report "model_work"))]
+    (is (= [3 20 40 2.0 20.0 20.0 200 2]
+           (mapv #(get row %) ["runs" "requests" "calls" "calls_per_request"
+                               "failed_pct" "repeated_pct" "result_chars"
+                               "permission_waits"])))))
+
+(deftest kit-suggestions-require-ten-graded-runs-and-beat-first-candidate
+  (fs/with-temp-dir [root {}]
+    (let [roles-path (state/join-path (state/module-dir) "agents" "roles.json")
+          roles (state/parse-json! (slurp roles-path))
+          first-agent (first (get-in roles ["implement" "agents"]))
+          before (slurp roles-path)
+          env {"AGENT_ANALYTICS_HISTORY" (str (fs/path root "history.jsonl"))}
+          events (vec (concat
+                       (graded-runs "base" "implement" first-agent nil ["pass" "fail"])
+                       (graded-runs "kit1" "implement" "omp:kit-model" "debunk"
+                                    (concat (repeat 6 "pass") (repeat 4 "fail")))
+                       (graded-runs "kit2" "implement" "omp:other-model" "debunk"
+                                    (concat (repeat 7 "pass") (repeat 3 "fail")))))
+          report (analytics/analyze env events)
+          suggestions (get report "suggestions")]
+      (is (some #(str/includes?
+                  %
+                  "{\"implement\":{\"kits\":{\"debunk\":[\"omp:other-model\",\"omp:kit-model\"]}}}")
+                suggestions))
+      (is (= before (slurp roles-path))))))
+
+(deftest no-kit-suggestion-under-ten-runs-or-not-beating
+  (fs/with-temp-dir [root {}]
+    (let [roles-path (state/join-path (state/module-dir) "agents" "roles.json")
+          roles (state/parse-json! (slurp roles-path))
+          first-agent (first (get-in roles ["implement" "agents"]))
+          env {"AGENT_ANALYTICS_HISTORY" (str (fs/path root "history.jsonl"))}
+          base (graded-runs "base" "implement" first-agent nil ["pass" "fail"])
+          under-ten (analytics/analyze
+                     env
+                     (vec (concat base
+                                  (graded-runs "kit" "implement" "omp:kit-model" "debunk"
+                                               (repeat 9 "pass")))))
+          equal (analytics/analyze
+                 env
+                 (vec (concat base
+                              (graded-runs "kit" "implement" "omp:kit-model" "debunk"
+                                           (concat (repeat 5 "pass") (repeat 5 "fail"))))))]
+      (is (not-any? #(str/includes? % "{\"implement\"")
+                    (get under-ten "suggestions")))
+      (is (not-any? #(str/includes? % "{\"implement\"")
+                    (get equal "suggestions"))))))
+
+(deftest old-journal-keeps-new-tables-empty
+  (let [env {"HOME" "/nonexistent"}
+        report (analytics/analyze
+                env
+                [{"event" "start" "name" "r1" "role" "implement" "model" "m" "at" 0
+                  "kit" ["debunk"]}
+                 {"event" "report" "name" "r1" "at" 10 "kit_checks" [4 4] "kit_bounces" 1}
+                 {"event" "grade" "name" "r1" "grade" "pass"}])]
+    (is (empty? (get report "model_kits")))
+    (is (empty? (get report "kit_versions")))
+    (is (empty? (get report "model_work")))
+    (is (= 0 (get report "uncredited_grades")))
+    (is (= 1 (count (get report "kits"))))))

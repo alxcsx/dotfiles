@@ -5,6 +5,7 @@ import { resolve as resolvePath } from "node:path";
 import { callGate, runJsonCli } from "../../lib/agent-cli.ts";
 
 export default function (pi) {
+  const work = trackWork(pi);
   pi.on("tool_call", async (event, ctx) => {
     const input = event.input ?? {};
     const name = event.toolName;
@@ -35,6 +36,7 @@ export default function (pi) {
     }
     for (const call of calls) {
       const decision = await callGate("omp", { ...call, cwd });
+      if (decision?.permissionWait === true) work.permissionWait();
       if (decision?.permissionDecision === "deny") {
         let reason = decision.permissionDecisionReason ?? "Blocked by agent-gate";
         const specFiles = (process.env.ASK_SPEC_FILES ?? "").split("\n").filter(Boolean);
@@ -54,7 +56,7 @@ export default function (pi) {
     if (failurePacket(event.last_assistant_message)) return; // see reportFailure
     const content = event.last_assistant_message?.content;
     const text = Array.isArray(content) ? content.filter(b => b.type === "text").map(b => b.text).join("\n") : content;
-    const result = await callGate("omp", { last_assistant_message: text || "finished", tokens: tokensUsed(ctx) }, "stop");
+    const result = await callGate("omp", { last_assistant_message: text || "finished", tokens: tokensUsed(ctx), work: work.snapshot() }, "stop");
     if (result?.decision === "block") return { decision: "block", reason: result.reason };
   });
 }
@@ -63,6 +65,57 @@ export default function (pi) {
 function tokensUsed(ctx) {
   const used = ctx?.sessionManager?.getUsageStatistics?.();
   return used && { input: used.input, output: used.output, cache_read: used.cacheRead, cache_write: used.cacheWrite };
+}
+
+// Counts model requests per serving model and tool work over the whole session,
+// including turns after a bounce. Sent with the stop payload as `work`.
+function trackWork(pi) {
+  const stats = { requests: 0, calls: 0, failed: 0, repeated: 0, result_chars: 0, permission_waits: 0, models: {} };
+  const seen = new Set();
+  pi.on("before_provider_request", (_event, ctx) => {
+    stats.requests++;
+    const id = modelId(ctx?.model);
+    stats.models[id] = (stats.models[id] ?? 0) + 1;
+  });
+  pi.on("tool_result", (event) => {
+    stats.calls++;
+    if (event?.isError) stats.failed++;
+    const key = `${event?.toolName ?? ""}\u0000${stableStringify(event?.input)}`;
+    if (seen.has(key)) stats.repeated++;
+    seen.add(key);
+    stats.result_chars += resultChars(event?.content);
+  });
+  return {
+    permissionWait() { stats.permission_waits++; },
+    snapshot() { return { ...stats, models: { ...stats.models } }; },
+  };
+}
+
+function modelId(model) {
+  if (!model) return "unknown";
+  if (typeof model === "string") return model;
+  return model.provider && model.id ? `${model.provider}/${model.id}` : String(model.id ?? model.provider ?? "unknown");
+}
+
+function stableStringify(value) {
+  try {
+    if (value === null || typeof value !== "object") return JSON.stringify(value);
+    if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(",")}}`;
+  } catch {
+    return String(value);
+  }
+}
+
+function resultChars(content) {
+  if (typeof content === "string") return content.length;
+  if (!Array.isArray(content)) return 0;
+  let chars = 0;
+  for (const block of content) {
+    if (typeof block === "string") chars += block.length;
+    else if (block && typeof block.text === "string") chars += block.text.length;
+  }
+  return chars;
 }
 
 // A long delegated run asks its orchestrator for guidance instead of being cut off.

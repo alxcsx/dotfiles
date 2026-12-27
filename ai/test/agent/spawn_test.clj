@@ -207,6 +207,9 @@
             (#'spawn/launch! ctx "boss" {"target" "ui" "args" ["fix" "layout"] "effort" "" "sudo" ""
                                          "keep" false "sandbox" "off" "review_of" "" "cwd" (str repo)
                                          "attempt" 0 "limits" {} "kit" ["debunk"]})))
+        (is (= {"debunk" (kit/kit-version ctx "debunk")}
+               (get (first (filter #(= "start" (get % "event")) (spawn/read-history ctx)))
+                    "kit_version")))
         (is (str/includes? (str err-buf) "acme/pack/missing") "missing skill warns instead of stopping")
         (is (= 240 (nth (first @watcher-cmds) 3)))
         (let [launch-file (first (fs/glob (fs/path root "state/agents/launches") "*.json"))
@@ -230,3 +233,33 @@
 (defn- write-text! [path content]
   (fs/create-dirs (fs/parent path))
   (spit (str path) content :encoding "UTF-8"))
+
+(deftest pick-orders-kit-candidates-after-expiring-and-before-agents
+  (fs/with-temp-dir [root {}]
+    (let [ctx {:bin-dir (str (fs/create-dirs (fs/path root "bin")))
+               :env {"HOME" (str root)}
+               :now-fn (constantly 1000)
+               :which-fn (fn [cmd] (str "/bin/" cmd))}
+          rows {"claude" "ok" "agy" "ok" "codex" "ok"}]
+      (write-text! (fs/path root "agents" "roles.json")
+                   (json/generate-string
+                    {"implement" {"agents" ["claude:sonnet" "agy:hydrogen"]
+                                   "expiring" ["agy:neon"]
+                                   "kits" {"ui" ["claude:opus" "omp:openai-codex/gpt-6.2-sol"]
+                                           "testing" ["claude:haiku"]}}}))
+      (let [pick (fn [rows kits] (vec (rest (spawn/pick ctx "implement" rows #{} kits))))]
+        (is (= ["claude" "sonnet"] (pick rows [])) "no kit keeps agents order")
+        (is (= ["claude" "opus"] (pick rows ["ui"]))
+            "kit candidates go before the role's agents")
+        (is (= ["omp" "openai-codex/gpt-6.2-sol"] (pick (assoc rows "claude" "out") ["ui"]))
+            "kit candidates keep the quota rules")
+        (is (= ["claude" "haiku"] (pick rows ["testing" "ui"]))
+            "the run's kit order decides candidate order")
+        (is (= ["claude" "opus"] (pick rows ["ui" "testing"])))
+        (cooldown/record! ctx "claude:opus" "outage" 2000 "limit")
+        (is (= ["omp" "openai-codex/gpt-6.2-sol"] (pick rows ["ui"]))
+            "kit candidates keep the cooldown rules")
+        (write-text! (fs/path root "agents" "disabled.json") (json/generate-string ["claude:opus"]))
+        (cooldown/clear! ctx "claude:opus")
+        (is (= ["omp" "openai-codex/gpt-6.2-sol"] (pick rows ["ui"]))
+            "kit candidates keep the disabled rules")))))

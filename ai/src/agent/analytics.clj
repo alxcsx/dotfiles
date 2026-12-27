@@ -1,6 +1,7 @@
 (ns agent.analytics
   "Analyze agent delegation history, gate friction, quota burn, and choke points."
-  (:require [agent.analytics.milestones :as milestones]
+  (:require [agent.analytics.kits :as kits]
+            [agent.analytics.milestones :as milestones]
             [agent.analytics.ranking :as ranking]
             [agent.analytics.render :as render]
             [agent.disabled :as disabled]
@@ -17,7 +18,7 @@
             [flatland.ordered.map :as ordered]))
 
 (declare analyze rank load-events sync-remote parse-float cli-error record-event most-common
-         summarize-models summarize-kits summarize-gates summarize-verifies attributed-burn build-suggestions)
+         aggregate-runs summarize-models summarize-gates summarize-verifies attributed-burn build-suggestions)
 
 ;; ---------------------------------------------------------------------------
 ;; CLI
@@ -135,33 +136,45 @@
 ;; Analysis
 
 (defn percentile [values pct]
-  (when (seq values)
-    (let [s (vec (sort values))
-          n (count s)
-          idx (min (dec n)
-                   (max 0 (long (value/round (* (dec n) (double pct))))))]
-      (nth s (int idx)))))
+  (kits/percentile values pct))
 
 (defn analyze
   ([env events] (analyze env events nil))
   ([env events days]
-   (let [{:keys [owner runs kit-owner kit-runs gates verifies grades]}
-         (reduce record-event {:started {} :owner {} :runs (ordered/ordered-map)
-                               :kit-owner {} :kit-runs (ordered/ordered-map)
-                               :gates [] :verifies [] :grades (ordered/ordered-map)}
+   (let [{:keys [runs grades gates verifies]}
+         (reduce record-event {:started {} :runs (ordered/ordered-map)
+                               :grades (ordered/ordered-map)
+                               :gates [] :verifies []}
                  events)
-         models (summarize-models owner runs grades)
-         kits (summarize-kits kit-owner kit-runs grades)
+         roles (try
+                 (state/parse-json! (slurp (state/join-path (state/module-dir) "agents" "roles.json")))
+                 (catch Exception _ {}))
+         kit-analysis (kits/analyze runs grades
+                                    (partial models/prices (models/catalog env))
+                                    roles)
+         credited (:runs kit-analysis)
+         owner (into {} (map (fn [[name run]] [name [(:role run) (:model run)]])) credited)
+         grades-credited (into {} (keep (fn [[name run]]
+                                          (when (and (:grade-included? run) (some? (:grade run)))
+                                            [name (:grade run)])))
+                               credited)
+         runs-agg (aggregate-runs credited)
+         models (summarize-models owner runs-agg grades-credited)
          gate-summary (summarize-gates gates)
          verify-summary (summarize-verifies verifies)]
      (state/omap
-      "attributed_burn_pct" (attributed-burn runs)
+      "attributed_burn_pct" (attributed-burn runs-agg)
       "pool_burn_pct" (quota-history env days)
       "models" models
-      "kits" kits
+      "kits" (:kits kit-analysis)
+      "uncredited_grades" (:uncredited-grades kit-analysis)
+      "model_kits" (:model-kits kit-analysis)
+      "kit_versions" (:kit-versions kit-analysis)
+      "model_work" (:work kit-analysis)
       "gate" gate-summary
       "verify" verify-summary
-      "suggestions" (build-suggestions models gate-summary)))))
+      "suggestions" (vec (concat (build-suggestions models gate-summary)
+                                 (:suggestions kit-analysis)))))))
 
 (defn rank
   "Roles and scored models for the Herdr Models panel (`--ranking`, always JSON)."
@@ -287,30 +300,6 @@
           "write_auto" (:write-auto r)
           "write_prompted" (:write-prompted r)
           "write_blocked" (:write-blocked r)))))))
-
-(defn- summarize-kits [kit-owner kit-runs grades]
-  (let [graded (reduce (fn [acc [name grade]]
-                         (reduce (fn [m kit]
-                                   (update m kit (fn [counts]
-                                                   (update (or counts (ordered/ordered-map))
-                                                           grade (fnil inc 0)))))
-                                 acc (get kit-owner name)))
-                       {} grades)]
-    (vec
-     (for [kit (sort (keys kit-runs))]
-       (let [r (get kit-runs kit)
-             gr (or (get graded kit) (ordered/ordered-map))
-             graded-total (reduce + 0 (vals gr))
-             pass-pct (when (pos? graded-total)
-                        (value/round (/ (* 100.0 (get gr "pass" 0)) graded-total) 1))]
-         (state/omap
-          "kit" kit
-          "runs" (:runs r)
-          "grades" gr
-          "pass_pct" pass-pct
-          "passed" (:passed r)
-          "checked" (:checked r)
-          "bounces" (:bounces r)))))))
 
 (defn- attributed-burn [runs]
   (let [pools
@@ -502,15 +491,15 @@
 (defn- record-report [r start e]
   (let [at (get e "at")
         started-at (get start "at")
-        r (update r :reported inc)
+        r (assoc r :reported 1 :report e)
         r (if (and (number? at) (number? started-at))
             (let [diff (- at started-at)]
-              (update r :seconds conj (if (pos? diff) diff 0)))
+              (assoc r :seconds [(if (pos? diff) diff 0)]))
             r)
         checks (get e "checks")
         [done total] (when (sequential? checks) checks)
         r (if (and (number? done) (number? total))
-            (-> r (update :checked inc) (update :passed + (if (== done total) 1 0)))
+            (assoc r :checked 1 :passed (if (== done total) 1 0))
             r)
         turns (get e "turns")
         tokens (usage/normalize (get e "tokens"))
@@ -518,85 +507,53 @@
         age (get e "quota_age_s")
         accept (get e "accept_s")
         r (cond-> r
-            (number? turns) (update :turns conj turns)
-            tokens (update :tokens conj tokens)
-            (integer? scope-out) (update :scoped inc)
-            (and (integer? scope-out) (pos? scope-out)) (update :scope-out inc)
-            (and (number? age) (> age 150)) (update :stale inc)
-            (number? accept) (update :accept-s conj accept))
+            (number? turns) (assoc :turns [turns])
+            tokens (assoc :tokens [tokens])
+            (integer? scope-out) (assoc :scoped 1)
+            (and (integer? scope-out) (pos? scope-out)) (assoc :scope-out 1)
+            (and (number? age) (> age 150)) (assoc :stale 1)
+            (number? accept) (assoc :accept-s [accept])
+            (contains? e "work") (assoc :work (get e "work")))
         q0 (get start "quota")
         q1 (get e "quota")]
     (cond
       (not (and (map? q0) (map? q1))) r
-      (:shared start) (update r :quota-shared inc)
+      (:shared start) (assoc r :quota-shared 1)
       :else
       (reduce-kv (fn [r win v0]
                    (let [v1 (get q1 win)]
                      (if (and (number? v0) (number? v1))
                        (let [x (* (- v0 v1) 100.0)]
-                         (update-in r [:quota-drops win] (fnil conj []) (max 0.0 x)))
+                         (assoc-in r [:quota-drops win] [(max 0.0 x)]))
                        r)))
                  r q0))))
 
-(defn- event-kits [e]
-  (let [raw (get e "kit")]
-    (cond
-      (sequential? raw) (vec (distinct (keep value/present raw)))
-      (string? raw) (vec (distinct (keep value/present (str/split raw #","))))
-      :else [])))
-
-(defn- record-kit-report [acc name e]
-  (let [kits (get-in acc [:kit-owner name])]
-    (if (empty? kits)
-      acc
-      (let [kc (get e "kit_checks")
-            [done total] (when (sequential? kc) kc)
-            checked? (and (number? done) (number? total))
-            passed-inc (if (and checked? (== done total)) 1 0)
-            bounces (let [b (get e "kit_bounces")] (if (integer? b) b 0))]
-        (reduce (fn [acc k]
-                  (update-in acc [:kit-runs k]
-                             (fn [r]
-                               (cond-> (update (or r {:runs 0 :passed 0 :checked 0 :bounces 0})
-                                               :bounces + bounces)
-                                 checked? (-> (update :checked inc) (update :passed + passed-inc))))))
-                acc kits)))))
-
-(defn- record-event [{:keys [started owner] :as acc} e]
+(defn- record-event [acc e]
   (let [ev (get e "event")
-        name (get e "name" "")]
+        name (get e "name" "")
+        started (get acc :started)]
     (case ev
       "start"
       (if (contains? e "model")
-        (let [k [(get e "role" "") (get e "model")]
-              routed (get e "routed")
-              kits (event-kits e)
-              acc (-> acc
-                      (mark-shared e)
-                      (assoc-in [:owner name] k)
-                      (update-in [:runs k]
-                                 (fn [r]
-                                   (cond-> (update (or r (new-agg)) :started inc)
-                                     (value/present routed) (update-in [:routed routed] (fnil inc 0))))))]
-          (if (seq kits)
-            (reduce (fn [a kit]
-                      (update-in a [:kit-runs kit]
-                                 (fn [r] (update (or r {:runs 0 :passed 0 :checked 0 :bounces 0}) :runs inc))))
-                    (assoc-in acc [:kit-owner name] kits)
-                    kits)
-            acc))
+        (-> acc
+            (mark-shared e)
+            (assoc-in [:runs name]
+                      {:role (get e "role" "")
+                       :model (get e "model")
+                       :at (get e "at")
+                       :kits (kits/event-kits e)
+                       :versions (kits/kit-versions e)
+                       :routed (get e "routed")}))
         acc)
 
       ("report" "exit" "done")
       (if-let [start (get started name)]
-        (let [closed (update acc :started dissoc name)
-              k (get owner name)]
+        (let [closed (update acc :started dissoc name)]
           (case ev
-            "report" (-> closed
-                         (update-in [:runs k] record-report start e)
-                         (record-kit-report name e))
-            "exit" (update-in closed [:runs k :exited] inc)
-            "done" (update-in closed [:runs k :done] inc)))
+            "report" (assoc-in closed [:runs name]
+                               (record-report (get-in closed [:runs name]) start e))
+            "exit" (update-in closed [:runs name :exited] (fnil inc 0))
+            "done" (update-in closed [:runs name :done] (fnil inc 0))))
         acc)
 
       "grade"
@@ -605,20 +562,59 @@
           (assoc-in acc [:grades name] grade)
           acc))
 
+      "work"
+      (let [work (get e "work")]
+        (if (and (map? work) (contains? (:runs acc) name))
+          (assoc-in acc [:runs name :work-correction] work)
+          acc))
+
       "write_gate"
-      (if-let [k (get owner name)]
+      (if (contains? (:runs acc) name)
         (if-let [metric (case (get e "action")
                           "auto" :write-auto
                           "prompted" :write-prompted
                           "blocked" :write-blocked
                           nil)]
-          (update-in acc [:runs k metric] inc)
+          (update-in acc [:runs name metric] (fnil inc 0))
           acc)
         acc)
 
       "gate" (update acc :gates conj e)
       "verify" (update acc :verifies conj e)
       acc)))
+
+(defn- aggregate-runs [runs]
+  (reduce
+   (fn [out run]
+     (update out [(:role run) (:model run)]
+             (fn [r]
+               (let [r (or r (new-agg))
+                     r (-> r (update :started inc))
+                     r (cond-> r
+                         (value/present (:routed run))
+                         (update-in [:routed (:routed run)] (fnil inc 0))
+                         (pos? (or (:reported run) 0))
+                         (-> (update :reported + (:reported run))
+                             (update :seconds into (:seconds run))
+                             (update :checked + (or (:checked run) 0))
+                             (update :passed + (or (:passed run) 0))
+                             (update :turns into (:turns run))
+                             (update :tokens into (:tokens run))
+                             (update :accept-s into (:accept-s run))
+                             (update :scoped + (or (:scoped run) 0))
+                             (update :scope-out + (or (:scope-out run) 0))
+                             (update :stale + (or (:stale run) 0))
+                             (update :quota-shared + (or (:quota-shared run) 0))
+                             (update :quota-drops #(merge-with into %
+                                                               (or (:quota-drops run) {}))))
+                         (pos? (or (:exited run) 0)) (update :exited + (:exited run))
+                         (pos? (or (:done run) 0)) (update :done + (:done run))
+                         (pos? (or (:write-auto run) 0)) (update :write-auto + (:write-auto run))
+                         (pos? (or (:write-prompted run) 0)) (update :write-prompted + (:write-prompted run))
+                         (pos? (or (:write-blocked run) 0)) (update :write-blocked + (:write-blocked run)))]
+                 r))))
+   (ordered/ordered-map)
+   (vals runs)))
 
 (defn- most-common [counter n]
   (->> (map-indexed vector counter)

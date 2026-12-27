@@ -5,7 +5,8 @@
             [agent.value :as value]
             [clojure.string :as str]))
 
-(declare model-columns summary-columns kit-columns)
+(declare model-columns summary-columns kit-columns model-kit-columns kit-version-columns work-columns
+         pass-text grade-text tokens-text)
 
 (defn fmt-dur [seconds]
   (cond
@@ -16,10 +17,18 @@
 (defn render-text [report]
   (let [models (get report "models")
         kits (get report "kits")
+        model-kits (get report "model_kits")
+        kit-versions (get report "kit_versions")
+        model-work (get report "model_work")
+        uncredited (get report "uncredited_grades" 0)
         gate (get report "gate")
         verify (get report "verify")]
     (if (and (empty? models)
              (empty? kits)
+             (empty? model-kits)
+             (empty? kit-versions)
+             (empty? model-work)
+             (not (pos? uncredited))
              (not (pos? (get gate "total" 0)))
              (not (pos? (get verify "total" 0))))
       (println "no telemetry recorded yet")
@@ -44,12 +53,7 @@
                                      (for [[w v] items]
                                        (str (state/value-text w) ":" (state/value-text v) "%")))
                            "-"))
-                  gr (get m "grades")
-                  pgf (if (seq gr)
-                        (str (state/value-text (get gr "pass" 0)) "/"
-                             (state/value-text (get gr "partial" 0)) "/"
-                             (state/value-text (get gr "fail" 0)))
-                        "-")]
+                  pgf (grade-text (get m "grades"))]
               (emit! (format model-columns
                              (state/value-text (get m "role"))
                              (state/value-text (get m "model"))
@@ -144,6 +148,82 @@
                              checks
                              (state/value-text (get k "bounces" 0)))))))
 
+        (when (pos? uncredited)
+          (emit! "")
+          (emit! (str "Grades left out (no model served 80% of requests): "
+                      (state/value-text uncredited))))
+
+        (when (seq model-kits)
+          (emit! "")
+          (emit! "Models x kits (passed/runs of accept[], and of the kit checks at the first and last stop):")
+          (emit! (format model-kit-columns "model" "kit" "runs" "accept" "kit 1st" "kit end" "p/g/f"
+                         "pass%" "p50" "tokens" "cost" "bounces"))
+          (doseq [row model-kits]
+            (emit! (format model-kit-columns
+                           (state/value-text (get row "model"))
+                           (state/value-text (get row "kit"))
+                           (state/value-text (get row "runs"))
+                           (pass-text (get row "accept"))
+                           (pass-text (get row "kit_first"))
+                           (pass-text (get row "kit_final"))
+                           (grade-text (get row "grades"))
+                           (if (some? (get row "pass_pct"))
+                             (format "%.0f%%" (double (get row "pass_pct")))
+                             "-")
+                           (fmt-dur (get row "p50_s"))
+                           (tokens-text (get row "avg_tokens"))
+                           (if (some? (get row "cost_per_run"))
+                             (format "$%.2f" (double (get row "cost_per_run")))
+                             "-")
+                           (format "%.2f" (double (get row "bounces_per_run" 0.0)))))))
+
+        (when (seq kit-versions)
+          (emit! "")
+          (emit! "Kit checks by version (newest first):")
+          (emit! (format kit-version-columns "kit" "version" "runs" "check"
+                         "bounced" "waived" "open" "not_run"))
+          (doseq [row kit-versions]
+            (let [checks (get row "checks")]
+              (if (seq checks)
+                (doseq [[check counts] checks]
+                  (emit! (format kit-version-columns
+                                 (state/value-text (get row "kit"))
+                                 (state/value-text (get row "version"))
+                                 (state/value-text (get row "runs"))
+                                 (state/value-text check)
+                                 (state/value-text (get counts "bounced" 0))
+                                 (state/value-text (get counts "waived" 0))
+                                 (state/value-text (get counts "open" 0))
+                                 (state/value-text (get counts "not_run" 0)))))
+                (emit! (format kit-version-columns
+                               (state/value-text (get row "kit"))
+                               (state/value-text (get row "version"))
+                               (state/value-text (get row "runs"))
+                               "-" "0" "0" "0" "0"))))))
+
+        (when (seq model-work)
+          (emit! "")
+          (emit! "Model work (medians per run):")
+          (emit! (format work-columns "model" "runs" "req" "calls" "calls/req"
+                         "fail%" "rep%" "chars" "waits"))
+          (doseq [row model-work]
+            (emit! (format work-columns
+                           (state/value-text (get row "model"))
+                           (state/value-text (get row "runs"))
+                           (state/value-text (get row "requests"))
+                           (state/value-text (get row "calls"))
+                           (if (some? (get row "calls_per_request"))
+                             (format "%.2f" (double (get row "calls_per_request")))
+                             "-")
+                           (if (some? (get row "failed_pct"))
+                             (format "%.1f%%" (double (get row "failed_pct")))
+                             "-")
+                           (if (some? (get row "repeated_pct"))
+                             (format "%.1f%%" (double (get row "repeated_pct")))
+                             "-")
+                           (state/value-text (get row "result_chars"))
+                           (state/value-text (get row "permission_waits"))))))
+
         (when (pos? (get verify "total" 0))
           (emit! "")
           (emit! (str "Verify runs: " (state/value-text (get verify "passed")) "/"
@@ -185,6 +265,24 @@
                              (state/value-text (get m "reported"))
                              median checks writes))))))))
 
+(defn- pass-text [[passed runs]]
+  (if (pos? (or runs 0)) (str passed "/" runs) "-"))
+
+(defn- grade-text [grades]
+  (if (seq grades)
+    (str (state/value-text (get grades "pass" 0)) "/"
+         (state/value-text (get grades "partial" 0)) "/"
+         (state/value-text (get grades "fail" 0)))
+    "-"))
+
+(defn- tokens-text [avg]
+  (if (seq avg)
+    (state/value-text (long (value/sum (vals avg))))
+    "-"))
+
 (def ^:private model-columns "%-10s %-36s %4s %4s %4s %5s %5s %5s %7s %5s %5s %7s %s")
 (def ^:private summary-columns "%-10s %-40s %7s %8s %7s %9s %16s")
 (def ^:private kit-columns "  %-12s %4s %6s %7s %7s")
+(def ^:private model-kit-columns "%-34s %-8s %4s %8s %8s %8s %7s %6s %5s %8s %7s %4s")
+(def ^:private kit-version-columns "  %-10s %-12s %4s %-16s %7s %6s %6s %7s")
+(def ^:private work-columns "%-34s %4s %5s %5s %8s %6s %6s %7s %5s")
