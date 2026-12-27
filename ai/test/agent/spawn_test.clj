@@ -75,6 +75,23 @@
       (cooldown/clear! ctx "opencode:opencode/gratis")
       (is (= ["opencode" "opencode/gratis"] (pick "implement"))))))
 
+(deftest pick-uses-up-expiring-quota-first
+  (fs/with-temp-dir [root {}]
+    (let [ctx {:bin-dir (str (fs/create-dirs (fs/path root "bin")))
+               :env {"HOME" (str root)}
+               :now-fn (constantly 1000)
+               :which-fn (fn [cmd] (str "/bin/" cmd))}
+          rows {"codex" "ok" "agy" "ok" "claude" "ok"}
+          pick (fn [& expiring] (vec (rest (spawn/pick ctx "implement" rows (set expiring)))))]
+      (write-text! (fs/path root "agents" "roles.json")
+                   (json/generate-string {"implement" {"agents" ["omp:openai-codex/sol" "agy:hydrogen" "claude:sonnet"]
+                                                       "expiring" ["agy:neon"]}}))
+      (is (= ["omp" "openai-codex/sol"] (pick)))
+      (is (= ["agy" "neon"] (pick "agy")))
+      (is (= ["claude" "sonnet"] (pick "claude")) "a ranked model moves up too")
+      (cooldown/record! ctx "agy:neon" "quota" 2000 "limit")
+      (is (= ["agy" "hydrogen"] (pick "agy"))))))
+
 (deftest local-role-never-leaves-the-machine
   (fs/with-temp-dir [root {}]
     (let [ctx {:bin-dir (str (fs/create-dirs (fs/path root "bin")))

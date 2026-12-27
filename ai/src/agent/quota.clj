@@ -15,7 +15,9 @@
 ;; quota implementation
 
 (def ^:private cache-ttl 120)
-(def ^:private prefer-now (* 12 3600))
+;; A long window this close to its reset, with this much left, would go to waste.
+(def ^:private prefer-now (* 24 3600))
+(def ^:private spare 0.3)
 (def ^:private low 0.2)
 (def ^:private omp-providers
   (ordered/ordered-map "opencode-go" "omp"
@@ -212,7 +214,8 @@
           longest (reduce
                    (fn [best w]
                      (let [r (nth w 2)]
-                       (if (and (number? r) (not (zero? r))
+                       ;; The 5h window refills all day; only longer ones expire unused.
+                       (if (and (not= "5h" (first w)) (number? r) (not (zero? r))
                                 (or (nil? best) (> r (nth best 2))))
                          w
                          best)))
@@ -220,7 +223,8 @@
                    windows)
           route (cond
                   (= state "out") "wait"
-                  (and longest (<= (- (nth longest 2) now) prefer-now)) "prefer-now"
+                  (and longest (= state "ok") (>= (second longest) spare)
+                       (<= 0 (- (nth longest 2) now) prefer-now)) "prefer-now"
                   :else "normal")]
       (pool-row name state route (str "used: " (str/join ", " notes)) usage))
     (pool-row name "unknown" "unknown" "no usage data; check login" [])))

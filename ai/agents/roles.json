@@ -8,6 +8,10 @@
       "agy:neon",
       "opencode:opencode/deepseek-v4.1-flash-free",
       "omp:github-copilot/mai-code-2"
+    ],
+    "expiring": [
+      "agy:neon",
+      "omp:openai-codex/gpt-6.3-astra"
     ]
   },
   "hard": {
@@ -18,6 +22,11 @@
       "agy:neon",
       "omp:opencode-go/deepseek-v4-pro"
     ],
+    "expiring": [
+      "omp:openai-codex/gpt-6.3-astra",
+      "agy:neon",
+      "claude:opus"
+    ],
     "effort": "high"
   },
   "review": {
@@ -26,6 +35,9 @@
       "agy:hydrogen",
       "omp:openai-codex/gpt-6.2-sol",
       "claude:sonnet"
+    ],
+    "expiring": [
+      "agy:neon"
     ],
     "disable": [
       "mcp:chrome-devtools"
@@ -84,6 +96,9 @@
     "agents": [
       "omp:openai-codex/gpt-6.2-sol",
       "agy:hydrogen"
+    ],
+    "expiring": [
+      "agy:neon"
     ],
     "skills": "better-*,build-design,state-machine,variant,break,teardown,explain-interface,interface-review",
     "only_mcp": "chrome-devtools"

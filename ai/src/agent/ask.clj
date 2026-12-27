@@ -64,6 +64,7 @@
        "  ask --sync                       regenerate omp's model roles from roles.json\n"
        "\n"
        "Roles are listed in agents/roles.json; the first candidate with quota wins.\n"
+       "Pools that reset within a day with 30% or more left go first (route prefer-now).\n"
        "Children send CHECKIN(<child>) every 25 minutes of work and keep going\n"
        "(ASK_CHECKIN_MINUTES, 0 = never; ASK_MAX_TIME=<duration> adds a hard stop).\n"
        "A child whose model fails sends FAILED(<child>): quota and outage errors restart\n"

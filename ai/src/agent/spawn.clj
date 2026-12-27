@@ -48,10 +48,10 @@
   (let [spec-path (when (and (= "--spec" (first args)) (= 2 (count args))) (not-empty (second args)))
         spec (when spec-path (spec/load-spec ctx spec-path))
         roles (spec/roles-data ctx)
-        [rows forced] (quota* ctx)
+        [rows forced expiring] (quota* ctx)
         [target routed] (route-task ctx target args spec roles)
         routed (if (pos? attempt) "respawn" routed)
-        [role agent model] (pick ctx target rows)
+        [role agent model] (pick ctx target rows (if forced #{} expiring))
         role-cfg (get roles role)
         effort (if (and spec (not (value/present effort))) (get spec "effort" "") effort)
         effort (if (value/present effort)
@@ -98,8 +98,10 @@
 
 (defn pick
   "Resolve a role or agent[:model] to [role agent model]. The free copy of a paid
-  model goes first; models that failed lately are skipped."
-  [ctx target rows]
+  model goes first; models that failed lately are skipped. Pools in `expiring` reset
+  soon with quota to spare: they go before all, starting with the role's stronger
+  `expiring` models."
+  [ctx target rows & [expiring]]
   (let [roles (spec/roles-data ctx)
         off (disabled/entries (:bin-dir ctx))
         cooling (cooldown/active ctx)
@@ -113,21 +115,28 @@
                     (when (str/starts-with? model "opencode-go/")
                       (when-let [twin (models/free-twin @catalog model)] ["opencode" twin])))]
     (if (contains? roles target)
-      (let [candidates (for [id (get-in roles [target "agents"])
+      (let [pool (fn [[agent model]] (quota/quota-row agent model))
+            usable? (fn [[agent model :as candidate]]
+                      (and (ready? candidate) (not (models/unknown? ctx agent model))))
+            candidates (for [id (get-in roles [target "agents"])
                              :let [[agent model :as listed] (partition-colon id)]
                              :when (or (not= target "local") (local-model? agent model))
                              :let [twin (free-twin model)]
                              candidate (if twin [twin listed] [listed])]
                          [candidate (or (= candidate twin) (str/ends-with? model "-free"))])]
         (or
+         (some (fn [candidate]
+                 (when (and (contains? (set expiring) (pool candidate)) (usable? candidate))
+                   (into [target] candidate)))
+               (concat (map partition-colon (get-in roles [target "expiring"]))
+                       (map first candidates)))
          (some
           (fn [wanted]
             (some
-             (fn [[[agent model :as candidate] free]]
-               (when (and (ready? candidate)
-                          (or free (some #{(get rows (quota/quota-row agent model) "unknown")} wanted))
-                          (not (models/unknown? ctx agent model)))
-                 [target agent model]))
+             (fn [[candidate free]]
+               (when (and (or free (some #{(get rows (pool candidate) "unknown")} wanted))
+                          (usable? candidate))
+                 (into [target] candidate)))
              candidates))
           [["ok" "low"] ["unknown"]])
          (spec/die (str "no candidate for role '" target "' has quota (see agent-quota)"
@@ -249,19 +258,16 @@
     (println message)
     (flush)))
 
-(defn- quota* [ctx]
+(defn- quota*
+  "[pool -> state, economy forced on?, pools to use up before they reset]."
+  [ctx]
   (let [done (spec/run ctx [(str (fs/path (:bin-dir ctx) "agent-quota"))])
         out (or (:out done) "")
-        rows (reduce
-              (fn [m line]
-                (let [parts (text/split-whitespace line)]
-                  (if (> (count parts) 2)
-                    (assoc m (first parts) (second parts))
-                    m)))
-              {}
-              (text/split-lines-or-empty out))
+        lines (filter #(> (count %) 2) (map text/split-whitespace (text/split-lines-or-empty out)))
+        rows (into {} (map (fn [[pool state]] [pool state])) lines)
+        expiring (set (for [[pool _ route] lines :when (= route "prefer-now")] pool))
         forced (boolean (re-find #"(?m)^economy: ON \(forced\)" out))]
-    [rows forced]))
+    [rows forced expiring]))
 
 (defn- classify [ctx task roles]
   (let [dir (try (fs/create-temp-dir {:prefix "ask-"}) (catch Exception _ nil))]
