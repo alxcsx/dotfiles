@@ -249,7 +249,7 @@ export class AgentList {
         .when(line === "└" || line === "├", el => el.border_b(1.5))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
-      .children(kitTag(t, k))
+      .children(kitTag(t, k).map(tag => tag.mx(6)))
       .child(mark(t, status, byPriority));
   }
 
