@@ -34,24 +34,28 @@ retry:
       - openrouter/perplexity/pplx-decider-flash-v1.3:free
     plan:
       - openai-codex/gpt-6.2-sol:high
-      - opencode-go/deepseek-v4-pro:high
+      - opencode-go/glm-5.3:high
     advisor:
       - openai-codex/gpt-6.2-sol:high
-      - opencode-go/deepseek-v4-pro:high
+      - opencode-go/glm-5.3:high
     task:
+      - opencode-go/subq-savant-1.5:auto
       - opencode-go/deepseek-v4.1-flash:auto
     default:
+      - opencode-go/subq-savant-1.5
       - opencode-go/deepseek-v4.1-flash
     commit:
       - opencode-go/deepseek-v4.1-flash:low
       - openai-codex/gpt-6.2-sol:low
+      - opencode-go/subq-savant-1.5:low
     smol:
       - llamacpp/local-fast:high
       - opencode-go/deepseek-v4.1-flash:high
       - openai-codex/gpt-6.2-sol:high
+      - opencode-go/subq-savant-1.5:high
     slow:
       - openai-codex/gpt-6.2-sol:auto
-      - opencode-go/deepseek-v4-pro:auto
+      - opencode-go/glm-5.3:auto
 symbolPreset: nerd
 composer:
   shape: band

@@ -6,6 +6,7 @@
       "agy:helium",
       "agy:hydrogen",
       "agy:neon",
+      "omp:opencode-go/subq-savant-1.5",
       "omp:opencode-go/deepseek-v4.1-flash",
       "opencode:opencode/deepseek-v4.1-flash-free",
       "omp:github-copilot/mai-code-2"
@@ -23,7 +24,7 @@
       "agy:opus",
       "agy:neon",
       "omp:openai-codex/gpt-6.2-sol",
-      "omp:opencode-go/deepseek-v4-pro"
+      "omp:opencode-go/glm-5.3"
     ],
     "expiring": [
       "omp:openai-codex/gpt-6.3-astra",
