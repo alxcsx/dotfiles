@@ -10,6 +10,8 @@ const BLOCK = "models";
 const POLL_MS = 60000;
 // Written by the agent-usage mod; adds which pools are low, out or about to reset.
 const QUOTA = "agent-usage.data";
+// Quota pools named after their provider; the others already are.
+const PROVIDERS = { omp: "opencode", agy: "gemini", "agy-3p": "claude" };
 
 export default class AgentModels extends View {
   init(_props, cx) {
@@ -134,7 +136,7 @@ function modelRow(model, index, pools, t) {
       .items_center()
       .child(div().w(18).flex_none().text_color(t.dim).child(scored ? String(index + 1) : "–"))
       .child(div().flex_1().min_w(0).truncate()
-        .text_color(model.disabled ? t.dim : t.foreground).child(label(model.id)))
+        .text_color(model.disabled ? t.dim : t.foreground).child(label(model.id, model.pool)))
       .when(Boolean(status), (el) => el.child(div().flex_none().text_size(11).text_color(color).child(status)))
       .child(div().w(76).flex_none().text_right().text_color(scored ? t.foreground : t.dim)
         .child(scored ? `${Math.round(model.quality_pct)}% · ${model.graded}` : "not graded")))
@@ -155,7 +157,7 @@ function gradeBar(model, t) {
 }
 
 function roleCard(role, byId, pools, t) {
-  const expiring = role.expiring.map(label).join(", ");
+  const expiring = role.expiring.map((id) => label(id, byId.get(id)?.pool)).join(", ");
   return v_flex()
     .id(`role-${role.name}`)
     .flex_none()
@@ -178,7 +180,7 @@ function roleCard(role, byId, pools, t) {
         .items_center()
         .child(div().w(18).flex_none().text_color(t.dim).child(String(index + 1)))
         .child(div().flex_1().min_w(0).truncate()
-          .text_color(model?.disabled ? t.dim : t.muted).child(label(id)))
+          .text_color(model?.disabled ? t.dim : t.muted).child(label(id, model?.pool)))
         .when(Boolean(status), (el) => el.child(div().flex_none().text_size(11).text_color(color).child(status)))
         .child(div().w(40).flex_none().text_right().text_color(t.dim)
           .child(model?.graded ? `${Math.round(model.quality_pct)}%` : "–"));
@@ -228,10 +230,12 @@ function button(id, text, tip, action, t) {
     .child(text);
 }
 
-// "omp:openai-codex/gpt-6.2-sol" is "gpt-6.2-sol (omp)".
-function label(id) {
+// "omp:openai-codex/gpt-6.2-sol" is "gpt-6.2-sol (codex::omp)": provider, then agent.
+function label(id, pool) {
   const at = id.indexOf(":");
-  return `${id.slice(at + 1).split("/").pop()} (${id.slice(0, at)})`;
+  const agent = id.slice(0, at);
+  const provider = PROVIDERS[pool] ?? pool ?? agent;
+  return `${id.slice(at + 1).split("/").pop()} (${provider}::${agent})`;
 }
 
 const duration = (seconds) => seconds < 60 ? `${Math.round(seconds)}s` : `${Math.round(seconds / 60)}m`;
