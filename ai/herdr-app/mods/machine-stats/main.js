@@ -1,6 +1,6 @@
 // Compact local CPU, RAM and root-disk usage for the Agents sidebar.
 // Polling stops while the block or window is hidden. Sampling uses one
-// short-lived Python process per tick and has no external dependencies.
+// short-lived shell per tick; without /proc (macOS) only the disk is shown.
 
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -35,19 +35,12 @@ export default class MachineStats extends View {
     this.polling = true;
     cx.spawn(async (sampleCx) => {
       try {
-        const result = await exec("python3", ["-c", SAMPLER], { timeout: 5000 });
+        const result = await exec("sh", ["-c", SAMPLER], { timeout: 5000 });
         if (result.code !== 0) throw new Error(result.stderr || "local stats unavailable");
-        const sample = JSON.parse(result.stdout);
+        const sample = parseSample(result.stdout);
 
-        if (sample.cpu && Number.isFinite(Number(sample.cpu.total)) && Number.isFinite(Number(sample.cpu.idle))) {
-          const currentCpu = { total: Number(sample.cpu.total), idle: Number(sample.cpu.idle) };
-          this.data.cpu = calculateCpuPercent(this.previousCpu, currentCpu) ?? undefined;
-          this.previousCpu = currentCpu;
-        } else {
-          this.previousCpu = null;
-          this.data.cpu = null;
-        }
-
+        this.data.cpu = sample.cpu ? calculateCpuPercent(this.previousCpu, sample.cpu) ?? undefined : null;
+        this.previousCpu = sample.cpu;
         this.data.ram = calculateRamPercent(sample.ram);
         this.data.disk = calculateDiskPercent(sample.disk);
       } catch (_error) {
@@ -115,59 +108,24 @@ export function calculateDiskPercent(disk) {
   return clampPercent(used / usable * 100);
 }
 
-const SAMPLER = String.raw`
-import json
-import os
-import sys
+const SAMPLER = `head -n 1 /proc/stat 2>/dev/null
+grep -E '^Mem(Total|Available):' /proc/meminfo 2>/dev/null
+LC_ALL=C df -Pk /`;
 
-result = {"cpu": None, "ram": None, "disk": None}
-
-if sys.platform.startswith("linux"):
-    try:
-        with open("/proc/stat", "r", encoding="ascii") as source:
-            for line in source:
-                if line.startswith("cpu "):
-                    fields = line.split()
-                    values = [int(value) for value in fields[1:]]
-                    if len(values) >= 4:
-                        # user, nice, system, idle, iowait, irq, softirq, steal.
-                        # guest and guest_nice are already included in user/nice,
-                        # so they are deliberately excluded from both totals.
-                        core = values[:8]
-                        idle = values[3] + (values[4] if len(values) > 4 else 0)
-                        result["cpu"] = {"total": sum(core), "idle": idle}
-                    break
-    except (OSError, ValueError):
-        pass
-
-    try:
-        mem = {}
-        with open("/proc/meminfo", "r", encoding="ascii") as source:
-            for line in source:
-                fields = line.split()
-                if len(fields) >= 2:
-                    mem[fields[0].rstrip(":")] = int(fields[1])
-        if "MemTotal" in mem and "MemAvailable" in mem:
-            result["ram"] = {
-                "total_kib": mem["MemTotal"],
-                "available_kib": mem["MemAvailable"],
-            }
-    except (OSError, ValueError):
-        pass
-
-try:
-    stat = os.statvfs("/")
-    fragment = stat.f_frsize or stat.f_bsize
-    total = stat.f_blocks * fragment
-    available = stat.f_bavail * fragment
-    used = (stat.f_blocks - stat.f_bfree) * fragment
-    if total >= 0 and available >= 0 and used >= 0:
-        result["disk"] = {"total": total, "used": used, "available": available}
-except (OSError, AttributeError, OverflowError):
-    pass
-
-print(json.dumps(result, separators=(",", ":")))
-`;
+export function parseSample(text) {
+  const number = (pattern) => Number(text.match(pattern)?.[1] ?? NaN);
+  // user, nice, system, idle, iowait, irq, softirq, steal. The guest fields
+  // after them are already included in user and nice.
+  const core = text.match(/^cpu +(.+)$/m)?.[1].trim().split(/ +/).slice(0, 8).map(Number) ?? [];
+  const ram = { total_kib: number(/^MemTotal: +(\d+)/m), available_kib: number(/^MemAvailable: +(\d+)/m) };
+  // Size, used, available, capacity and mount point end the df line.
+  const disk = text.match(/ (\d+) +(\d+) +\d+% +\/$/m);
+  return {
+    cpu: core.length >= 4 ? { total: core.reduce((sum, value) => sum + value, 0), idle: core[3] + (core[4] ?? 0) } : null,
+    ram: ram.total_kib && ram.available_kib >= 0 ? ram : null,
+    disk: disk ? { used: Number(disk[1]), available: Number(disk[2]) } : null,
+  };
+}
 
 function findNode(node, id) {
   if (node?.id === id) return node;
