@@ -22,7 +22,7 @@ jobs:
         task: ["test", "test:deno", "test:sh", "lint", "fmt:check", "fmt:width"]
     steps:
       - name: Install packages
-        run: pacman -Syu --noconfirm --needed git mise zsh bubblewrap socat jq deno which diffutils
+        run: pacman -Syu --noconfirm --needed git mise zsh bubblewrap socat jq deno shfmt which diffutils
       - uses: actions/checkout@v4
       # Maven Central throttles (429) when every job downloads at once.
       - uses: actions/cache@v4
