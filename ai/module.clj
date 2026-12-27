@@ -14,7 +14,7 @@
 (declare merge-json-step install-claude-plugins! omp-logged-in? agy-logged-in? omp-has-account?
          tty? herdr-app-files bin-scripts
          omp-installed? update-omp! opencode-installed? update-opencode!
-         herdr-installed? hc-installed?)
+         herdr-installed? hc-installed? agy-installed?)
 
 (requires
   (packages "arch:aur:claude-code" "macos:cask:claude-code"
@@ -65,9 +65,13 @@
      (step "Update Claude Code"
        :when (fs/executable? (bin "claude"))
        (sh (bin "claude") "update"))
-     (step "Update Antigravity CLI (agy)"
-       :when (fs/executable? (bin "agy"))
-       (sh (bin "agy") "update"))
+     (pkg/install-or-update
+      (ctx)
+      {:label "Antigravity CLI (agy)"
+       :installed? agy-installed?
+       :update-cmd [(str (bin "agy")) "update"]
+       :remote-script? true
+       :install-cmd ["https://antigravity.google/cli/install.sh" "--dir" (str (bin))]})
      (step "Symlink opencode to bin"
        :when (and (fs/executable? opencode-src) (not (fs/exists? opencode-dest)))
        (sh "ln" "-s" opencode-src opencode-dest))
@@ -210,16 +214,25 @@
         (fs/create-dirs (fs/parent dest))
         (spit (str dest) (str (json/generate-string after {:pretty true}) "\n"))))))
 
-(defn- install-claude-plugins! [settings-path]
+(defn- install-claude-plugins!
+  "Install the plugins settings enable, and update those already there. A new account lacks the marketplace."
+  [settings-path]
   (when (which "claude")
+    (when-not (str/includes? (or (out "claude" "plugin" "marketplace" "list") "") "claude-plugins-official")
+      (sh "claude" "plugin" "marketplace" "add" "anthropics/claude-plugins-official"))
     (sh {:err :discard} "claude" "plugin" "marketplace" "update")
     (let [installed (or (out "claude" "plugin" "list") "")
-          plugins (keys (get (read-json-map settings-path) "enabledPlugins"))]
-      (reduce (fn [_ plugin]
-                (if (str/includes? installed plugin)
+          plugins (get (read-json-map settings-path) "enabledPlugins")]
+      (reduce (fn [_ [plugin enabled?]]
+                (cond
+                  (str/includes? installed plugin)
                   (do (sh {:err :discard} "claude" "plugin" "update" plugin) 0)
+
+                  enabled?
                   (let [exit (sh "claude" "plugin" "install" plugin)]
-                    (if (zero? exit) 0 (reduced exit)))))
+                    (if (zero? exit) 0 (reduced exit)))
+
+                  :else 0))
               0 plugins))))
 
 (defn- tty? []
@@ -297,3 +310,6 @@
 
 (defn- hc-installed? [_]
   (which "hc"))
+
+(defn- agy-installed? [ctx]
+  (fs/executable? (fs/path (get-in ctx [:dirs :bin]) "agy")))
