@@ -12,11 +12,14 @@
   (:import [java.util Base64]))
 
 (def step-timeout-ms 20000)
+(def load-timeout-ms
+  "Some sites never fire the load event; a third-party page is captured as it is after this."
+  15000)
 (def settle-ms
   "Time after the load event for fonts, scripts and intro motion."
   800)
 
-(declare chromium-bin start-page! connect! call! wait-for read-log-excerpt)
+(declare chromium-bin start-page! connect! call! wait-for wait-for-load read-log-excerpt)
 
 (defn browse!
   "Open `url` in headless Chromium, write one PNG per {:png :width :height :mobile?}
@@ -30,8 +33,10 @@
          profile (str (fs/create-temp-dir {:prefix "agent-kit-chromium-"}))
          log-file (fs/file profile "chromium.log")
          argv (into [bin "--headless=new"]
-                    (concat (when (false? sandbox?) ["--no-sandbox"])
-                            ["--disable-gpu" "--disable-dev-shm-usage" "--hide-scrollbars"
+                    (concat (if (false? sandbox?)
+                              ["--no-sandbox" "--disable-gpu"]
+                              ["--use-angle=gl" "--ignore-gpu-blocklist"]) ; many sites draw with WebGL
+                            ["--disable-dev-shm-usage" "--hide-scrollbars"
                              "--remote-debugging-port=0" (str "--user-data-dir=" profile) "about:blank"]))
          browser (process/process
                   argv
@@ -59,7 +64,7 @@
                (reset! (:doc-status session) nil)
                (when-let [why (get (call! session label "Page.navigate" {"url" url}) "errorText")]
                  (spec/die (str label ": cannot open " url ": " why)))
-               (wait-for label "the page to load" #(deref (:loaded session)))
+               (wait-for-load session label check-status?)
                (let [status (or first-status @(:doc-status session))]
                  (if (and check-status? (integer? status) (>= status 400))
                    {:status status :measured nil}
@@ -175,6 +180,14 @@
           (if (< (System/currentTimeMillis) deadline)
             (do (Thread/sleep 25) (recur))
             (spec/die (str label ": timed out waiting for " what)))))))
+
+(defn- wait-for-load
+  "Wait for the load event. With `lenient?`, go on without it once the server has answered."
+  [{:keys [loaded doc-status]} label lenient?]
+  (let [deadline (+ (System/currentTimeMillis) load-timeout-ms)]
+    (wait-for label "the page to load"
+              #(or @loaded
+                   (and lenient? (some? @doc-status) (> (System/currentTimeMillis) deadline))))))
 
 (defn- read-log-excerpt [log-file]
   (try

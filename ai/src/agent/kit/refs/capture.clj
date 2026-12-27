@@ -16,6 +16,7 @@
 (def max-pdf-pages 12)
 (def pdf-timeout-s 60)
 (def pdf-page-width 1600)
+(def max-wait-s 60)
 (def web-settle-ms
   "Third-party sites often open with a loader or intro animation."
   5000)
@@ -120,7 +121,7 @@
   "Capture `target` (URL, local HTML, image, or PDF) into the reference library.
   Requires `:by` on new cards. Atomic write: failures leave no folder.
   Re-adding refreshes captures and measurements while keeping existing by, why and description."
-  [ctx {:keys [target type by why]}]
+  [ctx {:keys [target type by why wait]}]
   (when (and (some? type) (not (contains? library/page-types type)))
     (spec/die (str "design ref add: invalid --type '" type "' (expected app, slides, or landing)") 2))
   (let [env (:env ctx)
@@ -141,8 +142,8 @@
       (let [{:keys [title captures measured density]}
             (case (:kind src)
               :url (do (check-robots! ctx (:canonical src))
-                       (capture-page! ctx (:canonical src) page-type tmp-dir true))
-              :html (capture-page! ctx (:file-url src) page-type tmp-dir false)
+                       (capture-page! ctx (:canonical src) page-type tmp-dir true wait))
+              :html (capture-page! ctx (:file-url src) page-type tmp-dir false wait)
               :image (capture-image! ctx (:path src) (:magick-format src) tmp-dir)
               :pdf (capture-pdf! ctx (:path src) tmp-dir))
             card (cond-> (state/omap "id" id
@@ -250,7 +251,7 @@
       (spec/die (str "design ref add: robots.txt disallows " path " for *; "
                      "add a screenshot instead (agent-kit design ref add <image.png>)")))))
 
-(defn- capture-page! [ctx url page-type tmp-dir http?]
+(defn- capture-page! [ctx url page-type tmp-dir http? wait]
   (let [shots (if (= page-type "slides")
                 [(assoc common/slides-size :png (str (fs/path tmp-dir "slides.png")))]
                 [(assoc common/desktop-size :png (str (fs/path tmp-dir "desktop.png")))
@@ -258,7 +259,7 @@
         {:keys [status measured]} (browser/browse! ctx url shots
                                                    {:sandbox? true
                                                     :check-status? true
-                                                    :settle (if http? web-settle-ms browser/settle-ms)
+                                                    :settle (cond wait (* 1000 wait) http? web-settle-ms :else browser/settle-ms)
                                                     :measure-js (measure-script)
                                                     :label "design ref add"})]
     (when (and http? (integer? status) (>= status 400))

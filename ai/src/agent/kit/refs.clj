@@ -21,8 +21,8 @@
          read-describe-json)
 
 (defn usage []
-  (str "  agent-kit design ref add <url|image|pdf> --by \"<who, year>\" [--type app|slides|landing] [why...]\n"
-       "                                           capture a reference card into the library\n"
+  (str "  agent-kit design ref add <url|image|pdf> --by \"<who, year>\" [--type app|slides|landing] [--wait s] [why...]\n"
+       "                                           capture a reference card into the library (--wait: slow intro or loader)\n"
        "  agent-kit design ref describe <id> <file.json|->  save visual judgement on a card\n"
        "  agent-kit design ref show <id>           print full reference card and PNG paths\n"
        "  agent-kit design refs [\"<brief>\"] [--type t] [--density d] [--limit n]\n"
@@ -187,38 +187,29 @@
 
 (defn- parse-add-args [args]
   (loop [rem args
-         type nil
-         by nil
+         opts {}
          pos []]
     (if (empty? rem)
-      (let [[target & why-parts] pos]
+      (let [[target & why-parts] pos
+            wait (get opts "wait")
+            seconds (when wait (parse-long wait))]
         (when-not target
           (spec/die (str "usage: agent-kit design ref add <url|image|pdf> "
-                         "--by \"<designer, studio or team, and year>\" [--type app|slides|landing] [why...]") 2))
+                         "--by \"<designer, studio or team, and year>\" [--type app|slides|landing] "
+                         "[--wait <seconds>] [why...]") 2))
+        (when (and wait (not (and seconds (<= 1 seconds capture/max-wait-s))))
+          (spec/die (str "design ref add: --wait must be 1 to " capture/max-wait-s " seconds") 2))
         {:target target
-         :type type
-         :by by
+         :type (get opts "type")
+         :by (get opts "by")
+         :wait seconds
          :why (when (seq why-parts) (str/join " " why-parts))})
-      (let [a (first rem)]
+      (let [[_ flag inline] (re-matches #"(?s)--(type|by|wait)(?:=(.*))?" (first rem))
+            v (or inline (second rem))]
         (cond
-          (= a "--type")
-          (let [v (second rem)]
-            (when-not v (spec/die "design ref add: --type needs a value" 2))
-            (recur (nnext rem) v by pos))
-
-          (str/starts-with? a "--type=")
-          (recur (rest rem) (subs a 7) by pos)
-
-          (= a "--by")
-          (let [v (second rem)]
-            (when-not v (spec/die "design ref add: --by needs a value" 2))
-            (recur (nnext rem) type v pos))
-
-          (str/starts-with? a "--by=")
-          (recur (rest rem) type (subs a 5) pos)
-
-          :else
-          (recur (rest rem) type by (conj pos a)))))))
+          (nil? flag) (recur (rest rem) opts (conj pos (first rem)))
+          (nil? v) (spec/die (str "design ref add: --" flag " needs a value") 2)
+          :else (recur (if inline (rest rem) (nnext rem)) (assoc opts flag v) pos))))))
 
 (defn- parse-refs-args [args]
   (loop [rem args
