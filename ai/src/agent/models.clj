@@ -38,21 +38,24 @@
   [env]
   (state/read-json (state/join-path (state/cache-home env) "opencode" "models.json")))
 
-(defn price
-  "List price in dollars per million tokens, three input to one output; 0 when free, nil when unknown."
+(defn prices
+  "The catalog's dollars per million tokens, by kind (`agent.usage/kinds`); nil when unknown."
   [catalog agent model]
   (let [[provider id] (if (str/includes? (or model "") "/") (str/split model #"/" 2) [agent model])
-        cost (fn [provider id] (get-in catalog [provider "models" id "cost"]))
-        {:strs [input output]}
-        (case provider
-          "llamacpp" {"input" 0 "output" 0}
-          "openai-codex" (cost "openai" id)
-          "claude" (cost "anthropic" (newest-claude catalog id))
-          "agy" (let [id (first (get agy-models id))]
-                  (or (cost "google" id) (cost "anthropic" id)))
-          (cost provider id))]
-    (when (and (number? input) (number? output))
-      (/ (+ (* 3.0 input) output) 4))))
+        cost (fn [provider id] (get-in catalog [provider "models" id "cost"]))]
+    (case provider
+      "llamacpp" {"input" 0 "output" 0}
+      "openai-codex" (cost "openai" id)
+      "claude" (cost "anthropic" (newest-claude catalog id))
+      "agy" (let [id (first (get agy-models id))]
+              (or (cost "google" id) (cost "anthropic" id)))
+      (cost provider id))))
+
+(defn blended
+  "One price per million tokens: three input to one output."
+  [{:strs [input output]}]
+  (when (and (number? input) (number? output))
+    (/ (+ (* 3.0 input) output) 4)))
 
 (defn- newest-claude
   "The claude CLI takes a family name (opus) and runs its latest model."

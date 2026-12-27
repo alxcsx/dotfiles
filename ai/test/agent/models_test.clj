@@ -45,6 +45,6 @@
                  "anthropic" {"models" {"claude-opus-5" (assoc (cost 5 25) "release_date" "2026-01-01")
                                         "claude-opus-5-6" (assoc (cost 4 20) "release_date" "2026-09-01")}}}]
     (is (= [4.0 6.0 0.0 8.0 0.0 nil]
-           (map (fn [[agent model]] (models/price catalog agent model))
+           (map (fn [[agent model]] (models/blended (models/prices catalog agent model)))
                 [["omp" "openai-codex/gpt"] ["agy" "neon"] ["opencode" "opencode/x-free"]
                  ["claude" "opus"] ["omp" "llamacpp/local-code"] ["agy" "claude"]])))))

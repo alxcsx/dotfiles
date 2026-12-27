@@ -4,6 +4,7 @@
             [agent.gate-io :as gate-io]
             [agent.proc :as proc]
             [agent.state :as state]
+            [agent.usage :as usage]
             [babashka.fs :as fs]
             [babashka.process :as bp]
             [clojure.string :as str])
@@ -189,9 +190,9 @@
 
 (defn forward-report
   "Run ask --report with text; true on 0, false on 3, nil on failure."
-  [ctx text accept-s acceptance]
+  [ctx text accept-s acceptance tokens]
   (let [ask (pjoin (:bin ctx) "ask")
-        env (filtered-ask-env (:env ctx) accept-s acceptance)]
+        env (filtered-ask-env (:env ctx) accept-s acceptance tokens)]
     (try
       (let [exit (:exit (proc/run-process {:cmd [ask "--report"]
                                            :in text
@@ -208,7 +209,7 @@
   (try
     (proc/run-process {:cmd [(pjoin (:bin ctx) "ask") "--checkin"] :in text
                        :out :discard :err :discard
-                       :env (filtered-ask-env (:env ctx) nil nil)}
+                       :env (filtered-ask-env (:env ctx) nil nil nil)}
                       20000)
     (catch Exception _ nil)))
 
@@ -219,7 +220,7 @@
   (try
     (zero? (:exit (proc/run-process {:cmd [(pjoin (:bin ctx) "ask") "--failure"] :in text
                                      :out :discard :err :discard
-                                     :env (filtered-ask-env (:env ctx) nil nil)}
+                                     :env (filtered-ask-env (:env ctx) nil nil nil)}
                                     120000)))
     (catch Exception _ false)))
 
@@ -253,7 +254,7 @@
 
 (defn retain-report!
   "Save the exact packet outside the child's writable outbox, then journal it."
-  [ctx packet original text accept-s acceptance]
+  [ctx packet original text accept-s acceptance tokens]
   (let [env (:env ctx)
         recovery (state/undelivered-dir env)
         saved (try
@@ -285,6 +286,7 @@
                                              (Long/parseLong (nth found 2))])
                       (some? acceptance) (assoc "acceptance" acceptance)
                       (some? accept-s) (assoc "accept_s" accept-s)
+                      tokens (assoc "tokens" tokens)
                       (state/valid-run-id? run-id) (assoc "run_id" run-id))]
           (state/append-jsonl! (state/history-path env) entry)
           true)))))
@@ -308,9 +310,10 @@
                     (let [report-text (get value "text")
                           accept-s (normalize-accept-s (get value "accept_s"))
                           acceptance (normalize-acceptance (get value "acceptance"))
-                          delivered (forward-report ctx report-text accept-s acceptance)]
+                          tokens (usage/normalize (get value "tokens"))
+                          delivered (forward-report ctx report-text accept-s acceptance tokens)]
                       (if (nil? delivered)
-                        (if (retain-report! ctx packet path report-text accept-s acceptance)
+                        (if (retain-report! ctx packet path report-text accept-s acceptance tokens)
                           (do (swap! reported conj false) false)
                           true)
                         (do (swap! reported conj delivered) false)))
@@ -407,11 +410,12 @@
   (let [f (:now-fn ctx)]
     (if f (double (f)) (proc/now-seconds))))
 
-(defn- filtered-ask-env [env accept-s acceptance]
-  (let [clean (reduce dissoc env ["ASK_OUTBOX" "ASK_ACCEPT" "ASK_ACCEPT_S" "ASK_ACCEPTANCE"])]
+(defn- filtered-ask-env [env accept-s acceptance tokens]
+  (let [clean (reduce dissoc env ["ASK_OUTBOX" "ASK_ACCEPT" "ASK_ACCEPT_S" "ASK_ACCEPTANCE" "ASK_TOKENS"])]
     (cond-> clean
       (some? accept-s) (assoc "ASK_ACCEPT_S" (str accept-s))
-      (some? acceptance) (assoc "ASK_ACCEPTANCE" (encode-compact-json acceptance)))))
+      (some? acceptance) (assoc "ASK_ACCEPTANCE" (encode-compact-json acceptance))
+      tokens (assoc "ASK_TOKENS" (encode-compact-json tokens)))))
 
 (defn- list-outbox-entries [outbox]
   (try

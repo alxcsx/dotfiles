@@ -97,7 +97,7 @@ export default class AgentModels extends View {
           .children(section("Grade", "pass rate · graded runs", t, () =>
             models.map((model, index) => modelRow(model, index, pools, t))))
           .children(section("Speed", "median time per run", t, () => speedRows(models, t)))
-          .children(section("Cost effectiveness", "pass rate for token price", t, () => valueRows(models, t)))
+          .children(section("Cost effectiveness", "pass rate for token cost", t, () => valueRows(models, t)))
           .children(section("Roles", "in routing order", t, () =>
             this.data.roles.map((role) => roleCard(role, byId, pools, t))))));
   }
@@ -157,18 +157,27 @@ function speedRows(models, t) {
     duration(model.p50_s), `${model.reported} ${model.reported === 1 ? "report" : "reports"}`, t));
 }
 
-// Telemetry has no token counts, so this weighs the list price, not tokens used.
+// Measured dollars per run first; models without enough measured runs follow by list price.
 function valueRows(models, t) {
-  const value = (model) => model.price ? model.score / model.price : Infinity;
+  const measured = (model) => model.token_runs >= ENOUGH_REPORTS && Number.isFinite(model.cost_per_run);
+  const cost = (model) => measured(model) ? model.cost_per_run : model.price;
+  const value = (model) => cost(model) ? model.score / cost(model) : Infinity;
+  const first = (model) => measured(model) || !model.price;
   const priced = models.filter((model) => model.graded > 0 && Number.isFinite(model.price))
-    .sort((a, b) => (value(a) === value(b) ? b.score - a.score : value(b) - value(a)));
+    .sort((a, b) => first(b) - first(a) || (value(a) === value(b) ? b.score - a.score : value(b) - value(a)));
   return priced.map((model, index) => {
     const quota = Object.entries(model.quota_per_run_pct).filter(([, used]) => used > 0)
       .map(([window, used]) => `${used}% of ${window}`).join(", ");
     const meta = [`${Math.round(model.quality_pct)}% of ${model.graded} passed`,
+      model.tokens_per_run && `${Math.round(model.tokens_per_run / 1000)}k tokens per run`,
       quota && `quota per run: ${quota}`].filter(Boolean).join(" · ");
-    return compactRow("value", model, index + 1, model.price ? `$${model.price.toFixed(2)}/M` : "free", meta, t);
+    return compactRow("value", model, index + 1, costText(model, measured(model)), meta, t);
   });
+}
+
+function costText(model, measured) {
+  if (!model.price) return "free";
+  return measured ? `$${model.cost_per_run.toFixed(2)}/run` : `$${model.price.toFixed(2)}/M`;
 }
 
 function compactRow(kind, model, rank, value, meta, t) {

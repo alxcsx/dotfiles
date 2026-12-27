@@ -50,12 +50,18 @@ export default function (pi) {
   reportFailure(pi);
 
   // Delegated panes report back by themselves when their turn ends.
-  pi.on("session_stop", async event => {
+  pi.on("session_stop", async (event, ctx) => {
     if (failurePacket(event.last_assistant_message)) return; // see reportFailure
     const content = event.last_assistant_message?.content;
     const text = Array.isArray(content) ? content.filter(b => b.type === "text").map(b => b.text).join("\n") : content;
-    await callGate("omp", { last_assistant_message: text || "finished" }, "stop");
+    await callGate("omp", { last_assistant_message: text || "finished", tokens: tokensUsed(ctx) }, "stop");
   });
+}
+
+// The session's own running total; ask records it with the report.
+function tokensUsed(ctx) {
+  const used = ctx?.sessionManager?.getUsageStatistics?.();
+  return used && { input: used.input, output: used.output, cache_read: used.cacheRead, cache_write: used.cacheWrite };
 }
 
 // A long delegated run asks its orchestrator for guidance instead of being cut off.

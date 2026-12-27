@@ -9,6 +9,7 @@
             [agent.quota :as quota]
             [agent.state :as state]
             [agent.text :as text]
+            [agent.usage :as usage]
             [agent.value :as value]
             [babashka.cli :as cli]
             [babashka.fs :as fs]
@@ -165,7 +166,7 @@
   (let [bin-dir (state/tool-bin-dir)
         roles (state/parse-json! (slurp (state/join-path (state/module-dir) "agents" "roles.json")))]
     (ranking/build roles (disabled/entries bin-dir)
-                   (partial models/price (models/catalog env))
+                   (partial models/prices (models/catalog env))
                    (get (analyze env (ranking/across-roles events) days) "models"))))
 
 ;; ---------------------------------------------------------------------------
@@ -232,6 +233,7 @@
              avg-turns (when (seq turns)
                          (let [total (value/sum turns)]
                            (value/round (/ (double total) (count turns)) 1)))
+             tokens (:tokens r)
              accept (:accept-s r)
              avg-accept (when (seq accept)
                           (let [total (value/sum accept)]
@@ -274,6 +276,9 @@
           "passed" (:passed r)
           "checked" (:checked r)
           "avg_turns" avg-turns
+          "token_runs" (count tokens)
+          "avg_tokens" (when (seq tokens)
+                         (update-vals (apply merge-with + tokens) #(value/round (/ (double %) (count tokens)))))
           "avg_accept_s" avg-accept
           "avg_quota_drop_pct" q-summary
           "write_auto" (:write-auto r)
@@ -438,7 +443,7 @@
 
 (defn- new-agg []
   {:started 0 :reported 0 :done 0 :seconds [] :checked 0 :passed 0
-   :turns [] :accept-s [] :quota-drops (ordered/ordered-map)
+   :turns [] :tokens [] :accept-s [] :quota-drops (ordered/ordered-map)
    :exited 0 :scope-out 0 :scoped 0 :routed (ordered/ordered-map)
    :stale 0 :quota-shared 0 :write-auto 0 :write-prompted 0 :write-blocked 0})
 
@@ -477,11 +482,13 @@
             (-> r (update :checked inc) (update :passed + (if (== done total) 1 0)))
             r)
         turns (get e "turns")
+        tokens (usage/normalize (get e "tokens"))
         scope-out (get e "scope_out")
         age (get e "quota_age_s")
         accept (get e "accept_s")
         r (cond-> r
             (number? turns) (update :turns conj turns)
+            tokens (update :tokens conj tokens)
             (integer? scope-out) (update :scoped inc)
             (and (integer? scope-out) (pos? scope-out)) (update :scope-out inc)
             (and (number? age) (> age 150)) (update :stale inc)

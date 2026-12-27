@@ -52,9 +52,21 @@ async function reportReply(ctx, { sessionID, background }) {
   // Its own background work wakes the session again, and this hook with it.
   if (background.some((job) => job.sessionID === sessionID)) return;
   if (await isSubagent(ctx, sessionID)) return;
-  const text = lastReply(await ctx.session.context({ sessionID }));
+  const messages = await ctx.session.context({ sessionID });
+  const text = lastReply(messages);
   // Without a text the gate reports a plain "finished", so the parent never waits in vain.
-  await callGate("opencode", text ? { last_assistant_message: text } : {}, "stop");
+  await callGate("opencode", { ...(text && { last_assistant_message: text }), tokens: tokensUsed(messages) }, "stop");
+}
+
+function tokensUsed(messages) {
+  const total = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
+  for (const { tokens } of messages) {
+    total.input += tokens?.input ?? 0;
+    total.output += (tokens?.output ?? 0) + (tokens?.reasoning ?? 0);
+    total.cache_read += tokens?.cache?.read ?? 0;
+    total.cache_write += tokens?.cache?.write ?? 0;
+  }
+  return total;
 }
 
 function lastReply(messages) {

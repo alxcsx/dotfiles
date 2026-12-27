@@ -1,8 +1,10 @@
 (ns agent.analytics.ranking
   "Roles with their models in routing order, and every model scored by its graded runs."
   (:require [agent.disabled :as disabled]
+            [agent.models :as models]
             [agent.quota :as quota]
             [agent.state :as state]
+            [agent.usage :as usage]
             [clojure.string :as str]))
 
 (declare score role-entry model-entry split-id)
@@ -13,14 +15,14 @@
   (map #(if (= "start" (get % "event")) (assoc % "role" "all") %) events))
 
 (defn build
-  "roles: roles.json. off: disabled ids. price: fn of agent and model. models: analyze's model summaries of `across-roles` events."
-  [roles off price models]
+  "roles: roles.json. off: disabled ids. prices: fn of agent and model. models: analyze's model summaries of `across-roles` events."
+  [roles off prices models]
   (let [stats (into {} (map (juxt #(get % "model") identity)) models)
         routed (distinct (mapcat (fn [[_ role]] (concat (get role "agents") (get role "expiring"))) roles))
         graded (for [[id summary] stats
                      :when (and (seq (get summary "grades")) (second (split-id id)))]
                  id)
-        entries (map #(model-entry % (get stats %) roles off price) (distinct (concat routed graded)))]
+        entries (map #(model-entry % (get stats %) roles off prices) (distinct (concat routed graded)))]
     (state/omap
      "roles" (mapv (fn [[name role]] (role-entry name role)) roles)
      "models" (vec (sort-by (juxt #(- (or (get % "score") -1.0)) #(- (get % "started")) #(get % "id")) entries)))))
@@ -32,11 +34,13 @@
               "agents" (vec (get role "agents"))
               "expiring" (vec (get role "expiring"))))
 
-(defn- model-entry [id summary roles off price]
+(defn- model-entry [id summary roles off prices]
   (let [[agent model] (split-id id)
         grades (get summary "grades")
         pass (get grades "pass" 0)
-        graded (reduce + 0 (vals grades))]
+        graded (reduce + 0 (vals grades))
+        cost (prices agent model)
+        tokens (get summary "avg_tokens")]
     (state/omap
      "id" id
      "pool" (quota/quota-row agent model)
@@ -53,7 +57,10 @@
      "passed" (get summary "passed" 0)
      "checked" (get summary "checked" 0)
      "p50_s" (get summary "p50_s")
-     "price" (price agent model)
+     "price" (models/blended cost)
+     "tokens_per_run" (when (seq tokens) (reduce + (vals tokens)))
+     "token_runs" (get summary "token_runs" 0)
+     "cost_per_run" (usage/cost tokens cost)
      "quota_per_run_pct" (get summary "avg_quota_drop_pct" {}))))
 
 (defn- score

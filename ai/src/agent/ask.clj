@@ -10,6 +10,7 @@
             [agent.spawn :as spawn]
             [agent.state :as state]
             [agent.text :as text :refer [code-point-count slice-code-points split-lines-or-empty trim-whitespace]]
+            [agent.usage :as usage]
             [agent.value :as value]
             [agent.verify :as verify]
             [agent.watch :as watch]
@@ -162,7 +163,9 @@
                        (value/round (- (spec/mono-now ctx) t0) 1))
             stripped (trim-whitespace text)
             text (str accept-out (if (empty? stripped) "finished" stripped))
+            tokens (usage/from-env env)
             payload (cond-> (state/omap "text" text)
+                      tokens (assoc "tokens" tokens)
                       (some? accept-s) (assoc "accept_s" accept-s)
                       (some? acceptance) (assoc "acceptance" acceptance))
             token ((:token-hex ctx) 4)
@@ -253,6 +256,7 @@
                   snap (quota/quota-snapshot ctx provider)
                   extra (state/omap
                          "turns" (get own-info "turn")
+                         "tokens" (usage/from-env env)
                          "accept_s" accept-s
                          "quota" (when (seq snap) snap)
                          "quota_age_s" (quota/quota-age ctx)
