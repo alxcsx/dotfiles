@@ -184,13 +184,15 @@
                                  (:suggestions kit-analysis)))))))
 
 (defn rank
-  "Roles and scored models for the Herdr Models panel (`--ranking`, always JSON)."
+  "Roles, scored models and kits for the Herdr Models panel (`--ranking`, always JSON)."
   [env events days]
   (let [bin-dir (state/tool-bin-dir)
-        roles (state/parse-json! (slurp (state/join-path (state/module-dir) "agents" "roles.json")))]
-    (ranking/build roles (disabled/entries bin-dir)
-                   (partial models/prices (models/catalog env))
-                   (get (analyze env (ranking/across-roles events) days) "models"))))
+        config #(state/parse-json! (slurp (state/join-path (state/module-dir) "agents" %)))
+        report (analyze env (ranking/across-roles events) days)]
+    (assoc (ranking/build (config "roles.json") (disabled/entries bin-dir)
+                          (partial models/prices (models/catalog env))
+                          (get report "models"))
+           "kits" (ranking/kits (config "kits.json") (get report "kits")))))
 
 ;; ---------------------------------------------------------------------------
 ;; Sync over SSH

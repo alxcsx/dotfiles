@@ -262,6 +262,9 @@
                                    (if (some? v) (assoc r f v) r)))
                                row
                                ["project_id" "project" "worktree" "cwd" "parent"])
+                   row (if-let [kit (value/present (get labels "kit"))]
+                         (assoc row "kit" kit)
+                         row)
                    row (if (some? (get terminal "parent"))
                          (assoc row "parent" (get terminal "parent"))
                          row)]
@@ -303,7 +306,10 @@
                                                 "total" (get progress "total") "at" (entry-at progress)))
               row)
         row (if start
-              (let [row (merge-canonical (assoc row "started_at" started-at) start run-fields)]
+              (let [kits (get start "kit")
+                    row (merge-canonical (assoc row "started_at" started-at) start run-fields)
+                    row (cond-> row
+                          (seq kits) (assoc "kit" (if (string? kits) kits (str/join "," kits))))]
                 (if (nil? (get row "task"))
                   (assoc row "task" (get start "text"))
                   row))

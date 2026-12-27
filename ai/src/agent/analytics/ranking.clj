@@ -7,7 +7,7 @@
             [agent.usage :as usage]
             [clojure.string :as str]))
 
-(declare score role-entry model-entry split-id)
+(declare score role-entry model-entry kit-entry split-id)
 
 (defn across-roles
   "Events with every run under one role, so that a model's runs add up."
@@ -26,6 +26,34 @@
     (state/omap
      "roles" (mapv (fn [[name role]] (role-entry name role)) roles)
      "models" (vec (sort-by (juxt #(- (or (get % "score") -1.0)) #(- (get % "started")) #(get % "id")) entries)))))
+
+(defn kits
+  "Every kit of kits.json, best graded first. rows: analyze's kit summaries."
+  [kit-config rows]
+  (let [by-name (into {} (map (juxt #(get % "kit") identity)) rows)]
+    (->> (map (fn [[name kit]] (kit-entry name kit (get by-name name))) kit-config)
+         (sort-by (juxt #(- (or (get % "score") -1.0)) #(- (get % "runs")) #(get % "name")))
+         vec)))
+
+(defn- kit-entry [name kit row]
+  (let [grades (get row "grades")
+        pass (get grades "pass" 0)
+        graded (reduce + 0 (vals grades))]
+    (state/omap
+     "name" name
+     "skills" (mapv #(last (str/split % #"/")) (get kit "skills"))
+     "checks" (vec (get kit "checks"))
+     "score" (score pass graded)
+     "pass_pct" (get row "pass_pct")
+     "graded" graded
+     "pass" pass
+     "partial" (get grades "partial" 0)
+     "fail" (get grades "fail" 0)
+     "runs" (get row "runs" 0)
+     "passed" (get row "passed" 0)
+     "checked" (get row "checked" 0)
+     "bounces" (get row "bounces" 0)
+     "cost_per_run" (get row "cost_per_run"))))
 
 (defn- role-entry [name role]
   (state/omap "name" name

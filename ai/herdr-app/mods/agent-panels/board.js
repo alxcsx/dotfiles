@@ -327,7 +327,7 @@ export class BoardView {
     const key = item.id ?? item.address ?? item.name;
     const [status, color] = runOutcome(item, theme());
     const title = clip(item.task, 110) || item.name;
-    const about = [item.role, item.model, item.project].filter(Boolean).join(" · ");
+    const about = [item.role, item.model, item.kit && `kit ${item.kit.replaceAll(",", ", ")}`, item.project].filter(Boolean).join(" · ");
     const open = () => openOverlay({
       mod: "agent-panels",
       kind: "dialog",
@@ -364,7 +364,7 @@ export class BoardView {
     const handoffs = (project?.handoffs ?? []).filter((note) => matches(note.title));
     const commands = (project?.commands ?? []).filter((item) => matches(item.source, item.name, item.about));
     const runs = uniqueRuns(data.runs)
-      .filter((item) => matches(item.task, item.name, item.role, item.model, item.project));
+      .filter((item) => matches(item.task, item.name, item.role, item.model, item.kit, item.project));
     const live = runs.filter(isLiveRun);
     const finished = runs.filter((item) => !isLiveRun(item));
     const actions = [];

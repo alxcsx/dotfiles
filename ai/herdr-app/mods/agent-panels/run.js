@@ -87,6 +87,7 @@ export class RunView {
       detailRow("Task", item.task, t),
       detailRow("Role", item.role, t),
       detailRow("Model", item.model, t),
+      detailRow("Kits", item.kit?.replaceAll(",", ", "), t),
       detailRow("Project", item.project || item.project_id, t),
       detailRow("Worktree", item.worktree, t),
       detailRow("CWD", item.cwd, t),

@@ -50,3 +50,13 @@
     (is (= ["omp:worker" "omp:starter"] (map #(get % "id") [worker starter])))
     (is (= [1 1 100.0] (mapv #(get worker %) ["graded" "pass" "quality_pct"])))
     (is (= [0 nil] (mapv #(get starter %) ["graded" "quality_pct"])))))
+
+(deftest lists-every-kit-best-graded-first
+  (let [config {"new" {"skills" ["own/fresh"] "checks" ["refs"]}
+                "ui" {"skills" ["a/b/skills/design"] "checks" []}}
+        rows [{"kit" "ui" "runs" 3 "grades" {"pass" 1 "partial" 1} "pass_pct" 50.0 "passed" 1 "checked" 2}
+              {"kit" "removed" "runs" 9 "grades" {"pass" 9}}]
+        [ui fresh :as all] (ranking/kits config rows)]
+    (is (= ["ui" "new"] (map #(get % "name") all)))
+    (is (= [["design"] 3 2 1 1 0] (map ui ["skills" "runs" "graded" "pass" "partial" "fail"])))
+    (is (= [["fresh"] 0 0 nil] (map fresh ["skills" "runs" "graded" "score"])))))

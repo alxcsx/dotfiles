@@ -1,9 +1,10 @@
 // Docked models panel: ranked by grade, speed and token cost, plus each role's
-// routing order. All data comes from `agent-analytics --ranking`.
+// routing order and the skill kits. The numbers come from `agent-analytics --ranking`,
+// the kits in use now from the `kit` label `ask` puts on its children.
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, layout, run, shared, theme, window } from "herdr";
+import { checking, focused, layout, run, shared, terminals, theme, window } from "herdr";
 import { chip, errorText, execJson, foldSection, shown } from "./kit.js";
 
 const BLOCK = "models";
@@ -52,6 +53,8 @@ export class ModelsView {
     const models = this.data?.models ?? [];
     const byId = new Map(models.map((m) => [m.id, m]));
     const pools = new Map((shared(QUOTA)?.rows ?? []).map((r) => [r.name, r]));
+    const kits = this.data?.kits ?? [];
+    const using = kits.length ? kitsInUse() : new Map();
     const section = (title, hint, draw) =>
       foldSection("agent-models", { title, hint, height: 28, border: "bottom" }, draw);
 
@@ -86,8 +89,72 @@ export class ModelsView {
           .children(section("Speed", "median time per run", () => speedRows(models, t)))
           .children(section("Cost effectiveness", "pass rate for token cost", () => valueRows(models, t)))
           .children(section("Roles", "in routing order", () =>
-            this.data.roles.map((role) => roleCard(role, byId, pools, t))))));
+            this.data.roles.map((role) => roleCard(role, byId, pools, t)))))
+        .when(kits.length > 0, (el) => el
+          .children(section("Kits", using.size ? `${using.size} in use` : "pass rate · graded runs", () =>
+            kits.map((kit) => kitRow(kit, using.get(kit.name), t))))));
   }
+}
+
+// Kit name -> how many live agents carry it, and whether the focused session is or started one.
+function kitsInUse() {
+  const live = terminals().filter((k) => k.state === "live");
+  const parents = new Map(live.map((k) => [k.address, k.parent]));
+  const focus = focused();
+  const session = focus?.agent ?? focus?.terminal;
+  const inSession = (address) => {
+    const seen = new Set();
+    for (let at = address; at && !seen.has(at); at = parents.get(at)) {
+      if (at === session) return true;
+      seen.add(at);
+    }
+    return false;
+  };
+  const using = new Map();
+  for (const k of live) {
+    for (const name of (k.labels?.kit ?? "").split(",").filter(Boolean)) {
+      const entry = using.get(name) ?? { agents: [], here: false };
+      entry.agents.push(k.name || k.address);
+      entry.here ||= inSession(k.address);
+      using.set(name, entry);
+    }
+  }
+  return using;
+}
+
+function kitRow(kit, use, t) {
+  const scored = kit.graded > 0;
+  const meta = [
+    kit.runs ? `${kit.runs} ${kit.runs === 1 ? "run" : "runs"}` : "no runs",
+    kit.checked ? `${kit.passed}/${kit.checked} clean checks` : "",
+    kit.bounces ? `${kit.bounces} sent back` : "",
+    Number.isFinite(kit.cost_per_run) ? `$${kit.cost_per_run.toFixed(2)}/run` : "",
+  ].filter(Boolean).join(" · ");
+  const tip = [
+    `Skills: ${kit.skills.join(", ") || "none"}`,
+    `Checks: ${kit.checks.join(", ") || "none"}`,
+    use && `In use by: ${use.agents.join(", ")}`,
+  ].filter(Boolean).join("\n");
+  return v_flex()
+    .id(`kit-${kit.name}`)
+    .flex_none()
+    .px(12)
+    .py(6)
+    .gap(3)
+    .border_b(1)
+    .border_color(t.border)
+    .hover((s) => s.bg(t.hover))
+    .tooltip(tip)
+    .child(h_flex()
+      .gap(8)
+      .items_center()
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(kit.name))
+      .when(Boolean(use), (el) => el.child(div().flex_none().text_size(11).text_color(t.working)
+        .child(use.here ? "this session" : `${use.agents.length} running`)))
+      .child(div().w(76).flex_none().text_right().text_color(scored ? t.foreground : t.dim)
+        .child(scored ? `${Math.round(kit.pass_pct)}% · ${kit.graded}` : "not graded")))
+    .when(scored, (el) => el.child(h_flex().h(4).child(gradeBar(kit, t))))
+    .child(div().truncate().text_size(11).text_color(t.muted).child(meta));
 }
 
 function modelRow(model, index, pools, t) {

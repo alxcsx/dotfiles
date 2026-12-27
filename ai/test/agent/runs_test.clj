@@ -49,3 +49,8 @@
                           [])]
       (is (= ["a"] (map #(get % "name") rows)))
       (is (= "pass" (get (first rows) "grade"))))))
+
+(deftest rows-name-their-kits
+  (let [[live old] (runs/runs [{"event" "start" "run_id" "r1" "name" "a" "task" "x" "kit" ["ui" "writer"] "at" 1}]
+                              [{"address" "t2" "name" "b" "labels" {"run_id" "r2" "kit" "elixir"}}])]
+    (is (= ["elixir" "ui,writer"] (map #(get % "kit") [live old])))))
