@@ -31,3 +31,8 @@
                        ["agy" "hydrogen"] ["claude" "nope"] ["opencode" "opencode/any"]]))
         (is (= 3 @reads) "each list is cached; an empty one is not")
         (is (every? #(apply unknown? %) [["omp" "p/bad"] ["agy" "neon"] ["agy" "nope"]]))))))
+
+(deftest agy-default-effort
+  (is (= "gemini-4-hydrogen-medium" (models/model-id "agy" "hydrogen" "")))
+  (is (= "gemini-helium-high" (models/model-id "agy" "helium" "")) "too weak at medium")
+  (is (= "gemini-helium-low" (models/model-id "agy" "helium" "low")) "an explicit effort wins"))

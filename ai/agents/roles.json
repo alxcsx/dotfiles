@@ -3,29 +3,32 @@
     "when": "Write or change code: add a feature, fix a straightforward bug, write tests, refactor.",
     "agents": [
       "omp:openai-codex/gpt-6.2-sol",
-      "omp:opencode-go/deepseek-v4.1-flash",
+      "agy:helium",
       "agy:hydrogen",
       "agy:neon",
+      "omp:opencode-go/deepseek-v4.1-flash",
       "opencode:opencode/deepseek-v4.1-flash-free",
       "omp:github-copilot/mai-code-2"
     ],
     "expiring": [
-      "agy:neon",
-      "omp:openai-codex/gpt-6.3-astra"
+      "omp:openai-codex/gpt-6.3-astra",
+      "agy:neon"
     ]
   },
   "hard": {
     "when": "Needs deep reasoning: intermittent failures, race conditions, performance, architecture, redesign.",
     "agents": [
-      "omp:openai-codex/gpt-6.2-sol",
+      "omp:openai-codex/gpt-6.3-astra",
       "claude:opus",
+      "agy:opus",
       "agy:neon",
+      "omp:openai-codex/gpt-6.2-sol",
       "omp:opencode-go/deepseek-v4-pro"
     ],
     "expiring": [
       "omp:openai-codex/gpt-6.3-astra",
-      "agy:neon",
-      "claude:opus"
+      "claude:opus",
+      "agy:neon"
     ],
     "effort": "high"
   },
@@ -33,8 +36,9 @@
     "when": "Review, audit or give a second opinion on existing changes without editing them (routine reviews; use review-deep for architecture or security).",
     "agents": [
       "agy:hydrogen",
-      "omp:openai-codex/gpt-6.2-sol",
-      "claude:sonnet"
+      "agy:sonnet",
+      "claude:sonnet",
+      "omp:openai-codex/gpt-6.2-sol"
     ],
     "expiring": [
       "agy:neon"
@@ -82,9 +86,10 @@
   "review-deep": {
     "when": "Deep review of architecture, security, concurrency or a large multi-file change, without editing.",
     "agents": [
+      "agy:opus",
       "agy:neon",
-      "omp:openai-codex/gpt-6.2-sol",
-      "claude:sonnet"
+      "claude:sonnet",
+      "omp:openai-codex/gpt-6.2-sol"
     ],
     "effort": "high",
     "disable": [
@@ -95,6 +100,7 @@
     "when": "Frontend, UI, CSS, design polish, accessibility, layout, typography, or browser debugging.",
     "agents": [
       "omp:openai-codex/gpt-6.2-sol",
+      "agy:helium",
       "agy:hydrogen"
     ],
     "expiring": [

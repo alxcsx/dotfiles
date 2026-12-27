@@ -69,15 +69,17 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 - Grade `partial`/`fail` with `--cause` (list in `ask --help`).
 - Model ranking (graded runs, 2026-12-26; re-tune from `ask --stats --detail`, and replace
   configured models marked `deprecated` in `~/.cache/opencode/models.json`):
-  - Code: `gpt-6.2-sol` first (83% pass, no fails). `deepseek-v4.1-flash` is cheaper (69%) but failed long
-    ports: give it one concern with exact `files` and tests in `accept[]`.
-  - Hardest bugs: `ask hard`; if `sol` falls short, `ask omp:openai-codex/gpt-6.3-astra` (5/5, more quota per run).
-  - Reviews: `agy:hydrogen` (25/25 graded passes on read-only work).
-  - Not routed: `gpt-6.1-terra` (1/5) and `mai-code-2-flash` (3/9).
+  - Code: `gpt-6.2-sol` first (108 graded, 83% pass, no fails), then `agy:helium` (new, no runs of ours yet) and
+    `agy:hydrogen`. `deepseek-v4.1-flash` is cheap (69%) but failed long ports: give it one concern with exact
+    `files` and tests in `accept[]`.
+  - Hardest bugs: `ask hard` starts with `gpt-6.3-astra` (8/8, about the 5h quota of `sol` per run), then `claude:opus` (5.6).
+  - Reviews: `agy:hydrogen` (24/24). Not `helium`: it hallucinates more (18% against 8%, Artificial Analysis).
+    Deep ones: `agy:opus` (5.5, from the mostly idle `agy-3p` pool), then `agy:neon`.
+  - Not routed: `gpt-6.1-terra` (1/5), `mai-code-2-flash` (3/9) and `claude:fable` (twice the price of `opus` 5.6, no better).
 
 ## agy quota (Google AI Pro, one shared 5h + weekly pool)
 
-`agy:hydrogen` is the default (reviews, implementation, quick); `agy:neon` only for `hard` and `review-deep`, or while agy is `prefer-now`; avoid `carbon`. `opus`/`sonnet` use `agy-3p`. Re-tune from `ask --stats --detail`.
+`agy:hydrogen` is the default (reviews, quick); `agy:helium` implements, at `high` effort or above (weak below it); `agy:neon` only for `hard` and `review-deep`, or while agy is `prefer-now`; avoid `carbon`. `opus`/`sonnet` use `agy-3p`. Re-tune from `ask --stats --detail`.
 
 ## agy `/teamwork`
 Prefer `gemini-4-hydrogen`, then `gemini-4-*`. Wait for `.agents/TEAMWORK_DONE.json` or `hc read <child> --lines 30`.

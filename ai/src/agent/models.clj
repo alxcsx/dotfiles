@@ -19,8 +19,8 @@
     (str "llamacpp/" model)
 
     (and (= agent "agy") (contains? agy-models model))
-    (let [[prefix top] (get agy-models model)
-          level (get {"" "medium"
+    (let [[prefix top default] (get agy-models model)
+          level (get {"" (or default "medium")
                       "none" "low"
                       "off" "low"
                       "minimal" "low"
@@ -139,10 +139,11 @@
           (do (state/write-json! path {"at" now "ids" fresh}) fresh)
           ids)))))
 
+;; name -> [id prefix, highest effort, default effort when not medium]
 (def ^:private agy-models
   {"neon" ["gemini-4-neon" "xhigh"]
    "hydrogen" ["gemini-4-hydrogen" "xhigh"]
    "carbon" ["gemini-4-carbon" "high"]
-   "helium" ["gemini-helium" "xhigh"]
+   "helium" ["gemini-helium" "xhigh" "high"] ; far weaker at medium
    "opus" ["claude-opus-5-5" "high"]
    "sonnet" ["claude-sonnet-5-5" "high"]})

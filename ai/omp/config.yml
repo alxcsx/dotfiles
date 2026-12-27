@@ -1,12 +1,12 @@
 modelRoles:
-  plan: openai-codex/gpt-6.2-sol:high
-  advisor: openai-codex/gpt-6.2-sol:high
+  plan: openai-codex/gpt-6.3-astra:high
+  advisor: openai-codex/gpt-6.3-astra:high
   task: openai-codex/gpt-6.2-sol:auto
   smol: llamacpp/local-code:high
   commit: llamacpp/local-fast:low
   default: openai-codex/gpt-6.2-sol
   judge: opencode-go/jev-1.13-free
-  slow: openai-codex/gpt-6.2-sol:auto
+  slow: openai-codex/gpt-6.3-astra:auto
   vision: openai-codex/gpt-6.2-sol
 defaultThinkingLevel: auto
 enabledProviders:
@@ -33,8 +33,10 @@ retry:
     judge:
       - openrouter/perplexity/pplx-decider-flash-v1.3:free
     plan:
+      - openai-codex/gpt-6.2-sol:high
       - opencode-go/deepseek-v4-pro:high
     advisor:
+      - openai-codex/gpt-6.2-sol:high
       - opencode-go/deepseek-v4-pro:high
     task:
       - opencode-go/deepseek-v4.1-flash:auto
@@ -48,6 +50,7 @@ retry:
       - opencode-go/deepseek-v4.1-flash:high
       - openai-codex/gpt-6.2-sol:high
     slow:
+      - openai-codex/gpt-6.2-sol:auto
       - opencode-go/deepseek-v4-pro:auto
 symbolPreset: nerd
 composer:
