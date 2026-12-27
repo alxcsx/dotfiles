@@ -45,7 +45,8 @@
             (let [hook (or (value/present (get payload "hook_event_name")) (value/present (get payload "hookEventName")))
                   stop? (or (= "stop" event) (and (= "auto" event) (#{"Stop" "SubagentStop"} hook)))]
               (cond
-                stop? (report-stop! env payload)
+                stop? (when-let [{:keys [reason]} (report-stop! env payload)]
+                        (print-json {"decision" "block" "reason" reason}))
                 (= "stop-failure" event) (report-failure! env payload)
                 :else
                 (do
@@ -290,7 +291,9 @@
 
 (defn- agy-output [env payload event]
   (if (= event "stop")
-    (do (agy-stop! env payload) {})
+    (if-let [{:keys [reason]} (agy-stop! env payload)]
+      {"decision" "continue" "reason" reason}
+      {})
     (try
       (let [call (get payload "toolCall")
             _ (when-not (and (map? call) (contains? call "name")) (throw (ex-info "Invalid toolCall" {})))
@@ -326,14 +329,17 @@
   (when (seq (env "ASK_PARENT"))
     (let [msg (or (some #(value/present (get payload %)) ["last_assistant_message" "transcript_summary" "reason"])
                   "finished")]
-      (try (proc/run-process {:cmd [(state/join-path (state/tool-bin-dir) "ask") "--report"]
-                              :env (if-let [tokens (usage/of-payload payload)]
-                                     (assoc env "ASK_TOKENS" (json/generate-string tokens))
-                                     env)
-                              :dir (value/present (env "ASK_BASE")) :in msg
-                              :out :discard :err :discard}
-                             nil)
-           (catch IOException _ nil)))))
+      (try
+        (let [res (proc/run-process {:cmd [(state/join-path (state/tool-bin-dir) "ask") "--report"]
+                                     :env (if-let [tokens (usage/of-payload payload)]
+                                            (assoc env "ASK_TOKENS" (json/generate-string tokens))
+                                            env)
+                                     :dir (value/present (env "ASK_BASE")) :in msg
+                                     :out :string :err :discard}
+                                    nil)]
+          (when (= 5 (:exit res))
+            {:bounce true :reason (text/trim-whitespace (:out res))}))
+        (catch IOException _ nil)))))
 
 (defn- report-failure!
   "Claude Code's StopFailure hook: the turn ended on an API error."
@@ -353,7 +359,7 @@
   "agy's Stop hook: hand over its last reply, or the error that ended the turn."
   [env {:strs [terminationReason error fullyIdle transcriptPath]}]
   (cond
-    (= "ERROR" terminationReason) (report-failure! env {"error" (value-text error)})
+    (= "ERROR" terminationReason) (do (report-failure! env {"error" (value-text error)}) nil)
     ;; Its background work wakes it again, and this hook with it.
     (or (false? fullyIdle) (= "USER_CANCELED" terminationReason)) nil
     :else (report-stop! env {"last_assistant_message" (agy-last-reply transcriptPath) "transcriptPath" transcriptPath})))

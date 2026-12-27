@@ -1,0 +1,88 @@
+{
+  "writer": {
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nApply the writing skills to produce clear, direct prose free of AI filler.\nChecks that will run when you stop: prose (AI clichés, dash density, bold-bullet runs, summary closers).\nRun `agent-kit check` before finishing, or explain any deliberate exception with `WAIVE <id> <reason>`.",
+    "skills": [
+      "blader/humanizer/skills/humanizer",
+      "mattpocock/skills/skills/in-progress/perfect-docs"
+    ],
+    "checks": ["prose"]
+  },
+  "debunk": {
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nVerify every API, flag, file reference, and claim against real sources or command output; cut unused code.\nChecks that will run when you stop: refs, unused, deps, compile.\nRun `agent-kit check` before finishing, or justify any new dependency or intentional symbol with `WAIVE <id> <reason>`.",
+    "skills": [
+      "DietrichGebert/ponytail/skills/ponytail",
+      "DietrichGebert/ponytail/skills/ponytail-review",
+      "DietrichGebert/ponytail/skills/ponytail-audit",
+      "own/debunk"
+    ],
+    "checks": ["refs", "unused", "deps", "compile"]
+  },
+  "ui": {
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nDesign with deliberate visual hierarchy, typography, and layout tailored to the brief rather than generic defaults.\nChecks that will run when you stop: none.",
+    "skills": [
+      "anthropics/skills/skills/frontend-design"
+    ],
+    "checks": []
+  },
+  "testing": {
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nPrioritize high-risk behavior and real boundaries; every new test must fail when the behavior under test breaks.\nChecks that will run when you stop: test-lint (missing assertions, always-true assertions, sleeps, .only/skip).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
+    "skills": [
+      "petrkindlmann/qa-skills/skills/unit-testing",
+      "trailofbits/skills/plugins/property-based-testing/skills/property-based-testing",
+      "petrkindlmann/qa-skills/skills/ai-qa-review",
+      "own/test-value"
+    ],
+    "checks": ["test-lint"]
+  },
+  "unity": {
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nNever run Unity skill installers or skill sync commands.\nChecks that will run when you stop: meta (missing .meta, orphan .meta, duplicate guids under Assets/).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
+    "skills": [
+      "Unity-Technologies/skills/skills/unity-cli",
+      "Unity-Technologies/skills/skills/unity-pipeline",
+      "Unity-Technologies/skills/skills/create-ui"
+    ],
+    "checks": ["meta"]
+  },
+  "blender": {
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nWrite deterministic, headless-safe bpy scripts that run cleanly from a factory startup.\nChecks that will run when you stop: blender (changed bpy scripts executed with --background --factory-startup --python-exit-code 1).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
+    "skills": [
+      "aaddrick/scripting-blender-scenes/skills/scripting-blender-scenes"
+    ],
+    "checks": ["blender"]
+  },
+  "elixir": {
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nFollow idiomatic Elixir, OTP, Ecto, and Phoenix patterns with clean formatting and zero compiler warnings.\nChecks that will run when you stop: compile (mix compile --warnings-as-errors), format (mix format --check-formatted).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
+    "skills": [
+      "georgeguimaraes/elixir-agent-tools/plugins/elixir-dev/skills/elixir",
+      "georgeguimaraes/elixir-agent-tools/plugins/elixir-dev/skills/phoenix",
+      "georgeguimaraes/elixir-agent-tools/plugins/elixir-dev/skills/ecto",
+      "georgeguimaraes/elixir-agent-tools/plugins/elixir-dev/skills/otp"
+    ],
+    "checks": ["compile", "format"]
+  },
+  "research": {
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nGround every factual claim in verifiable primary sources and report exact citations without using API keys.\nChecks that will run when you stop: refs (file:line citations), cites (DOIs, arXiv ids, and URLs resolve).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
+    "skills": [
+      "K-Dense-AI/scientific-agent-skills/skills/citation-management",
+      "K-Dense-AI/scientific-agent-skills/skills/scientific-critical-thinking"
+    ],
+    "checks": ["refs", "cites"]
+  },
+  "security": {
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nVerify every suspected vulnerability against actual code paths and filter out false positives before reporting.\nChecks that will run when you stop: refs (file:line references in the report exist and are in range).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
+    "skills": [
+      "trailofbits/skills/plugins/fp-check/skills/fp-check",
+      "trailofbits/skills/plugins/sharp-edges/skills/sharp-edges"
+    ],
+    "checks": ["refs"]
+  },
+  "docs": {
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nProduce well-structured documents and verify their visual layout and rendered pages before finishing.\nChecks that will run when you stop: render (changed docx, pptx, and pdf convert to at least one page).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
+    "skills": [
+      "anthropics/skills/skills/docx",
+      "anthropics/skills/skills/pdf",
+      "anthropics/skills/skills/pptx"
+    ],
+    "checks": ["render"]
+  }
+}

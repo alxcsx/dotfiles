@@ -5,7 +5,7 @@
             [agent.value :as value]
             [clojure.string :as str]))
 
-(declare model-columns summary-columns)
+(declare model-columns summary-columns kit-columns)
 
 (defn fmt-dur [seconds]
   (cond
@@ -15,9 +15,11 @@
 
 (defn render-text [report]
   (let [models (get report "models")
+        kits (get report "kits")
         gate (get report "gate")
         verify (get report "verify")]
     (if (and (empty? models)
+             (empty? kits)
              (not (pos? (get gate "total" 0)))
              (not (pos? (get verify "total" 0))))
       (println "no telemetry recorded yet")
@@ -121,6 +123,24 @@
                         (state/value-text (get item "count")) "x "
                         (state/value-text (get item "tool"))))))
 
+        (when (seq kits)
+          (emit! "")
+          (emit! "Kits:")
+          (emit! (format kit-columns "kit" "runs" "pass" "checks" "bounces"))
+          (doseq [k kits]
+            (let [pass (if (some? (get k "pass_pct"))
+                         (format "%.0f%%" (double (get k "pass_pct")))
+                         "-")
+                  checks (if (pos? (get k "checked" 0))
+                           (str (state/value-text (get k "passed")) "/" (state/value-text (get k "checked")))
+                           "-")]
+              (emit! (format kit-columns
+                             (state/value-text (get k "kit"))
+                             (state/value-text (get k "runs"))
+                             pass
+                             checks
+                             (state/value-text (get k "bounces" 0)))))))
+
         (when (pos? (get verify "total" 0))
           (emit! "")
           (emit! (str "Verify runs: " (state/value-text (get verify "passed")) "/"
@@ -164,3 +184,4 @@
 
 (def ^:private model-columns "%-10s %-36s %4s %4s %4s %5s %5s %5s %7s %5s %5s %7s %s")
 (def ^:private summary-columns "%-10s %-40s %7s %8s %7s %9s %16s")
+(def ^:private kit-columns "  %-12s %4s %6s %7s %7s")

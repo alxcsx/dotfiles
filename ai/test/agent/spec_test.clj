@@ -26,10 +26,16 @@
                ["out_of_scope" (assoc valid "out_of_scope" "allow") #"out_of_scope must be one of: prompt, deny"]
                ["report_max_lines" (assoc valid "report_max_lines" 0) #"report_max_lines must be a positive integer"]
                ["role" (assoc valid "role" "review") #"unknown field: role"]
-               ["effort" (assoc valid "effort" "extreme") #"effort must be one of"]]]
+               ["effort" (assoc valid "effort" "extreme") #"effort must be one of"]
+               ["kit type" (assoc valid "kit" "debunk") #"kit must be an array"]
+               ["kit blank" (assoc valid "kit" [""]) #"kit must be an array"]]]
         (testing field
           (write-text! path (json/generate-string spec-value))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo error (spec/load-spec ctx path))))))))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo error (spec/load-spec ctx path)))))
+      (testing "valid kit array"
+        (let [with-kit (assoc valid "kit" ["debunk" "testing"])]
+          (write-text! path (json/generate-string with-kit))
+          (is (= with-kit (spec/load-spec ctx path))))))))
 
 (deftest spec-task-renders-prompt
   (let [task (spec/spec-task {"goal" "Ship it"

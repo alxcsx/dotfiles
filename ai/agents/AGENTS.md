@@ -54,6 +54,9 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
   (`ask auto` only when unsure; the role is yours to pick).
 - Spec: `context`, `files` are arrays of paths; `accept[]` is shell commands only
   (exit 0, `ask` rejects prose); human-checked items go in `criteria[]`.
+- Kits: pass `--kit a,b` (or `"kit"` in a spec) when a task fits a pack in `ai/agents/kits.json` (`agent-kit list`).
+  Reports then carry `KIT <kits> <passed>/<total> (...)`; open problems bounce the child twice unless cleared in the
+  report with `WAIVE <id> <reason>`.
 - `ask --disable|--enable <id>` switches a provider (`copilot`), agent or model off or on; `ask --disabled` lists.
 - Any pool that resets within 24h with 30% or more left is `prefer-now` in `agent-quota`: roles pick it first,
   starting with their stronger `expiring` models (`roles.json`). Prefer a role over a fixed model so this applies.

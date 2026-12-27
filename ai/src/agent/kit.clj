@@ -1,0 +1,448 @@
+(ns agent.kit
+  "Agent kits: skill sync, spawn resolution, diff base and deterministic stop checks."
+  (:require [agent.kit.checks :as checks]
+            [agent.proc :as proc]
+            [agent.spec :as spec]
+            [agent.state :as state]
+            [agent.text :as text]
+            [agent.value :as value]
+            [babashka.fs :as fs]
+            [clojure.string :as str])
+  (:import [java.io OutputStream]
+           [java.nio.charset StandardCharsets]
+           [java.nio.file Files OpenOption StandardCopyOption]
+           [java.security DigestInputStream MessageDigest]
+           [java.util HexFormat]))
+
+(declare parse-skill-id file-digest git-out parse-unified-diff binary-file?
+         sync-repo! move-dir! check-cli list-kits sync-kits! usage
+         accept-failed? relayed-result)
+
+(def max-bounces 2)
+(def check-seconds 180)
+(def ^:private max-printed-problems 20)
+(def ^:private ^HexFormat hex (HexFormat/of))
+
+(defn kits-path [ctx]
+  (str (fs/path (fs/parent (fs/absolutize (:bin-dir ctx))) "agents" "kits.json")))
+
+(defn kits-data [ctx]
+  (state/parse-json! (fs/slurp (kits-path ctx))))
+
+(defn skills-dir [env]
+  (state/join-path (state/data-home env) "agent-kits"))
+
+(defn own-skills-dir [ctx]
+  (str (fs/path (fs/parent (fs/absolutize (:bin-dir ctx))) "skills")))
+
+(defn parse-kit-names
+  "Normalize a comma-separated string or collection of kit names to a deduplicated vector."
+  [raw]
+  (let [items (cond
+                (nil? raw) []
+                (string? raw) (str/split raw #",")
+                (sequential? raw) (mapcat #(if (string? %) (str/split % #",") []) raw)
+                :else [])]
+    (vec (distinct (keep value/present (map str/trim items))))))
+
+(defn resolve-kits
+  "Choose kits with precedence flag > spec > role; die listing known kits on unknown names."
+  [ctx flag-kits spec-kits role-kits]
+  (let [chosen (or (not-empty (parse-kit-names flag-kits))
+                   (not-empty (parse-kit-names spec-kits))
+                   (not-empty (parse-kit-names role-kits))
+                   [])]
+    (when (seq chosen)
+      (let [known (kits-data ctx)
+            unknown (remove #(contains? known %) chosen)]
+        (when (seq unknown)
+          (spec/die (str "unknown kit " (str/join ", " (map #(str "'" % "'") unknown))
+                         " (known: " (str/join ", " (sort (keys known))) ")")))))
+    chosen))
+
+(defn skill-path
+  "Resolve a skill id ('own/<name>' or 'owner/repo/path/in/repo') to its local directory."
+  [ctx skill-id]
+  (let [{:keys [kind name owner repo subpath]} (parse-skill-id skill-id)]
+    (case kind
+      :own (state/join-path (own-skills-dir ctx) name)
+      :upstream (state/join-path (skills-dir (:env ctx)) owner repo subpath)
+      (spec/die (str "invalid skill id '" skill-id "'")))))
+
+(defn resolve-kit-bundle
+  "Resolve skill paths, missing skills, briefs and check names for `kit-names`."
+  [ctx kit-names]
+  (let [data (kits-data ctx)
+        skill-ids (vec (distinct (mapcat #(get-in data [% "skills"] []) kit-names)))
+        check-names (vec (distinct (mapcat #(get-in data [% "checks"] []) kit-names)))
+        briefs (vec (keep (fn [k]
+                            (when-let [b (value/present (get-in data [k "brief"]))]
+                              [k b]))
+                          kit-names))
+        resolved (mapv (fn [id]
+                         (let [p (skill-path ctx id)]
+                           {:id id :path p :exists? (fs/directory? p)}))
+                       skill-ids)]
+    {:kits (vec kit-names)
+     :paths (vec (keep #(when (:exists? %) (:path %)) resolved))
+     :missing (vec (keep #(when-not (:exists? %) (:id %)) resolved))
+     :briefs briefs
+     :checks check-names}))
+
+(defn capture-diff-base
+  "Snapshot the repo base commit (`git stash create`, else HEAD) and untracked file digests."
+  [ctx root]
+  (let [root (state/resolve-path* root)
+        stash (git-out ctx root "stash" "create")
+        commit (or (value/present stash)
+                   (value/present (git-out ctx root "rev-parse" "--verify" "HEAD")))]
+    (when (some? commit)
+      (let [raw (spec/run-bytes ctx ["git" "-C" root "ls-files" "--others" "--exclude-standard" "-z"])
+            untracked (if (zero? (:exit raw))
+                        (reduce (fn [m rel]
+                                  (if (empty? rel)
+                                    m
+                                    (let [p (fs/path root rel)]
+                                      (if (fs/regular-file? p)
+                                        (assoc m rel (file-digest p))
+                                        m))))
+                                (state/omap)
+                                (str/split (String. ^bytes (:out raw) StandardCharsets/UTF_8) #"\x00"))
+                        (state/omap))]
+        (state/omap "commit" commit "untracked" untracked)))))
+
+(defn load-diff-base
+  "Read the recorded diff base from launch-path for ASK_RUN_ID, or nil without a run id."
+  [ctx]
+  (let [rid (get-in ctx [:env "ASK_RUN_ID"])]
+    (when (state/valid-run-id? rid)
+      (let [launch (state/read-json (state/launch-path (:env ctx) rid))]
+        (when (map? (get launch "diff_base"))
+          (get launch "diff_base"))))))
+
+(defn diff-changes
+  "Compute {:changed [...] :added {rel [{:line n :text s}...]}} relative to diff-base (or HEAD)."
+  [ctx root diff-base]
+  (let [root (state/resolve-path* root)
+        base-commit (or (value/present (get diff-base "commit")) "HEAD")
+        base-untracked (if (map? (get diff-base "untracked")) (get diff-base "untracked") {})
+        diff-res (spec/run ctx ["git" "-c" "core.quotePath=false" "-C" root "diff" "--unified=0" "--no-renames" base-commit] {:dir root})
+        parsed (if (zero? (:exit diff-res)) (parse-unified-diff (:out diff-res)) {:changed [] :added {}})
+        ;; Drop files that were already untracked with the same bytes before spawn (e.g. only git-added).
+        unchanged-untracked? (fn [rel]
+                               (when-let [old-dig (get base-untracked rel)]
+                                 (let [p (fs/path root rel)]
+                                   (and (fs/regular-file? p) (= old-dig (file-digest p))))))
+        tracked-changed (remove unchanged-untracked? (:changed parsed))
+        tracked-added (into {} (remove (fn [[k _]] (unchanged-untracked? k)) (:added parsed)))
+        raw-untracked (spec/run-bytes ctx ["git" "-C" root "ls-files" "--others" "--exclude-standard" "-z"])
+        untracked-files (if (zero? (:exit raw-untracked))
+                          (remove empty? (str/split (String. ^bytes (:out raw-untracked) StandardCharsets/UTF_8) #"\x00"))
+                          [])
+        [u-changed u-added]
+        (reduce (fn [[ch ad] rel]
+                  (let [p (fs/path root rel)]
+                    (if-not (fs/regular-file? p)
+                      [ch ad]
+                      (let [dig (file-digest p)]
+                        (if (= dig (get base-untracked rel))
+                          [ch ad]
+                          [(conj ch rel)
+                           (if (binary-file? p)
+                             ad
+                             (assoc ad rel
+                                    (vec (map-indexed (fn [i line] {:line (inc i) :text line})
+                                                      (text/split-lines-or-empty (slurp (str p) :encoding "UTF-8"))))))])))))
+                [[] {}]
+                untracked-files)]
+    {:changed (vec (sort (distinct (concat tracked-changed u-changed))))
+     :added (merge tracked-added u-added)}))
+
+(defn bounce-path [env run-id]
+  (let [tmp (or (value/present (get env "TMPDIR")) "/tmp")
+        safe (str/replace (or (value/present run-id) "default") #"[^A-Za-z0-9._-]+" "_")]
+    (state/join-path tmp (str "agent-kit-bounces-" safe))))
+
+(defn bounce-count [env run-id]
+  (let [p (bounce-path env run-id)]
+    (if (fs/regular-file? p)
+      (or (parse-long (str/trim (slurp p))) 0)
+      0)))
+
+(defn increment-bounce! [env run-id]
+  (let [p (bounce-path env run-id)
+        next-n (inc (bounce-count env run-id))]
+    (fs/create-dirs (fs/parent p))
+    (spit p (str next-n))
+    next-n))
+
+(defn evaluate-report
+  "Run checks for `kit-names` against the current project diff and report text."
+  [ctx kit-names report-text]
+  (let [kits (resolve-kits ctx kit-names nil nil)
+        {:keys [checks]} (resolve-kit-bundle ctx kits)
+        root (or (value/present (get-in ctx [:env "ASK_WORKSPACE"])) (spec/project-root ctx))
+        diff-base (load-diff-base ctx)
+        {:keys [changed added]} (diff-changes ctx root diff-base)
+        result (checks/run-checks ctx checks {:root root :changed changed :added added :report report-text})]
+    (assoc result :kits kits)))
+
+(defn format-problems
+  "Format open problems for stderr/stdout bounce output (at most 20, then a count)."
+  [problems]
+  (let [n (count problems)
+        shown (take max-printed-problems problems)
+        lines (mapv (fn [{:keys [id where message]}]
+                      (str "- [" id "] " where ": " message))
+                    shown)
+        lines (cond-> (into ["Kit check failed; fix these problems or justify each with `WAIVE <id> <reason>` in your report:"]
+                            lines)
+                (> n max-printed-problems)
+                (conj (str "... and " (- n max-printed-problems) " more (" n " total)")))]
+    (str/join "\n" lines)))
+
+(defn format-kit-line
+  "Format the summary header line `KIT <kits> <passed>/<total> (...)`."
+  [{:keys [kits passed total open waived not-run]}]
+  (let [parts (cond-> []
+                (seq open)
+                (conj (str "open: " (str/join ", " (map :id open))))
+                (seq waived)
+                (conj (str "waived: " (str/join ", " (map #(str (:id %) " " (:reason %)) waived))))
+                (seq not-run)
+                (conj (str "not run: " (str/join ", " (map #(str (:check %) " " (:why %)) not-run)))))]
+    (str "KIT " (str/join "," kits) " " passed "/" total
+         (when (seq parts) (str " (" (str/join "; " parts) ")")))))
+
+(defn gate-report!
+  "Decide what happens to a child's report: {:bounce text} sends it back to work,
+  {:kit-line :kit-checks :kit-bounces} goes out with the report, nil without a kit.
+  A crash here is reported as not run: the report itself must never be lost."
+  [ctx run-id report-text acceptance]
+  (let [env (:env ctx)
+        kit-names (value/present (get env "ASK_KIT"))]
+    (cond
+      (= "1" (get env "ASK_KIT_DONE")) (relayed-result env)
+      (or (nil? kit-names) (accept-failed? acceptance)) nil
+      :else
+      (try
+        (let [{:keys [open passed total] :as summary} (evaluate-report ctx kit-names report-text)
+              bounces (bounce-count env run-id)]
+          (if (and (seq open) (< bounces max-bounces))
+            (do (increment-bounce! env run-id)
+                {:bounce (format-problems open)})
+            {:kit-line (format-kit-line summary) :kit-checks [passed total] :kit-bounces bounces}))
+        (catch Exception e
+          {:kit-line (str "KIT " kit-names " not run: "
+                          (str/replace (or (::spec/message (ex-data e)) (ex-message e) (str (class e))) #"\s+" " "))})))))
+
+(defn insert-line
+  "Put the KIT line, if any, after the report's CHECKS and SCOPE header lines."
+  [report kit-line]
+  (if (nil? kit-line)
+    report
+    (let [[headers body] (split-with #(re-find #"^(?:CHECKS |SCOPE|SIBLING )" %) (text/split-lines-or-empty report))]
+      (str/join "\n" (concat headers [kit-line] body)))))
+
+(defn list-kits [ctx]
+  (let [data (kits-data ctx)]
+    (doseq [k (sort (keys data))]
+      (let [{:strs [skills checks]} (get data k)
+            missing (count (remove #(fs/directory? (skill-path ctx %)) skills))]
+        (println (format "%-10s skills=%-2d checks=[%s]%s"
+                         k
+                         (count skills)
+                         (str/join ", " checks)
+                         (if (pos? missing) (str " (" missing " not synced)") "")))))
+    0))
+
+(defn sync-kits!
+  "Sparse shallow clone only the chosen upstream folders into <data home>/agent-kits.
+  Keeps the previous copy intact when a fetch fails."
+  [ctx]
+  (let [data (kits-data ctx)
+        upstream (distinct (for [cfg (vals data)
+                                 id (get cfg "skills")
+                                 :let [parsed (parse-skill-id id)]
+                                 :when (= :upstream (:kind parsed))]
+                             parsed))
+        by-repo (group-by (juxt :owner :repo) upstream)
+        base-dir (skills-dir (:env ctx))
+        failures (atom 0)]
+    (fs/create-dirs base-dir)
+    (doseq [[[owner repo] items] (sort-by first by-repo)]
+      (let [paths (vec (distinct (map :subpath items)))
+            dest (state/join-path base-dir owner repo)]
+        (when-not (sync-repo! ctx owner repo paths dest)
+          (swap! failures inc))))
+    (if (zero? @failures) 0 1)))
+
+(defn check-cli [ctx args]
+  (let [raw (if (seq args) args (get-in ctx [:env "ASK_KIT"]))
+        kits (resolve-kits ctx raw nil nil)]
+    (if (empty? kits)
+      (do (println "no kits specified (pass kit names or set ASK_KIT)") 0)
+      (let [summary (evaluate-report ctx kits "")]
+        (when (seq (:open summary))
+          (println (format-problems (:open summary))))
+        (println (format-kit-line summary))
+        (if (seq (:open summary)) 1 0)))))
+
+(defn run-cli [argv ctx]
+  (let [[cmd & rest-args] argv]
+    (case cmd
+      "list" (list-kits ctx)
+      "sync" (sync-kits! ctx)
+      "check" (check-cli ctx rest-args)
+      ("-h" "--help" nil) (do (println usage) 0)
+      (spec/die (str "unknown command '" cmd "'\n" usage) 2))))
+
+(defn -main [& argv]
+  (let [env (into {} (System/getenv))
+        ctx {:env env
+             :bin-dir (or (not-empty (get env "AGENT_BB_BIN_DIR")) (state/tool-bin-dir))
+             :cwd (System/getProperty "user.dir")
+             :mono-fn (fn [] (/ (double (System/nanoTime)) 1e9))
+             :which-fn (fn [cmd] (proc/which-in env cmd))
+             :kit-check-seconds check-seconds}]
+    (try
+      (let [code (run-cli (vec argv) ctx)]
+        (flush)
+        (when-not (zero? code) (System/exit code)))
+      (catch clojure.lang.ExceptionInfo e
+        (if-let [code (::spec/exit (ex-data e))]
+          (do (binding [*out* *err*]
+                (println (str "agent-kit: " (::spec/message (ex-data e))))
+                (flush))
+              (System/exit code))
+          (throw e))))))
+
+;; ---------------------------------------------------------------------------
+;; Helpers
+
+(def ^:private usage
+  (str "Manage and check agent kits.\n\n"
+       "  agent-kit list            list kits, skills and checks from ai/agents/kits.json\n"
+       "  agent-kit sync            sparse shallow clone upstream skills into <data home>/agent-kits\n"
+       "  agent-kit check [kit...]  run kit checks against current changes (uses ASK_KIT if omitted)"))
+
+(defn- accept-failed? [{:strs [passed total]}]
+  (and (integer? passed) (integer? total) (< passed total)))
+
+(defn- relayed-result
+  "The checks already ran inside the sandbox; the relay passes only their counts."
+  [env]
+  {:kit-checks (state/parse-json (get env "ASK_KIT_CHECKS"))
+   :kit-bounces (some-> (value/present (get env "ASK_KIT_BOUNCES")) parse-long)})
+
+(defn- parse-skill-id [skill-id]
+  (let [parts (str/split (str skill-id) #"/" 3)]
+    (cond
+      (and (= "own" (first parts)) (= 2 (count parts)) (value/present (second parts)))
+      {:kind :own :name (second parts)}
+
+      (and (= 3 (count parts)) (every? value/present parts))
+      {:kind :upstream :owner (nth parts 0) :repo (nth parts 1) :subpath (nth parts 2)}
+
+      :else {:kind :invalid})))
+
+(defn- repo-url [ctx owner repo]
+  (if-let [f (:repo-url-fn ctx)]
+    (f owner repo)
+    (str "https://github.com/" owner "/" repo ".git")))
+
+(defn- sync-repo! [ctx owner repo paths dest]
+  (let [parent (fs/parent dest)
+        _ (fs/create-dirs parent)
+        tmp (str (fs/create-temp-dir {:dir (str parent) :prefix (str ".sync-" repo "-")}))
+        url (repo-url ctx owner repo)
+        git! (fn [args] (spec/run ctx (into ["git"] args) {:dir (str parent)}))]
+    (try
+      (let [cloned (git! ["clone" "--depth=1" "--filter=blob:none" "--sparse" "--no-checkout" url tmp])
+            sparse (when (zero? (:exit cloned))
+                     (git! (into ["-C" tmp "sparse-checkout" "set" "--cone"] paths)))
+            checked (when (and sparse (zero? (:exit sparse)))
+                      (git! ["-C" tmp "checkout"]))]
+        (if (and checked (zero? (:exit checked)))
+          (let [backup (when (fs/exists? dest)
+                         (str (fs/path parent (str ".old-" repo "-" (System/nanoTime)))))]
+            (try
+              (when backup (move-dir! dest backup))
+              (move-dir! tmp dest)
+              (when backup (fs/delete-tree backup))
+              (println (str "synced " owner "/" repo " (" (count paths) " skills)"))
+              true
+              (catch Exception e
+                (when (and backup (fs/exists? backup) (not (fs/exists? dest)))
+                  (try (move-dir! backup dest) (catch Exception _ nil)))
+                (binding [*out* *err*]
+                  (println (str "agent-kit: failed replacing " owner "/" repo ": " (ex-message e))))
+                false)))
+          (let [err (or (not-empty (str/trim (or (:err checked) (:err sparse) (:err cloned) ""))) "git failed")]
+            (binding [*out* *err*]
+              (println (str "agent-kit: sync failed for " owner "/" repo " (keeping old copy): " err)))
+            false)))
+      (finally
+        (when (fs/exists? tmp)
+          (try (fs/delete-tree tmp) (catch Exception _ nil)))))))
+
+(defn- move-dir! [from to]
+  (Files/move (fs/path from) (fs/path to)
+              (into-array java.nio.file.CopyOption [StandardCopyOption/REPLACE_EXISTING])))
+
+(defn- git-out [ctx root & args]
+  (let [res (spec/run ctx (into ["git" "-C" (str root)] args) {:dir root})]
+    (when (zero? (:exit res))
+      (text/trim-whitespace (:out res)))))
+
+(defn- file-digest [path]
+  (let [digest (MessageDigest/getInstance "SHA-256")]
+    (with-open [in (DigestInputStream. (Files/newInputStream (fs/path path) (into-array OpenOption [])) digest)]
+      (.transferTo in (OutputStream/nullOutputStream)))
+    (.formatHex hex (.digest digest))))
+
+(defn- binary-file? [path]
+  (try
+    (with-open [in (Files/newInputStream (fs/path path) (into-array OpenOption []))]
+      (let [buf (byte-array 8192)
+            n (.read in buf)]
+        (if (pos? n)
+          (boolean (some #(zero? (aget buf %)) (range n)))
+          false)))
+    (catch Exception _ true)))
+
+(defn- parse-unified-diff [text]
+  (loop [lines (text/split-lines-or-empty text)
+         prev-a nil
+         cur-file nil
+         cur-line 0
+         changed []
+         added {}]
+    (if (empty? lines)
+      {:changed (vec (distinct changed)) :added added}
+      (let [line (first lines)
+            more (rest lines)]
+        (cond
+          (str/starts-with? line "--- a/")
+          (recur more (subs line 6) cur-file cur-line changed added)
+
+          (str/starts-with? line "+++ b/")
+          (let [rel (subs line 6)]
+            (recur more nil rel 0 (conj changed rel) added))
+
+          (str/starts-with? line "+++ /dev/null")
+          (recur more nil nil 0 (if prev-a (conj changed prev-a) changed) added)
+
+          (str/starts-with? line "@@ ")
+          (let [[_ start-s] (re-find #"\+(\d+)(?:,\d+)?" line)]
+            (recur more prev-a cur-file (if start-s (parse-long start-s) 0) changed added))
+
+          (and (some? cur-file) (str/starts-with? line "+") (not (str/starts-with? line "+++")))
+          (recur more prev-a cur-file (inc cur-line) changed
+                 (update added cur-file (fnil conj []) {:line cur-line :text (subs line 1)}))
+
+          (and (some? cur-file) (str/starts-with? line " "))
+          (recur more prev-a cur-file (inc cur-line) changed added)
+
+          :else
+          (recur more prev-a cur-file cur-line changed added))))))

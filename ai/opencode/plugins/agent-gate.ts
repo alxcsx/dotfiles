@@ -55,7 +55,10 @@ async function reportReply(ctx, { sessionID, background }) {
   const messages = await ctx.session.context({ sessionID });
   const text = lastReply(messages);
   // Without a text the gate reports a plain "finished", so the parent never waits in vain.
-  await callGate("opencode", { ...(text && { last_assistant_message: text }), tokens: tokensUsed(messages) }, "stop");
+  const result = await callGate("opencode", { ...(text && { last_assistant_message: text }), tokens: tokensUsed(messages) }, "stop");
+  if (result?.decision === "block" && result.reason) {
+    await ctx.session.prompt({ sessionID, text: result.reason });
+  }
 }
 
 function tokensUsed(messages) {

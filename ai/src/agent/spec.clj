@@ -198,6 +198,7 @@
    ["effort" {:optional true}
     (choice-field "effort" ["none" "off" "minimal" "low" "medium" "high" "xhigh" "max" "auto"])]
    ["sandbox" {:optional true} (choice-field "sandbox" sandbox-levels)]
+   ["kit" {:optional true} (array-field "kit")]
    ["report_max_lines" {:optional true}
     (field-schema "report_max_lines must be a positive integer"
                   (fn [v] (and (integer? v) (pos? v))))]
@@ -208,7 +209,7 @@
 
 (def ^:private field-order
   ["goal" "workspace" "sudo_reason" "autoallow" "needs_sudo"
-   "out_of_scope" "effort" "sandbox" "report_max_lines" "context" "files" "accept" "criteria"])
+   "out_of_scope" "effort" "sandbox" "kit" "report_max_lines" "context" "files" "accept" "criteria"])
 
 (defn- accept-syntax-problems [ctx commands]
   (mapcat

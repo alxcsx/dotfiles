@@ -54,7 +54,8 @@ export default function (pi) {
     if (failurePacket(event.last_assistant_message)) return; // see reportFailure
     const content = event.last_assistant_message?.content;
     const text = Array.isArray(content) ? content.filter(b => b.type === "text").map(b => b.text).join("\n") : content;
-    await callGate("omp", { last_assistant_message: text || "finished", tokens: tokensUsed(ctx) }, "stop");
+    const result = await callGate("omp", { last_assistant_message: text || "finished", tokens: tokensUsed(ctx) }, "stop");
+    if (result?.decision === "block") return { decision: "block", reason: result.reason };
   });
 }
 

@@ -143,6 +143,8 @@
        :unless (fs/regular-file? (fs/path opencode-home "plugins" "herdr-agent-state.js"))
        (sh "herdr" "integration" "install" "opencode"))
      (apply link/link-files (here "bin") (bin) bin-scripts)
+     (step "Sync agent kits"
+       (sh (bin "agent-kit") "sync"))
      (link/remove-stale-links
       (bin "quota")
       (bin "codex-quota.py")
@@ -265,7 +267,7 @@
    "layouts/agents.json"])
 
 (def ^:private bin-scripts
-  ["omp" "omp-ui" "ask" "agent-gate" "agent-context" "agent-ext"
+  ["omp" "omp-ui" "ask" "agent-gate" "agent-kit" "agent-context" "agent-ext"
    "agent-board" "agent-quota" "agent-analytics" "privileged-request"
    "mcp-chrome-devtools" "agents-index"])
 

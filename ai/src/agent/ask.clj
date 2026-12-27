@@ -4,6 +4,7 @@
             [agent.cooldown :as cooldown]
             [agent.disabled :as disabled]
             [agent.gate-io :as gate-io]
+            [agent.kit :as kit]
             [agent.proc :as proc]
             [agent.quota :as quota]
             [agent.spec :as spec]
@@ -40,6 +41,7 @@
        "  ask [options] <role|agent[:model]> <task...>   start a named child for one task\n"
        "  ask [options] <role|agent[:model]> --spec <file.json>\n"
        "      --effort <level>   --sudo <reason>   --keep (stay open after reporting)\n"
+       "      --kit <a,b>        attach kits from agents/kits.json (skills, brief, stop checks; see agent-kit)\n"
        "      --sandbox <level>  overrides the spec's `sandbox`, then the role's; Linux, not agy:\n"
        "         offline  as `on`, without network except this machine's llama.cpp (default for `local`)\n"
        "         on       writes only to the project, secrets hidden, network open (default)\n"
@@ -84,7 +86,8 @@
    "--for" [:review-of 2]
    "--keep" [:keep 0 true]
    "--sandbox" [:sandbox 1]
-   "--no-sandbox" [:sandbox 0 "off"]})
+   "--no-sandbox" [:sandbox 0 "off"]
+   "--kit" [:kit 1]})
 
 (defn -main [& argv]
   (try
@@ -103,8 +106,8 @@
 
 (defn run-cli [argv ctx]
   (loop [argv (vec argv)
-         {:keys [effort sudo keep sandbox review-of] :as opts}
-         {:effort "" :sudo "" :keep false :sandbox "" :review-of ""}]
+         {:keys [effort sudo keep sandbox review-of kit] :as opts}
+         {:effort "" :sudo "" :keep false :sandbox "" :review-of "" :kit ""}]
     (require-cli-args argv 1)
     (let [flag (first argv)
           args (subvec argv 1)]
@@ -117,7 +120,7 @@
               (recur (subvec args 1) (assoc opts option (first args)))))
           (dispatch-cli ctx flag args))
         (do (require-cli-args args 1)
-            (spawn/spawn ctx flag args effort sudo keep sandbox review-of))))))
+            (spawn/spawn ctx flag args effort sudo keep sandbox review-of kit))))))
 
 (defn context
   "Build the explicit context map used by every public function."
@@ -137,6 +140,7 @@
        :which-fn (fn [cmd] (proc/which-in env cmd))
        :platform (if (linux-platform?) "linux" "other")
        :check-seconds 90
+       :kit-check-seconds kit/check-seconds
        :review-of ""}
       opts))))
 
@@ -162,18 +166,27 @@
             accept-s (when (value/present (get env "ASK_ACCEPT"))
                        (value/round (- (spec/mono-now ctx) t0) 1))
             stripped (trim-whitespace text)
-            text (str accept-out (if (empty? stripped) "finished" stripped))
-            tokens (usage/from-env env)
-            payload (cond-> (state/omap "text" text)
-                      tokens (assoc "tokens" tokens)
-                      (some? accept-s) (assoc "accept_s" accept-s)
-                      (some? acceptance) (assoc "acceptance" acceptance))
-            token ((:token-hex ctx) 4)
-            draft (str (fs/path (str outbox) (str ".report-" token)))
-            final (str (fs/path (str outbox) (str "report-" token ".json")))]
-        (fs/spit draft (state/json-string payload))
-        (move-replace! draft final)
-        0)
+            rid (trusted-run-id ctx nil true)
+            kit-res (kit/gate-report! ctx rid stripped acceptance)]
+        (if (:bounce kit-res)
+          (do
+            (println (:bounce kit-res))
+            5)
+          (let [body (if (empty? stripped) "finished" stripped)
+                text (kit/insert-line (str accept-out body) (:kit-line kit-res))
+                tokens (usage/from-env env)
+                payload (cond-> (state/omap "text" text)
+                          tokens (assoc "tokens" tokens)
+                          (some? accept-s) (assoc "accept_s" accept-s)
+                          (some? acceptance) (assoc "acceptance" acceptance)
+                          (some? (:kit-checks kit-res)) (assoc "kit_checks" (:kit-checks kit-res))
+                          (some? (:kit-bounces kit-res)) (assoc "kit_bounces" (:kit-bounces kit-res)))
+                token ((:token-hex ctx) 4)
+                draft (str (fs/path (str outbox) (str ".report-" token)))
+                final (str (fs/path (str outbox) (str "report-" token ".json")))]
+            (fs/spit draft (state/json-string payload))
+            (move-replace! draft final)
+            0)))
       (let [own (spawn/me ctx)
             own-info (spawn/terminal ctx own)]
         (when (or (not (map? own-info))
@@ -209,74 +222,87 @@
                                 (when (value/present (get env "ASK_ACCEPT_S"))
                                   (parse-float (get env "ASK_ACCEPT_S"))))]
                       [a-s accept-out acceptance]))
-                  stripped (trim-whitespace text)
-                  text (verify/without-sibling-edits
-                        ctx name (str accept-out (if (empty? stripped) "finished" stripped)))
-                  found (re-find #"^CHECKS (\d+)/(\d+)" text)
-                  checks-kvs (if found
-                               ["checks" [(parse-long (nth found 1))
-                                          (parse-long (nth found 2))]]
-                               [])
-                  lines (split-lines-or-empty text)
-                  long? (or (> (code-point-count text) report-chars)
-                            (> (count lines) report-max-lines))
-                  saved1 (when long?
-                           (save-handoff-report ctx name text))
-                  preview (when long?
-                            (slice-code-points (str/join "\n" (take 5 lines)) 0 300))
-                  message (if long?
-                            (str preview "… (full report: " saved1 ")")
-                            text)
-                  parent-info (spawn/terminal ctx (get own-info "parent"))
-                  ;; Before sending, so no FAILED can follow the report.
-                  _ (try
-                      (fs/create-dirs (fs/parent marker))
-                      (fs/spit marker (str (long ((:now-fn ctx)))))
-                      (catch Exception _ nil))
-                  delivered (if (some? parent-info)
-                              (zero? (:exit (spec/run ctx [(:hc ctx) "send"
-                                                           (get own-info "parent")
-                                                           (str "REPORT(" name "): " message)])))
-                              false)
-                  saved (if-not delivered
-                          (let [p (save-handoff-report ctx name text)]
-                            (println (str "ask: parent unreachable; report saved to " p
-                                          ". Do not retry; stop now."))
-                            p)
-                          saved1)
                   labels (or (get own-info "labels") {})
-                  provider (quota/quota-row (or (get labels "agent") "")
-                                            (or (get labels "model") ""))
-                  _ (refresh-quota ctx)
-                  scope-match (re-find #"(?m)^SCOPE: outside files\[\]: (.*)$" text)
-                  scope-out (if scope-match
-                              (count (str/split (nth scope-match 1) #", " -1))
-                              (when (str/includes? text "SCOPE ok") 0))
                   rid (trusted-run-id ctx labels true)
-                  snap (quota/quota-snapshot ctx provider)
-                  extra (state/omap
-                         "turns" (get own-info "turn")
-                         "tokens" (usage/from-env env)
-                         "accept_s" accept-s
-                         "quota" (when (seq snap) snap)
-                         "quota_age_s" (quota/quota-age ctx)
-                         "pool" provider
-                         "delivered" delivered
-                         "report_path" saved
-                         "scope_out" scope-out
-                         "run_id" rid
-                         "acceptance" acceptance)
-                  extra-kvs (mapcat (fn [[k v]] (when (some? v) [k v])) extra)
-                  _ (apply spec/log ctx "report" name text (concat checks-kvs extra-kvs))
-                  verdict (re-find #"(?mi)^VERDICT (pass|partial|fail)\b(.*)$" text)]
-              (when (and verdict (value/present (get env "ASK_REVIEWS")))
-                (spec/log ctx "grade" (get env "ASK_REVIEWS")
-                          (trim-whitespace (nth verdict 2))
-                          "grade" (str/lower-case (nth verdict 1))
-                          "by" name))
-              (when (not= "1" (get-in own-info ["labels" "keep"]))
-                (close-later ctx (get own-info "address")))
-              (if delivered 0 3))))))))
+                  stripped (trim-whitespace text)
+                  kit-res (kit/gate-report! ctx rid stripped acceptance)]
+              (if (:bounce kit-res)
+                (do
+                  (println (:bounce kit-res))
+                  5)
+                (let [text (verify/without-sibling-edits
+                            ctx name (str accept-out (if (empty? stripped) "finished" stripped)))
+                      text (kit/insert-line text (:kit-line kit-res))
+                      found (re-find #"^CHECKS (\d+)/(\d+)" text)
+                      checks-kvs (if found
+                                   ["checks" [(parse-long (nth found 1))
+                                              (parse-long (nth found 2))]]
+                                   [])
+                      lines (split-lines-or-empty text)
+                      long? (or (> (code-point-count text) report-chars)
+                                (> (count lines) report-max-lines))
+                      saved1 (when long?
+                               (save-handoff-report ctx name text))
+                      kit-header (re-find #"(?m)^KIT .+$" text)
+                      raw-preview (when long?
+                                    (slice-code-points (str/join "\n" (take 5 lines)) 0 300))
+                      preview (when long?
+                                (if (and (some? kit-header) (not (str/includes? raw-preview kit-header)))
+                                  (str raw-preview "\n" kit-header)
+                                  raw-preview))
+                      message (if long?
+                                (str preview "… (full report: " saved1 ")")
+                                text)
+                      parent-info (spawn/terminal ctx (get own-info "parent"))
+                      ;; Before sending, so no FAILED can follow the report.
+                      _ (try
+                          (fs/create-dirs (fs/parent marker))
+                          (fs/spit marker (str (long ((:now-fn ctx)))))
+                          (catch Exception _ nil))
+                      delivered (if (some? parent-info)
+                                  (zero? (:exit (spec/run ctx [(:hc ctx) "send"
+                                                               (get own-info "parent")
+                                                               (str "REPORT(" name "): " message)])))
+                                  false)
+                      saved (if-not delivered
+                              (let [p (save-handoff-report ctx name text)]
+                                (println (str "ask: parent unreachable; report saved to " p
+                                              ". Do not retry; stop now."))
+                                p)
+                              saved1)
+                      provider (quota/quota-row (or (get labels "agent") "")
+                                                (or (get labels "model") ""))
+                      _ (refresh-quota ctx)
+                      scope-match (re-find #"(?m)^SCOPE: outside files\[\]: (.*)$" text)
+                      scope-out (if scope-match
+                                  (count (str/split (nth scope-match 1) #", " -1))
+                                  (when (str/includes? text "SCOPE ok") 0))
+                      snap (quota/quota-snapshot ctx provider)
+                      extra (state/omap
+                             "turns" (get own-info "turn")
+                             "tokens" (usage/from-env env)
+                             "accept_s" accept-s
+                             "quota" (when (seq snap) snap)
+                             "quota_age_s" (quota/quota-age ctx)
+                             "pool" provider
+                             "delivered" delivered
+                             "report_path" saved
+                             "scope_out" scope-out
+                             "run_id" rid
+                             "acceptance" acceptance
+                             "kit_checks" (:kit-checks kit-res)
+                             "kit_bounces" (:kit-bounces kit-res))
+                      extra-kvs (mapcat (fn [[k v]] (when (some? v) [k v])) extra)
+                      _ (apply spec/log ctx "report" name text (concat checks-kvs extra-kvs))
+                      verdict (re-find #"(?mi)^VERDICT (pass|partial|fail)\b(.*)$" text)]
+                  (when (and verdict (value/present (get env "ASK_REVIEWS")))
+                    (spec/log ctx "grade" (get env "ASK_REVIEWS")
+                              (trim-whitespace (nth verdict 2))
+                              "grade" (str/lower-case (nth verdict 1))
+                              "by" name))
+                  (when (not= "1" (get-in own-info ["labels" "keep"]))
+                    (close-later ctx (get own-info "address")))
+                  (if delivered 0 3))))))))))
 
 (defn checkin
   "Record a child's packet; the child keeps going. `text` is JSON:

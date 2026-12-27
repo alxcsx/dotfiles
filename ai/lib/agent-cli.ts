@@ -14,7 +14,9 @@ export async function callGate(
     "inherit",
   );
   if (code !== 0) throw new Error(`agent-gate exited ${code}`);
-  return out.trim() ? JSON.parse(out).hookSpecificOutput : undefined;
+  if (!out.trim()) return undefined;
+  const parsed = JSON.parse(out);
+  return parsed.hookSpecificOutput ?? parsed;
 }
 
 export async function runJsonCli(

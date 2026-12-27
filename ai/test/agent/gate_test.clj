@@ -74,6 +74,26 @@
       (is (= "--failure" (first (last @calls))))
       (is (str/includes? (second (last @calls)) "quota")))))
 
+(deftest stop-bounce-formats-decision-per-agent
+  (let [bounce-res {:exit 5 :out "Kit check failed:\n- [refs:x.clj:1] missing\n" :err ""}]
+    (testing "agy gets continue on exit 5, empty map on exit 0"
+      (with-redefs [agent-proc/run-process (fn [_ _] bounce-res)]
+        (is (= {"decision" "continue" "reason" "Kit check failed:\n- [refs:x.clj:1] missing"}
+               (#'gate/agy-output {"ASK_PARENT" "boss"} {"terminationReason" "NO_TOOL_CALL" "fullyIdle" true} "stop"))))
+      (with-redefs [agent-proc/run-process (fn [_ _] {:exit 0 :out "" :err ""})]
+        (is (= {} (#'gate/agy-output {"ASK_PARENT" "boss"} {"terminationReason" "NO_TOOL_CALL" "fullyIdle" true} "stop")))))
+    (testing "claude/omp/opencode get block on exit 5 and nothing on exit 0"
+      (with-redefs [agent-proc/run-process (fn [_ _] bounce-res)]
+        (let [out (with-out-str
+                    (with-in-str (json/generate-string {"last_assistant_message" "done"})
+                      (let [res (#'gate/report-stop! {"ASK_PARENT" "boss"} {"last_assistant_message" "done"})]
+                        (when-let [{:keys [reason]} res]
+                          (#'gate/print-json {"decision" "block" "reason" reason})))))]
+          (is (= {"decision" "block" "reason" "Kit check failed:\n- [refs:x.clj:1] missing"}
+                 (json/parse-string out)))))
+      (with-redefs [agent-proc/run-process (fn [_ _] {:exit 0 :out "" :err ""})]
+        (is (nil? (#'gate/report-stop! {"ASK_PARENT" "boss"} {"last_assistant_message" "done"})))))))
+
 (deftest gate-io-files-and-message
   (fs/with-temp-dir [root {}]
     (let [dir (str (fs/path root "requests"))

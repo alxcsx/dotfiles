@@ -6,6 +6,6 @@
         "hooks": [{ "type": "command", "command": "agent-gate --client agy --event pre", "timeout": 120 }]
       }
     ],
-    "Stop": [{ "type": "command", "command": "agent-gate --client agy --event stop", "timeout": 240 }]
+    "Stop": [{ "type": "command", "command": "agent-gate --client agy --event stop", "timeout": 400 }]
   }
 }

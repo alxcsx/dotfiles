@@ -82,6 +82,25 @@
       (is (empty? @reported))
       (is (empty? (fs/list-dir outbox))))))
 
+(deftest relays-kit-metadata-and-prevents-rechecking-outside
+  (fs/with-temp-dir [root {}]
+    (let [bin (fs/create-dirs (fs/path root "bin"))
+          outbox (fs/create-dirs (fs/path root "outbox"))
+          ask (fs/path bin "ask")
+          reported (atom [])
+          ctx {:bin (str bin) :env {"PATH" (System/getenv "PATH") "HOME" (str root) "ASK_KIT" "debunk"}}]
+      (spit (str ask)
+            (str "#!/bin/sh\nprintf 'KIT=%s DONE=%s CHECKS=%s BOUNCES=%s\\n' "
+                 "\"$ASK_KIT\" \"$ASK_KIT_DONE\" \"$ASK_KIT_CHECKS\" \"$ASK_KIT_BOUNCES\" > " root "/env\n"
+                 "cat > " root "/body\n"))
+      (fs/set-posix-file-permissions ask "rwx------")
+      (spit (str (fs/path outbox "report-1.json"))
+            "{\"text\":\"KIT debunk 3/4\\nDone\",\"kit_checks\":[3,4],\"kit_bounces\":1}")
+      (sandbox/relay! ctx (str outbox) (str root) (atom {}) reported)
+      (is (= [true] @reported))
+      (is (= "KIT= DONE=1 CHECKS=[3,4] BOUNCES=1\n" (slurp (str (fs/path root "env")))))
+      (is (= "KIT debunk 3/4\nDone" (slurp (str (fs/path root "body"))))))))
+
 (deftest fifo-message-does-not-block
   (fs/with-temp-dir [root {}]
     (let [fifo (str (fs/path root "fifo"))]

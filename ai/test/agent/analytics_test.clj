@@ -88,3 +88,19 @@
           gate (get (analytics/analyze env [{"event" "gate" "decision" "allow" "reason" "Trusted internal tool."}
                                             {"event" "gate" "decision" "deny" "reason" "no"}]) "gate")]
       (is (= [2 1 ["no"]] [(get gate "total") (get gate "trusted") (mapv #(get % "reason") (get gate "top"))])))))
+
+(deftest per-kit-stats-summarize-runs-grades-checks-and-bounces
+  (fs/with-temp-dir [root {}]
+    (let [env {"AGENT_ANALYTICS_HISTORY" (str (fs/path root "history.jsonl"))}
+          report (analytics/analyze
+                  env [{"event" "start" "name" "r1" "role" "implement" "model" "m" "at" 0 "kit" ["debunk" "testing"]}
+                       {"event" "report" "name" "r1" "at" 10 "kit_checks" [4 4] "kit_bounces" 1}
+                       {"event" "grade" "name" "r1" "grade" "pass"}
+                       {"event" "start" "name" "r2" "role" "implement" "model" "m" "at" 20 "kit" ["debunk"]}
+                       {"event" "report" "name" "r2" "at" 30 "kit_checks" [3 4] "kit_bounces" 2}
+                       {"event" "grade" "name" "r2" "grade" "fail"}])
+          kits (into {} (map (juxt #(get % "kit") identity)) (get report "kits"))]
+      (is (= [2 50.0 1 2 3]
+             (mapv (get kits "debunk") ["runs" "pass_pct" "passed" "checked" "bounces"])))
+      (is (= [1 100.0 1 1 1]
+             (mapv (get kits "testing") ["runs" "pass_pct" "passed" "checked" "bounces"]))))))

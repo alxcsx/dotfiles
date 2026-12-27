@@ -205,6 +205,67 @@
       (is (= "no pending permission requests\n"
              (with-out-str (is (= 0 (ask/pending ctx)))))))))
 
+(deftest kit-bounce-waivers-preview-and-accept-failure
+  (fs/with-temp-dir [root {}]
+    (let [repo (fs/create-dirs (fs/path root "repo"))
+          bin (fs/create-dirs (fs/path root "bin"))
+          _ (write-text! (fs/path root "agents/kits.json")
+                         (json/generate-string {"debunk" {"brief" "B" "skills" [] "checks" ["refs"]}}))
+          rid "kit-bounce-run-0123456789"
+          env (merge (isolated-env root)
+                     {"HC_TERMINAL_ID" "t1"
+                      "ASK_WORKSPACE" (str repo)
+                      "ASK_BASE" (str repo)
+                      "ASK_RUN_ID" rid
+                      "ASK_KIT" "debunk"
+                      "TMPDIR" (str (fs/create-dirs (fs/path root "tmp")))})
+          child {"name" "kid" "address" "t1" "parent" "boss"
+                 "labels" {"ask" "1" "run_id" rid "agent" "claude" "model" "sonnet"}}
+          sent (atom [])
+          ctx (ask/context env {:bin-dir (str bin) :cwd (str repo) :now-fn (constantly 1000)})]
+      (with-redefs [spec/run (fn [_ [_ command & args] & _]
+                               (when (= "send" command) (swap! sent conj (last args)))
+                               {:exit 0 :out (json/generate-string child)})
+                    ask/close-later (fn [& _] nil)
+                    ask/refresh-quota (fn [& _] nil)]
+        ;; Bounces 1 and 2 exit 5 and do not deliver
+        (let [w1 (java.io.StringWriter.)
+              c1 (binding [*out* w1] (ask/report ctx "Broken ref missing.clj:9"))]
+          (is (= 5 c1))
+          (is (str/includes? (str w1) "refs:missing.clj:9"))
+          (is (empty? @sent)))
+        (let [c2 (binding [*out* (java.io.StringWriter.)] (ask/report ctx "Still broken missing.clj:9"))]
+          (is (= 5 c2))
+          (is (empty? @sent)))
+        ;; 3rd attempt (after 2 bounces) delivers with KIT line (surviving long preview) and kit_bounces=2
+        (let [long-body (str "Broken missing.clj:9\n" (apply str (repeat 40 "filler line of text\n")))
+              c3 (ask/report ctx long-body)]
+          (is (= 0 c3))
+          (is (= 1 (count @sent)))
+          (is (str/includes? (first @sent) "KIT debunk 0/1 (open: refs:missing.clj:9)"))
+          (let [events (map json/parse-string (str/split-lines (read-text (state/history-path env))))
+                rep (last (filter #(= "report" (get % "event")) events))]
+            (is (= [0 1] (get rep "kit_checks")))
+            (is (= 2 (get rep "kit_bounces"))))))
+
+      ;; Accept failure keeps today's behavior (reports immediately without bouncing)
+      (let [rid2 "kit-accept-run-0123456789"
+            env2 (assoc env "ASK_RUN_ID" rid2 "ASK_ACCEPT" "[\"false\"]")
+            ctx2 (ask/context env2 {:bin-dir (str bin) :cwd (str repo) :now-fn (constantly 1000)})
+            child2 (assoc child "name" "kid2" "labels" {"ask" "1" "run_id" rid2 "agent" "claude" "model" "sonnet"})
+            sent2 (atom [])]
+        (with-redefs [spec/run (fn [c argv & [_opts]]
+                                 (cond
+                                   (= (:hc c) (first argv))
+                                   (do (when (= "send" (second argv)) (swap! sent2 conj (last argv)))
+                                       {:exit 0 :out (json/generate-string child2)})
+                                   :else {:exit 1 :out "failed" :err ""}))
+                      ask/close-later (fn [& _] nil)
+                      ask/refresh-quota (fn [& _] nil)]
+          (is (= 0 (ask/report ctx2 "Broken missing.clj:9")))
+          (is (= 1 (count @sent2)))
+          (is (str/includes? (first @sent2) "CHECKS 0/1")))))))
+
 (defn- read-text [path]
   (slurp (str path) :encoding "UTF-8"))
 

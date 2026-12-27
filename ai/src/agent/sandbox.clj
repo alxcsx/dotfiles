@@ -151,6 +151,16 @@
              (<= 0 value) (<= value 86400))
     value))
 
+(defn normalize-kit-checks [value]
+  (when (and (sequential? value) (= 2 (count value))
+             (integer? (first value)) (integer? (second value))
+             (not (neg? (first value))) (not (neg? (second value))))
+    [(first value) (second value)]))
+
+(defn normalize-kit-bounces [value]
+  (when (and (integer? value) (not (neg? value)) (<= value 100))
+    value))
+
 ;; ---------------------------------------------------------------------------
 ;; Outbox handling
 
@@ -190,18 +200,20 @@
 
 (defn forward-report
   "Run ask --report with text; true on 0, false on 3, nil on failure."
-  [ctx text accept-s acceptance tokens]
-  (let [ask (pjoin (:bin ctx) "ask")
-        env (filtered-ask-env (:env ctx) accept-s acceptance tokens)]
-    (try
-      (let [exit (:exit (proc/run-process {:cmd [ask "--report"]
-                                           :in text
-                                           :out :inherit
-                                           :err :inherit
-                                           :env env}
-                                          nil))]
-        (case exit 0 true 3 false nil))
-      (catch Exception _ nil))))
+  ([ctx text accept-s acceptance tokens]
+   (forward-report ctx text accept-s acceptance tokens nil nil))
+  ([ctx text accept-s acceptance tokens kit-checks kit-bounces]
+   (let [ask (pjoin (:bin ctx) "ask")
+         env (filtered-ask-env (:env ctx) accept-s acceptance tokens kit-checks kit-bounces)]
+     (try
+       (let [exit (:exit (proc/run-process {:cmd [ask "--report"]
+                                            :in text
+                                            :out :inherit
+                                            :err :inherit
+                                            :env env}
+                                           nil))]
+         (case exit 0 true 3 false nil))
+       (catch Exception _ nil)))))
 
 (defn forward-checkin!
   "Hand a child's check-in to ask --checkin outside the sandbox (best effort)."
@@ -254,42 +266,46 @@
 
 (defn retain-report!
   "Save the exact packet outside the child's writable outbox, then journal it."
-  [ctx packet original text accept-s acceptance tokens]
-  (let [env (:env ctx)
-        recovery (state/undelivered-dir env)
-        saved (try
-                (fs/create-dirs recovery)
-                (when-not (fs/directory? recovery)
-                  (throw (IOException. "not a directory")))
-                (let [p (fs/create-temp-file {:dir recovery :prefix "report-" :suffix ".json"})]
-                  (try
-                    (fs/set-posix-file-permissions (str p) "rw-------")
-                    (catch Exception _ nil))
-                  (fs/write-bytes (str p) packet)
-                  (str p))
-                (catch Exception _
-                  (eprintln (str "agent-sandbox: report forwarding failed; retaining " original))
-                  ::failed))]
-    (if (= saved ::failed)
-      false
-      (do
-        (eprintln (str "agent-sandbox: report forwarding failed; saved to " saved))
-        (let [found (re-find checks-pattern text)
-              run-id (get env "ASK_RUN_ID" "")
-              entry (cond-> (array-map "at" (long (now-seconds ctx))
-                                       "event" "report"
-                                       "name" (or (get env "ASK_NAME") "")
-                                       "text" text
-                                       "delivered" false
-                                       "report_path" saved)
-                      found (assoc "checks" [(Long/parseLong (nth found 1))
-                                             (Long/parseLong (nth found 2))])
-                      (some? acceptance) (assoc "acceptance" acceptance)
-                      (some? accept-s) (assoc "accept_s" accept-s)
-                      tokens (assoc "tokens" tokens)
-                      (state/valid-run-id? run-id) (assoc "run_id" run-id))]
-          (state/append-jsonl! (state/history-path env) entry)
-          true)))))
+  ([ctx packet original text accept-s acceptance tokens]
+   (retain-report! ctx packet original text accept-s acceptance tokens nil nil))
+  ([ctx packet original text accept-s acceptance tokens kit-checks kit-bounces]
+   (let [env (:env ctx)
+         recovery (state/undelivered-dir env)
+         saved (try
+                 (fs/create-dirs recovery)
+                 (when-not (fs/directory? recovery)
+                   (throw (IOException. "not a directory")))
+                 (let [p (fs/create-temp-file {:dir recovery :prefix "report-" :suffix ".json"})]
+                   (try
+                     (fs/set-posix-file-permissions (str p) "rw-------")
+                     (catch Exception _ nil))
+                   (fs/write-bytes (str p) packet)
+                   (str p))
+                 (catch Exception _
+                   (eprintln (str "agent-sandbox: report forwarding failed; retaining " original))
+                   ::failed))]
+     (if (= saved ::failed)
+       false
+       (do
+         (eprintln (str "agent-sandbox: report forwarding failed; saved to " saved))
+         (let [found (re-find checks-pattern text)
+               run-id (get env "ASK_RUN_ID" "")
+               entry (cond-> (array-map "at" (long (now-seconds ctx))
+                                        "event" "report"
+                                        "name" (or (get env "ASK_NAME") "")
+                                        "text" text
+                                        "delivered" false
+                                        "report_path" saved)
+                       found (assoc "checks" [(Long/parseLong (nth found 1))
+                                              (Long/parseLong (nth found 2))])
+                       (some? acceptance) (assoc "acceptance" acceptance)
+                       (some? accept-s) (assoc "accept_s" accept-s)
+                       tokens (assoc "tokens" tokens)
+                       (some? kit-checks) (assoc "kit_checks" kit-checks)
+                       (some? kit-bounces) (assoc "kit_bounces" kit-bounces)
+                       (state/valid-run-id? run-id) (assoc "run_id" run-id))]
+           (state/append-jsonl! (state/history-path env) entry)
+           true))))))
 
 (defn relay!
   "One pass over outbox packets and expired permission requests."
@@ -311,9 +327,11 @@
                           accept-s (normalize-accept-s (get value "accept_s"))
                           acceptance (normalize-acceptance (get value "acceptance"))
                           tokens (usage/normalize (get value "tokens"))
-                          delivered (forward-report ctx report-text accept-s acceptance tokens)]
+                          kit-checks (normalize-kit-checks (get value "kit_checks"))
+                          kit-bounces (normalize-kit-bounces (get value "kit_bounces"))
+                          delivered (forward-report ctx report-text accept-s acceptance tokens kit-checks kit-bounces)]
                       (if (nil? delivered)
-                        (if (retain-report! ctx packet path report-text accept-s acceptance tokens)
+                        (if (retain-report! ctx packet path report-text accept-s acceptance tokens kit-checks kit-bounces)
                           (do (swap! reported conj false) false)
                           true)
                         (do (swap! reported conj delivered) false)))
@@ -410,12 +428,18 @@
   (let [f (:now-fn ctx)]
     (if f (double (f)) (proc/now-seconds))))
 
-(defn- filtered-ask-env [env accept-s acceptance tokens]
-  (let [clean (reduce dissoc env ["ASK_OUTBOX" "ASK_ACCEPT" "ASK_ACCEPT_S" "ASK_ACCEPTANCE" "ASK_TOKENS"])]
-    (cond-> clean
-      (some? accept-s) (assoc "ASK_ACCEPT_S" (str accept-s))
-      (some? acceptance) (assoc "ASK_ACCEPTANCE" (encode-compact-json acceptance))
-      tokens (assoc "ASK_TOKENS" (encode-compact-json tokens)))))
+(defn- filtered-ask-env
+  ([env accept-s acceptance tokens]
+   (filtered-ask-env env accept-s acceptance tokens nil nil))
+  ([env accept-s acceptance tokens kit-checks kit-bounces]
+   (let [clean (reduce dissoc env ["ASK_OUTBOX" "ASK_ACCEPT" "ASK_ACCEPT_S" "ASK_ACCEPTANCE" "ASK_TOKENS"
+                                   "ASK_KIT" "ASK_KIT_DONE" "ASK_KIT_CHECKS" "ASK_KIT_BOUNCES"])]
+     (cond-> (assoc clean "ASK_KIT_DONE" "1")
+       (some? accept-s) (assoc "ASK_ACCEPT_S" (str accept-s))
+       (some? acceptance) (assoc "ASK_ACCEPTANCE" (encode-compact-json acceptance))
+       tokens (assoc "ASK_TOKENS" (encode-compact-json tokens))
+       (some? kit-checks) (assoc "ASK_KIT_CHECKS" (encode-compact-json kit-checks))
+       (some? kit-bounces) (assoc "ASK_KIT_BOUNCES" (str kit-bounces))))))
 
 (defn- list-outbox-entries [outbox]
   (try

@@ -1,7 +1,12 @@
 (ns agent.spawn-test
   (:require [agent.cooldown :as cooldown]
+            [agent.kit :as kit]
+            [agent.proc :as proc]
             [agent.spawn :as spawn]
+            [agent.spec :as spec]
+            [agent.state :as state]
             [babashka.fs :as fs]
+            [babashka.process :as bp]
             [cheshire.core :as json]
             [clj-yaml.core :as yaml]
             [clojure.string :as str]
@@ -137,6 +142,89 @@
     (is (= (disj (set (:enabledProviders config)) "llamacpp") (set (:disabledProviders overlay))))
     (is (= (set (keys (:modelRoles config))) (set (keys (:modelRoles overlay)))))
     (is (every? #(str/starts-with? % "llamacpp/") (vals (:modelRoles overlay))))))
+
+(deftest kit-precedence-argv-brief-and-respawn-base
+  (fs/with-temp-dir [root {}]
+    (let [repo (fs/create-dirs (fs/path root "repo"))
+          bin (fs/create-dirs (fs/path root "bin"))
+          skill-a (fs/create-dirs (fs/path root "skills" "debunk"))
+          _ (write-text! (fs/path skill-a "SKILL.md") "# Debunk")
+          _ (write-text! (fs/path root "agents" "kits.json")
+                         (json/generate-string
+                          {"debunk" {"brief" "Debunk brief." "skills" ["own/debunk" "acme/pack/missing"] "checks" ["refs"]}
+                           "writer" {"brief" "Writer brief." "skills" ["own/debunk"] "checks" ["prose"]}}))
+          _ (write-text! (fs/path root "agents" "roles.json")
+                         (json/generate-string
+                          {"ui" {"agents" ["omp:openai-codex/sol" "claude:sonnet"] "kit" ["writer"] "only_mcp" "chrome-devtools"}
+                           "plain" {"agents" ["omp:openai-codex/sol"]}}))
+          _ (bp/shell {:dir (str repo) :out :discard :err :discard} "git" "init" "-q")
+          _ (bp/shell {:dir (str repo) :out :discard :err :discard} "git" "config" "user.email" "t@e.com")
+          _ (bp/shell {:dir (str repo) :out :discard :err :discard} "git" "config" "user.name" "T")
+          _ (write-text! (fs/path repo "a.txt") "v1\n")
+          _ (bp/shell {:dir (str repo) :out :discard :err :discard} "git" "add" "a.txt")
+          _ (bp/shell {:dir (str repo) :out :discard :err :discard} "git" "commit" "-m" "init")
+          env {"HOME" (str root) "PATH" (System/getenv "PATH")
+               "XDG_STATE_HOME" (str (fs/path root "state"))
+               "XDG_DATA_HOME" (str (fs/path root "data"))
+               "HC_TERMINAL_ID" "boss"}
+          ctx {:bin-dir (str bin) :cwd (str repo) :env env :hc "hc" :platform "linux"
+               :now-fn (constantly 1000) :mono-fn (constantly 1.0) :sleep-fn (fn [_] nil)
+               :token-hex (let [n (atom 0)] (fn [k] (apply str (repeat k (format "%02x" (swap! n inc))))))
+               :which-fn (fn [cmd] (when (#{"omp" "claude" "setpriv"} cmd) (str "/bin/" cmd)))
+               :check-seconds 90 :kit-check-seconds 180}]
+      (is (= ["debunk"] (kit/resolve-kits ctx "debunk" ["writer"] ["writer"])))
+      (is (= ["writer"] (kit/resolve-kits ctx "" ["writer"] ["debunk"])))
+      (is (= ["debunk"] (kit/resolve-kits ctx "" nil ["debunk"])))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unknown kit 'nope'.*debunk.*writer"
+                            (kit/resolve-kits ctx "nope" nil nil)))
+
+      (let [argv-no-kit (#'spawn/child-argv ctx "omp" "openai-codex/sol" "" "task" {} "off" "" {})]
+        (is (not-any? #(str/starts-with? % "--skill") argv-no-kit))
+        (is (not-any? #(= "--no-skills" %) argv-no-kit)))
+
+      (let [bundle (kit/resolve-kit-bundle ctx ["debunk"])
+            omp-argv (#'spawn/child-argv ctx "omp" "openai-codex/sol" "" "task" {} "off" "" {} (:paths bundle))
+            omp-task (#'spawn/child-task "task" "" "" "omp" bundle)
+            claude-task (#'spawn/child-task "task" "" "" "claude" bundle)]
+        (is (some #(= (str "--skill=" skill-a) %) omp-argv))
+        (is (not-any? #(= "--no-skills" %) omp-argv))
+        (is (str/includes? omp-task "Debunk brief."))
+        (is (not (str/includes? omp-task "SKILL.md")))
+        (is (str/includes? claude-task "Debunk brief."))
+        (is (str/includes? claude-task (str skill-a "/SKILL.md"))))
+
+      (let [watcher-cmds (atom [])
+            hc-cmds (atom [])
+            err-buf (java.io.StringWriter.)]
+        (with-redefs [spawn/quota* (constantly [{"codex" "ok" "claude" "ok"} false #{}])
+                      proc/detach! (fn [opts] (swap! watcher-cmds conj (:cmd opts)) nil)
+                      spec/run (fn [c argv & [opts]]
+                                 (if (= "hc" (first argv))
+                                   (do (swap! hc-cmds conj argv) {:exit 0 :out "" :err ""})
+                                   (proc/run-capture {:cmd (mapv str argv) :env (:env c) :dir (or (:dir opts) (:cwd c))} nil)))]
+          (binding [*err* err-buf]
+            (#'spawn/launch! ctx "boss" {"target" "ui" "args" ["fix" "layout"] "effort" "" "sudo" ""
+                                         "keep" false "sandbox" "off" "review_of" "" "cwd" (str repo)
+                                         "attempt" 0 "limits" {} "kit" ["debunk"]})))
+        (is (str/includes? (str err-buf) "acme/pack/missing") "missing skill warns instead of stopping")
+        (is (= 240 (nth (first @watcher-cmds) 3)))
+        (let [launch-file (first (fs/glob (fs/path root "state/agents/launches") "*.json"))
+              launch1 (state/read-json launch-file)
+              base1 (get launch1 "diff_base")]
+          (is (= ["debunk"] (get launch1 "kit")))
+          (is (some? (get base1 "commit")))
+          (write-text! (fs/path repo "a.txt") "v2 partial work\n")
+          (with-redefs [spawn/quota* (constantly [{"codex" "ok" "claude" "ok"} false #{}])
+                        proc/detach! (fn [_] nil)
+                        spec/run (fn [c argv & [opts]]
+                                   (if (= "hc" (first argv))
+                                     {:exit 0 :out "" :err ""}
+                                     (proc/run-capture {:cmd (mapv str argv) :env (:env c) :dir (or (:dir opts) (:cwd c))} nil)))]
+            (spawn/respawn ctx "boss" launch1))
+          (let [launch-files (sort (fs/glob (fs/path root "state/agents/launches") "*.json"))
+                launch2 (state/read-json (first (remove #{launch-file} launch-files)))]
+            (is (= ["debunk"] (get launch2 "kit")))
+            (is (= base1 (get launch2 "diff_base")) "respawn reuses first diff_base")))))))
 
 (defn- write-text! [path content]
   (fs/create-dirs (fs/parent path))

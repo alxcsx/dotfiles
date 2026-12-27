@@ -2,6 +2,7 @@
   "Child agent routing, argv construction and launch."
   (:require [agent.cooldown :as cooldown]
             [agent.disabled :as disabled]
+            [agent.kit :as kit]
             [agent.models :as models]
             [agent.proc :as proc]
             [agent.quota :as quota]
@@ -23,13 +24,17 @@
 (def ^:private launch-days 7)
 (def ^:private blocked-models ["beam-free" "mimo-v2.6-flash" "glm-5.3-flash"])
 
-(defn spawn [ctx target args effort sudo keep sandbox review-of]
-  (launch! ctx (spawn-parent ctx)
-           (state/omap "target" target "args" (vec args) "effort" effort "sudo" sudo "keep" keep
-                       "sandbox" sandbox "review_of" review-of "cwd" (str (:cwd ctx)) "attempt" 0
-                       "limits" (select-keys (:env ctx) ["ASK_MAX_TIME" "ASK_MAX_COST" "ASK_CHECKIN_MINUTES"])))
-  (print-ungraded ctx "ask: ")
-  0)
+(defn spawn
+  ([ctx target args effort sudo keep sandbox review-of]
+   (spawn ctx target args effort sudo keep sandbox review-of ""))
+  ([ctx target args effort sudo keep sandbox review-of kit-flag]
+   (launch! ctx (spawn-parent ctx)
+            (cond-> (state/omap "target" target "args" (vec args) "effort" effort "sudo" sudo "keep" keep
+                                "sandbox" sandbox "review_of" review-of "cwd" (str (:cwd ctx)) "attempt" 0
+                                "limits" (select-keys (:env ctx) ["ASK_MAX_TIME" "ASK_MAX_COST" "ASK_CHECKIN_MINUTES"]))
+              (value/present kit-flag) (assoc "kit" (kit/parse-kit-names kit-flag))))
+   (print-ungraded ctx "ask: ")
+   0))
 
 (defn respawn
   "Start a child's recorded launch again under the same parent, on the next usable
@@ -64,7 +69,12 @@
                    (when (true? (get spec "needs_sudo")) "declared in spec"))
                sudo)
         sandbox (sandbox-level ctx agent model sudo [sandbox (get spec "sandbox") (get role-cfg "sandbox")])
+        kits (kit/resolve-kits ctx (get request "kit") (get spec "kit") (get role-cfg "kit"))
+        kit-bundle (when (seq kits) (kit/resolve-kit-bundle ctx kits))
         root (spec/project-root ctx)
+        diff-base (if (contains? request "diff_base")
+                    (get request "diff_base")
+                    (when (seq kits) (kit/capture-diff-base ctx root)))
         run-id ((:token-hex ctx) 16)
         project (fs/file-name root)
         slug (-> (str/lower-case (str role "-" project))
@@ -74,24 +84,30 @@
         name (str slug "-" ((:token-hex ctx) 4))
         text (if spec (spec/spec-task spec) (str/join " " args))
         summary (text/slice-code-points (str/join " " (text/split-whitespace (if spec (get spec "goal") text))) 0 120)
-        task (cond-> (child-task text review_of sudo)
+        task (cond-> (child-task text review_of sudo agent kit-bundle)
                (pos? attempt)
                (str "\nAnother agent began this task and stopped on a model error. Check "
                     "`git status` and `git diff` for its partial work and continue from there."))]
     (when (value/present sudo)
       (warn! (str "ask: SUDO NOTICE: this task may request elevation (" sudo ")")))
-    (let [ask-ctx (child-context ctx root own name run-id spec-path spec review_of)
+    (doseq [missing (:missing kit-bundle)]
+      (warn! (str "ask: warning: kit skill '" missing "' is missing (run `agent-kit sync`)")))
+    (let [ask-ctx (child-context ctx root own name run-id spec-path spec review_of kits)
           child-env (env-argv-strings (:env ctx) ask-ctx)
-          argv (child-argv ctx agent model effort task role-cfg sandbox sudo ask-ctx)
+          argv (child-argv ctx agent model effort task role-cfg sandbox sudo ask-ctx (:paths kit-bundle))
           project-id (spec/project-key ctx)
           labels (state/omap "ask" "1" "role" role "agent" agent "model" model "effort" effort
                              "project" project-id "project_id" project-id "run_id" run-id
                              "worktree" (state/resolve-path* root) "task" summary
-                             "keep" (if keep "1" "0") "where" (str project " / " role))]
+                             "keep" (if keep "1" "0") "where" (str project " / " role)
+                             "kit" (str/join "," kits))
+          recorded (cond-> (assoc request "target" target)
+                     (seq kits) (assoc "kit" kits)
+                     (some? diff-base) (assoc "diff_base" diff-base))]
       ;; Before the launch: the child may fail at once.
-      (record-launch! ctx run-id (assoc request "target" target))
-      (launch-child! ctx name own keep labels child-env argv (some? (seq (get spec "accept"))))
-      (record-start! ctx name own labels project routed spec text)
+      (record-launch! ctx run-id recorded)
+      (launch-child! ctx name own keep labels child-env argv (some? (seq (get spec "accept"))) (boolean (seq kits)))
+      (record-start! ctx name own labels project routed spec text kits)
       (println (str "started " name " (" agent (if (value/present model) (str ":" model) "") "), sandbox " sandbox "; "
                     "its reply arrives as REPORT(" name ")"))
       [name (str agent ":" model)])))
@@ -328,42 +344,55 @@
                        "); ask --done one first"))))
     own))
 
-(defn- child-task [text review-of sudo]
-  (cond-> text
-    (value/present review-of)
-    (str "\nYou are grading the work of '" review-of "'. Start your report with one line "
-         "`VERDICT pass|partial|fail <reason>` (pass: meets the goal, no defects; "
-         "partial: usable but needs fixes; fail: wrong or unusable).")
+(defn- child-task
+  ([text review-of sudo] (child-task text review-of sudo nil nil))
+  ([text review-of sudo agent {:keys [briefs paths]}]
+   (cond-> text
+     (value/present review-of)
+     (str "\nYou are grading the work of '" review-of "'. Start your report with one line "
+          "`VERDICT pass|partial|fail <reason>` (pass: meets the goal, no defects; "
+          "partial: usable but needs fixes; fail: wrong or unusable).")
 
-    (value/present sudo)
-    (str "\nElevation is expected (" sudo "): batch it into one `privileged-request run` call.")))
+     (value/present sudo)
+     (str "\nElevation is expected (" sudo "): batch it into one `privileged-request run` call.")
 
-(defn- child-context [ctx root own name run-id spec-path spec review-of]
-  (let [base (:cwd ctx)
-        files (get spec "files" [])
-        has-files? (seq files)
-        autoallow (if (and spec has-files?) (get spec "autoallow" true) true)]
-    (cond-> (state/omap "ASK_PARENT" own
-                        "ASK_WORKSPACE" root
-                        "ASK_BASE" base
-                        "ASK_READONLY" (if (and spec (not has-files?)) "1" "0")
-                        "ASK_SPEC_FILES" (str/join "\n" files)
-                        "ASK_SPEC_NAME" (if spec (spec/path-stem spec-path) "")
-                        "ASK_WORKER_NAME" name
-                        "ASK_AUTOALLOW" (if (true? autoallow) "1" "0")
-                        "ASK_OUT_OF_SCOPE" (if spec (get spec "out_of_scope" "deny") "prompt")
-                        "ASK_ACCEPT" (state/json-string (get spec "accept" []))
-                        "ASK_NAME" name
-                        "ASK_RUN_ID" run-id
-                        "ASK_CHECKIN_MINUTES" (env-string (:env ctx) "ASK_CHECKIN_MINUTES" "25")
-                        "ASK_REVIEWS" review-of)
-      spec (assoc "ASK_BASELINE" (state/json-string (verify/scope-snapshot ctx root base files))))))
+     (seq briefs)
+     (str "\n\n" (str/join "\n\n" (map (fn [[k brief]] (str "Kit (" k "):\n" brief)) briefs)))
+
+     (and (not= agent "omp") (seq paths))
+     (str "\n\nKit skills (read SKILL.md in each):\n"
+          (str/join "\n" (map #(str "- " % "/SKILL.md") paths))))))
+
+(defn- child-context
+  ([ctx root own name run-id spec-path spec review-of]
+   (child-context ctx root own name run-id spec-path spec review-of nil))
+  ([ctx root own name run-id spec-path spec review-of kits]
+   (let [base (:cwd ctx)
+         files (get spec "files" [])
+         has-files? (seq files)
+         autoallow (if (and spec has-files?) (get spec "autoallow" true) true)]
+     (cond-> (state/omap "ASK_PARENT" own
+                         "ASK_WORKSPACE" root
+                         "ASK_BASE" base
+                         "ASK_READONLY" (if (and spec (not has-files?)) "1" "0")
+                         "ASK_SPEC_FILES" (str/join "\n" files)
+                         "ASK_SPEC_NAME" (if spec (spec/path-stem spec-path) "")
+                         "ASK_WORKER_NAME" name
+                         "ASK_AUTOALLOW" (if (true? autoallow) "1" "0")
+                         "ASK_OUT_OF_SCOPE" (if spec (get spec "out_of_scope" "deny") "prompt")
+                         "ASK_ACCEPT" (state/json-string (get spec "accept" []))
+                         "ASK_NAME" name
+                         "ASK_RUN_ID" run-id
+                         "ASK_CHECKIN_MINUTES" (env-string (:env ctx) "ASK_CHECKIN_MINUTES" "25")
+                         "ASK_REVIEWS" review-of)
+       (seq kits) (assoc "ASK_KIT" (str/join "," kits))
+       spec (assoc "ASK_BASELINE" (state/json-string (verify/scope-snapshot ctx root base files)))))))
 
 (defn- insert-at-1 [argv & items]
   (vec (concat [(first argv)] items (rest argv))))
 
 (defn- apply-role-profile [ctx argv role-cfg]
-  (let [{:strs [disable skills only_mcp]} role-cfg
+  (let [{:strs [disable only_mcp]} role-cfg
         argv (if (seq disable)
                (let [made (spec/run ctx (into [(str (fs/path (:bin-dir ctx) "agent-ext")) "overlay"] disable))]
                  (when-not (zero? (:exit made))
@@ -371,7 +400,6 @@
                  (insert-at-1 argv "--config" (text/trim-whitespace (:out made))))
                argv)]
     (cond-> argv
-      (value/present skills) (insert-at-1 (str "--skills=" skills))
       (value/present only_mcp) (insert-at-1 (str "--only-mcp=" only_mcp)))))
 
 (defn- omp-overlay [ctx file]
@@ -399,29 +427,35 @@
         (spec/die (str "no offline sandbox for " agent ":" model ": " why))))
     (if blocker "off" level)))
 
-(defn- child-argv [ctx agent model effort task role-cfg sandbox sudo ask-ctx]
-  (let [argv (agent-argv ctx agent model effort task)
-        argv (if (= agent "omp")
-               (cond-> (insert-at-1 (apply-role-profile ctx argv role-cfg) "--config" (omp-overlay ctx "child.yml"))
-                 (local-model? agent model)
-                 (insert-at-1 "--offline" "--config" (omp-overlay ctx "local.yml"))
-                 (= sandbox "offline")
-                 (insert-at-1 "--config" (omp-overlay ctx "offline.yml")))
-               argv)
-        linux? (= (:platform ctx) "linux")]
-    (if (not= sandbox "off")
-      (into (cond-> [(str (fs/path (:bin-dir ctx) "agent-sandbox"))
-                     "--workspace" (get ask-ctx "ASK_WORKSPACE")]
-              (= "1" (get ask-ctx "ASK_READONLY")) (conj "--readonly")
-              (= sandbox "offline") (conj "--offline")
-              true (conj "--"))
-            argv)
-      (let [sp ((:which-fn ctx) "setpriv")
-            argv (if (and (not (value/present sudo)) linux? (some? sp))
-                   (into [sp "--no-new-privs"] argv)
-                   argv)]
-        (warn! "ask: this child runs WITHOUT a sandbox")
-        argv))))
+(defn- child-argv
+  ([ctx agent model effort task role-cfg sandbox sudo ask-ctx]
+   (child-argv ctx agent model effort task role-cfg sandbox sudo ask-ctx nil))
+  ([ctx agent model effort task role-cfg sandbox sudo ask-ctx kit-paths]
+   (let [argv (agent-argv ctx agent model effort task)
+         argv (if (= agent "omp")
+                (let [argv (cond-> (insert-at-1 (apply-role-profile ctx argv role-cfg) "--config" (omp-overlay ctx "child.yml"))
+                             (local-model? agent model)
+                             (insert-at-1 "--offline" "--config" (omp-overlay ctx "local.yml"))
+                             (= sandbox "offline")
+                             (insert-at-1 "--config" (omp-overlay ctx "offline.yml")))]
+                  (if (seq kit-paths)
+                    (apply insert-at-1 argv (map #(str "--skill=" %) kit-paths))
+                    argv))
+                argv)
+         linux? (= (:platform ctx) "linux")]
+     (if (not= sandbox "off")
+       (into (cond-> [(str (fs/path (:bin-dir ctx) "agent-sandbox"))
+                      "--workspace" (get ask-ctx "ASK_WORKSPACE")]
+               (= "1" (get ask-ctx "ASK_READONLY")) (conj "--readonly")
+               (= sandbox "offline") (conj "--offline")
+               true (conj "--"))
+             argv)
+       (let [sp ((:which-fn ctx) "setpriv")
+             argv (if (and (not (value/present sudo)) linux? (some? sp))
+                    (into [sp "--no-new-privs"] argv)
+                    argv)]
+         (warn! "ask: this child runs WITHOUT a sandbox")
+         argv)))))
 
 (defn- confirm-agy-trust [ctx name]
   (loop [i 0]
@@ -433,7 +467,7 @@
           (do ((:sleep-fn ctx) 0.2)
               (recur (inc i))))))))
 
-(defn- launch-child! [ctx name own keep labels child-env argv accept?]
+(defn- launch-child! [ctx name own keep labels child-env argv accept? kit?]
   (let [command (into [(:hc ctx) "run" "--bg" (if keep "--keep" "--rm")
                        "--name" name "--parent" own "--cwd" (:cwd ctx)]
                       (concat (mapcat (fn [[k v]] (when (value/present v) ["--label" (str k "=" v)])) labels)
@@ -441,7 +475,7 @@
         done (spec/run ctx command)]
     (when-not (zero? (:exit done))
       (spec/die (str "could not start child: " (text/trim-whitespace (:err done)))))
-    (start-watcher! ctx name (get labels "agent") accept?)
+    (start-watcher! ctx name (get labels "agent") accept? kit?)
     (when (= "agy" (get labels "agent"))
       (confirm-agy-trust ctx name))
     (when (and (some? ((:which-fn ctx) "herdr-app"))
@@ -453,18 +487,21 @@
 
 (defn- start-watcher!
   "A detached `ask --watch` tells the parent when the child stalls; see agent.watch."
-  [ctx name agent accept?]
-  (let [env (:env ctx)
-        ;; accept[] runs after the turn, for up to :check-seconds, while the child looks idle.
-        idle-s (+ 60 (if accept? (:check-seconds ctx) 0))
-        ;; omp's extension sends its own check-ins, with the tool calls so far.
-        checkin-m (if (= "omp" agent) "0" (env-string env "ASK_CHECKIN_MINUTES" "25"))]
-    (try
-      (proc/detach! {:cmd [(fs/path (:bin-dir ctx) "ask") "--watch" name idle-s checkin-m]
-                     :env (into {} (remove (fn [[k _]] (str/starts-with? (str k) "ASK_"))) env)
-                     :dir (spec/resolve-dir ctx (:cwd ctx))})
-      (catch Exception e
-        (warn! (str "ask: no watcher for " name " (" (ex-message e) "); a stall will go unnoticed"))))))
+  ([ctx name agent accept?] (start-watcher! ctx name agent accept? false))
+  ([ctx name agent accept? kit?]
+   (let [env (:env ctx)
+         ;; accept[] and kit checks run after the turn while the child looks idle.
+         idle-s (+ 60
+                   (if accept? (:check-seconds ctx) 0)
+                   (if kit? (or (:kit-check-seconds ctx) kit/check-seconds) 0))
+         ;; omp's extension sends its own check-ins, with the tool calls so far.
+         checkin-m (if (= "omp" agent) "0" (env-string env "ASK_CHECKIN_MINUTES" "25"))]
+     (try
+       (proc/detach! {:cmd [(fs/path (:bin-dir ctx) "ask") "--watch" name idle-s checkin-m]
+                      :env (into {} (remove (fn [[k _]] (str/starts-with? (str k) "ASK_"))) env)
+                      :dir (spec/resolve-dir ctx (:cwd ctx))})
+       (catch Exception e
+         (warn! (str "ask: no watcher for " name " (" (ex-message e) "); a stall will go unnoticed")))))))
 
 (defn- record-launch!
   "Keep what was asked, for respawn; launches older than a week are dropped."
@@ -478,7 +515,7 @@
           (fs/delete-if-exists old))
         (catch IOException _ nil)))))
 
-(defn- record-start! [ctx name own labels project routed spec text]
+(defn- record-start! [ctx name own labels project routed spec text kits]
   (let [{:strs [role agent model effort project_id run_id worktree task]} labels
         pool (quota/quota-row agent model)
         quota (quota/quota-snapshot ctx pool)]
@@ -489,7 +526,8 @@
            "cwd" (state/resolve-path* (:cwd ctx)) "parent" own "task" task
            "spec_files" (count (get spec "files" [])) "files" (get spec "files" []) "accept_n" (count (get spec "accept" []))
            "quota_age_s" (quota/quota-age ctx)
-           (when (seq quota) ["quota" quota]))))
+           (concat (when (seq kits) ["kit" (vec kits)])
+                   (when (seq quota) ["quota" quota])))))
 
 (defn- env-argv-strings [env ask-context]
   (let [skip-re #"^(?:HC_|HERDR_|ASK_|TERM|TMUX|ZELLIJ|KITTY_|ANTIGRAVITY_|SHLVL$|PWD$|OLDPWD$|_$)|TOKEN|SECRET|PASSWORD|API_KEY"

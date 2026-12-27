@@ -54,6 +54,7 @@
           (is (some #(= "Install or update omp" %) inst-descs))
           (is (some #(= "Merge Claude Code settings" %) inst-descs))
           (is (some #(= "Install Claude Code plugins" %) inst-descs))
+          (is (some #(= "Sync agent kits" %) inst-descs))
           (is (some #(= "Remove stale links" %) inst-descs))
           (is (some #(= "Log in to OpenCode Go (omp)" %) inst-descs)))))))
 

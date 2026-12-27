@@ -107,7 +107,9 @@
     "expiring": [
       "agy:neon"
     ],
-    "skills": "better-*,build-design,state-machine,variant,break,teardown,explain-interface,interface-review",
+    "kit": [
+      "ui"
+    ],
     "only_mcp": "chrome-devtools"
   }
 }
