@@ -72,9 +72,12 @@ function tokensUsed(ctx) {
 function trackWork(pi) {
   const stats = { requests: 0, calls: 0, failed: 0, repeated: 0, result_chars: 0, permission_waits: 0, models: {} };
   const seen = new Set();
-  pi.on("before_provider_request", (_event, ctx) => {
-    stats.requests++;
-    const id = modelId(ctx?.model);
+  pi.on("before_provider_request", () => { stats.requests++; });
+  // The finished message names the model that answered, also after a fallback at the provider.
+  pi.on("message_end", (event) => {
+    const message = event?.message;
+    if (message?.role !== "assistant" || !message.model || message.stopReason === "error") return;
+    const id = message.provider ? `${message.provider}/${message.model}` : message.model;
     stats.models[id] = (stats.models[id] ?? 0) + 1;
   });
   pi.on("tool_result", (event) => {
@@ -89,12 +92,6 @@ function trackWork(pi) {
     permissionWait() { stats.permission_waits++; },
     snapshot() { return { ...stats, models: { ...stats.models } }; },
   };
-}
-
-function modelId(model) {
-  if (!model) return "unknown";
-  if (typeof model === "string") return model;
-  return model.provider && model.id ? `${model.provider}/${model.id}` : String(model.id ?? model.provider ?? "unknown");
 }
 
 function stableStringify(value) {

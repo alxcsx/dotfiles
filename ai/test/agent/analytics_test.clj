@@ -236,6 +236,16 @@
     (is (= ["omp:starter"] (mapv #(get % "model") (get report "model_work"))))
     (is (nil? (get (first (get report "kits")) "pass_pct")))))
 
+(deftest colon-inside-a-model-id-is-not-an-agent-prefix
+  (let [report (analytics/analyze
+                {"HOME" "/nonexistent"}
+                [(start-event "r1" "local" "omp:ollama/qwen3:32b" 0 {})
+                 (report-event "r1" 10 {"work" (work 2 2 0 0 1 0 {"ollama/qwen3:32b" 2})})
+                 (start-event "r2" "local" "omp:other/x" 20 {})
+                 (report-event "r2" 30 {"work" (work 2 2 0 0 1 0 {"ollama/qwen3:8b" 2})})])]
+    (is (= ["omp:ollama/qwen3:32b" "omp:ollama/qwen3:8b"]
+           (sort (map #(get % "model") (get report "models")))))))
+
 (deftest accept-and-kit-checks-are-counted-apart
   (let [report (analytics/analyze
                 {"HOME" "/nonexistent"}

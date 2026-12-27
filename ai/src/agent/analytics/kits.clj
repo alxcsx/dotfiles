@@ -122,14 +122,15 @@
 ;; ---------------------------------------------------------------------------
 ;; Crediting
 
-(defn- split-model [id]
-  (let [s (str id)
-        i (.indexOf s ":")]
-    (if (neg? i) [s nil] [(subs s 0 i) (subs s (inc i))])))
+(defn- split-model
+  "[agent model]; a colon after a slash belongs to the model (`ollama/qwen3:32b`)."
+  [id]
+  (if-let [[_ agent model] (re-matches #"([^:/]+):(.*)" (str id))]
+    [agent model]
+    [nil (str id)]))
 
 (defn- bare-id [id]
-  (let [[agent model] (split-model id)]
-    (or model agent)))
+  (second (split-model id)))
 
 (defn- full-model [start-model bare known]
   (let [[start-agent _] (split-model start-model)
