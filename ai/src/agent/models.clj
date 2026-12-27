@@ -7,7 +7,7 @@
             [babashka.fs :as fs]
             [clojure.string :as str]))
 
-(declare agy-models listed offers?)
+(declare agy-models newest-claude listed offers?)
 
 (defn model-id
   "The --model value for a roles.json model, or model itself when it needs no translation."
@@ -37,6 +37,31 @@
   "opencode's cached copy of https://models.dev/api.json, or nil."
   [env]
   (state/read-json (state/join-path (state/cache-home env) "opencode" "models.json")))
+
+(defn price
+  "List price in dollars per million tokens, three input to one output; 0 when free, nil when unknown."
+  [catalog agent model]
+  (let [[provider id] (if (str/includes? (or model "") "/") (str/split model #"/" 2) [agent model])
+        cost (fn [provider id] (get-in catalog [provider "models" id "cost"]))
+        {:strs [input output]}
+        (case provider
+          "llamacpp" {"input" 0 "output" 0}
+          "openai-codex" (cost "openai" id)
+          "claude" (cost "anthropic" (newest-claude catalog id))
+          "agy" (let [id (first (get agy-models id))]
+                  (or (cost "google" id) (cost "anthropic" id)))
+          (cost provider id))]
+    (when (and (number? input) (number? output))
+      (/ (+ (* 3.0 input) output) 4))))
+
+(defn- newest-claude
+  "The claude CLI takes a family name (opus) and runs its latest model."
+  [catalog family]
+  (->> (get-in catalog ["anthropic" "models"])
+       (filter #(re-matches (re-pattern (str "claude-" family "-[0-9]+(-[0-9]{1,2})?")) (key %)))
+       (sort-by #(vector (str (get (val %) "release_date")) (key %)))
+       last
+       first))
 
 (defn free-twin
   "The free opencode/<id> that is the same model as a paid opencode-go/<id>, or nil."

@@ -13,14 +13,14 @@
   (map #(if (= "start" (get % "event")) (assoc % "role" "all") %) events))
 
 (defn build
-  "roles: roles.json. off: disabled ids. models: analyze's model summaries of `across-roles` events."
-  [roles off models]
+  "roles: roles.json. off: disabled ids. price: fn of agent and model. models: analyze's model summaries of `across-roles` events."
+  [roles off price models]
   (let [stats (into {} (map (juxt #(get % "model") identity)) models)
         routed (distinct (mapcat (fn [[_ role]] (concat (get role "agents") (get role "expiring"))) roles))
         graded (for [[id summary] stats
                      :when (and (seq (get summary "grades")) (second (split-id id)))]
                  id)
-        entries (map #(model-entry % (get stats %) roles off) (distinct (concat routed graded)))]
+        entries (map #(model-entry % (get stats %) roles off price) (distinct (concat routed graded)))]
     (state/omap
      "roles" (mapv (fn [[name role]] (role-entry name role)) roles)
      "models" (vec (sort-by (juxt #(- (or (get % "score") -1.0)) #(- (get % "started")) #(get % "id")) entries)))))
@@ -32,7 +32,7 @@
               "agents" (vec (get role "agents"))
               "expiring" (vec (get role "expiring"))))
 
-(defn- model-entry [id summary roles off]
+(defn- model-entry [id summary roles off price]
   (let [[agent model] (split-id id)
         grades (get summary "grades")
         pass (get grades "pass" 0)
@@ -52,7 +52,9 @@
      "reported" (get summary "reported" 0)
      "passed" (get summary "passed" 0)
      "checked" (get summary "checked" 0)
-     "p50_s" (get summary "p50_s"))))
+     "p50_s" (get summary "p50_s")
+     "price" (price agent model)
+     "quota_per_run_pct" (get summary "avg_quota_drop_pct" {}))))
 
 (defn- score
   "Lower bound of the pass rate (Wilson, 95%): 2 of 2 must not outrank 24 of 24. Nil without grades."

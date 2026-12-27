@@ -1,13 +1,16 @@
-// Models ranked by their graded runs, and each role's models in routing order.
+// Models ranked by grade, speed and token cost, and each role's models in routing
+// order. Click a section title to fold it.
 // All data comes from `agent-analytics --ranking`; this file only draws it.
 // Toggle with ctrl-shift-m. Keys: r refresh, Esc close.
 
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { exec, run, checking, props, closeOverlay, shared, theme, window, layout } from "herdr";
+import { exec, run, checking, props, closeOverlay, shared, setShared, theme, window, layout } from "herdr";
 
 const BLOCK = "models";
 const POLL_MS = 60000;
+// With fewer reports, a median says little: those models go last.
+const ENOUGH_REPORTS = 3;
 // Written by the agent-usage mod; adds which pools are low, out or about to reset.
 const QUOTA = "agent-usage.data";
 // Quota pools named after their provider; the others already are.
@@ -91,10 +94,12 @@ export default class AgentModels extends View {
         .when(!this.data && !this.error, (el) => el.child(
           div().p(12).text_color(t.dim).child("Loading models…")))
         .when(models.length > 0, (el) => el
-          .child(sectionTitle("Ranking", "pass rate · graded runs", t))
-          .children(models.map((model, index) => modelRow(model, index, pools, t)))
-          .child(sectionTitle("Roles", "in routing order", t))
-          .children(this.data.roles.map((role) => roleCard(role, byId, pools, t)))));
+          .children(section("Grade", "pass rate · graded runs", t, () =>
+            models.map((model, index) => modelRow(model, index, pools, t))))
+          .children(section("Speed", "median time per run", t, () => speedRows(models, t)))
+          .children(section("Cost effectiveness", "pass rate for token price", t, () => valueRows(models, t)))
+          .children(section("Roles", "in routing order", t, () =>
+            this.data.roles.map((role) => roleCard(role, byId, pools, t))))));
   }
 
   header(t) {
@@ -141,6 +146,49 @@ function modelRow(model, index, pools, t) {
       .child(div().w(76).flex_none().text_right().text_color(scored ? t.foreground : t.dim)
         .child(scored ? `${Math.round(model.quality_pct)}% · ${model.graded}` : "not graded")))
     .when(scored, (el) => el.child(h_flex().pl(26).h(4).child(gradeBar(model, t))))
+    .child(div().pl(26).truncate().text_size(11).text_color(t.muted).child(meta));
+}
+
+function speedRows(models, t) {
+  const few = (model) => model.reported < ENOUGH_REPORTS;
+  const timed = models.filter((model) => Number.isFinite(model.p50_s))
+    .sort((a, b) => few(a) - few(b) || a.p50_s - b.p50_s);
+  return timed.map((model, index) => compactRow("speed", model, few(model) ? "–" : index + 1,
+    duration(model.p50_s), `${model.reported} ${model.reported === 1 ? "report" : "reports"}`, t));
+}
+
+// Telemetry has no token counts, so this weighs the list price, not tokens used.
+function valueRows(models, t) {
+  const value = (model) => model.price ? model.score / model.price : Infinity;
+  const priced = models.filter((model) => model.graded > 0 && Number.isFinite(model.price))
+    .sort((a, b) => (value(a) === value(b) ? b.score - a.score : value(b) - value(a)));
+  return priced.map((model, index) => {
+    const quota = Object.entries(model.quota_per_run_pct).filter(([, used]) => used > 0)
+      .map(([window, used]) => `${used}% of ${window}`).join(", ");
+    const meta = [`${Math.round(model.quality_pct)}% of ${model.graded} passed`,
+      quota && `quota per run: ${quota}`].filter(Boolean).join(" · ");
+    return compactRow("value", model, index + 1, model.price ? `$${model.price.toFixed(2)}/M` : "free", meta, t);
+  });
+}
+
+function compactRow(kind, model, rank, value, meta, t) {
+  return v_flex()
+    .id(`${kind}-${model.id}`)
+    .flex_none()
+    .px(12)
+    .py(5)
+    .gap(2)
+    .border_b(1)
+    .border_color(t.border)
+    .hover((s) => s.bg(t.hover))
+    .tooltip(model.id)
+    .child(h_flex()
+      .gap(8)
+      .items_center()
+      .child(div().w(18).flex_none().text_color(t.dim).child(String(rank)))
+      .child(div().flex_1().min_w(0).truncate()
+        .text_color(model.disabled ? t.dim : t.foreground).child(label(model.id, model.pool)))
+      .child(div().flex_none().text_color(t.foreground).child(value)))
     .child(div().pl(26).truncate().text_size(11).text_color(t.muted).child(meta));
 }
 
@@ -199,8 +247,21 @@ function availability(model, pools, t) {
   return ["", t.dim];
 }
 
-function sectionTitle(title, hint, t) {
+// The title, then the rows unless folded. Herdr keeps the fold across restarts.
+function section(title, hint, t, draw) {
+  const key = `agent-models.fold.${title}`;
+  const folded = shared(key) === true;
+  return [sectionTitle(title, hint, folded, () => setShared(key, !folded), t), ...(folded ? [] : draw())];
+}
+
+function sectionTitle(title, hint, folded, toggle, t) {
   return h_flex()
+    .id(`section-${title}`)
+    .gap(8)
+    .cursor_pointer()
+    .hover((s) => s.bg(t.hover))
+    .accessibility_label(`${folded ? "Expand" : "Collapse"} ${title}`)
+    .on_click(toggle)
     .flex_none()
     .h(28)
     .px(12)
@@ -209,7 +270,8 @@ function sectionTitle(title, hint, t) {
     .border_b(1)
     .border_color(t.border)
     .child(div().flex_1().font_semibold().text_color(t.foreground).child(title))
-    .child(div().text_size(11).text_color(t.dim).child(hint));
+    .child(div().text_size(11).text_color(t.dim).child(hint))
+    .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim));
 }
 
 function button(id, text, tip, action, t) {

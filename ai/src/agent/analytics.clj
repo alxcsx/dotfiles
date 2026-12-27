@@ -4,6 +4,7 @@
             [agent.analytics.ranking :as ranking]
             [agent.analytics.render :as render]
             [agent.disabled :as disabled]
+            [agent.models :as models]
             [agent.proc :as proc]
             [agent.quota :as quota]
             [agent.state :as state]
@@ -164,6 +165,7 @@
   (let [bin-dir (state/tool-bin-dir)
         roles (state/parse-json! (slurp (state/join-path (state/module-dir) "agents" "roles.json")))]
     (ranking/build roles (disabled/entries bin-dir)
+                   (partial models/price (models/catalog env))
                    (get (analyze env (ranking/across-roles events) days) "models"))))
 
 ;; ---------------------------------------------------------------------------

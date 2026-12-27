@@ -18,10 +18,11 @@
                        (runs "agy:" "agy" ["pass"]))
         roles {"implement" {"when" "Write code" "agents" ["agy:new" "agy:lucky" "agy:big"] "expiring" ["agy:big"]}}
         models (get (analytics/analyze {"HOME" "/nonexistent"} (ranking/across-roles events)) "models")
-        report (ranking/build roles ["agy:new"] models)
+        report (ranking/build roles ["agy:new"] (fn [_ model] ({"big" 3.0} model)) models)
         [big lucky fresh :as all] (get report "models")]
     (is (= ["agy:big" "agy:lucky" "agy:new"] (map #(get % "id") all)))
     (is (= [21 20 1 95.2] (map big ["graded" "pass" "partial" "quality_pct"])))
+    (is (= [3.0 nil] (map #(get % "price") [big lucky])))
     (is (= 100.0 (get lucky "quality_pct")))
     (is (nil? (get fresh "score")))
     (is (= [false true] (map #(get % "disabled") [big fresh])))

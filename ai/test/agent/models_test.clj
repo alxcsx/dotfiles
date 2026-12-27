@@ -36,3 +36,15 @@
   (is (= "gemini-4-hydrogen-medium" (models/model-id "agy" "hydrogen" "")))
   (is (= "gemini-helium-high" (models/model-id "agy" "helium" "")) "too weak at medium")
   (is (= "gemini-helium-low" (models/model-id "agy" "helium" "low")) "an explicit effort wins"))
+
+(deftest prices-models-from-the-catalog
+  (let [cost (fn [input output] {"cost" {"input" input "output" output}})
+        catalog {"openai" {"models" {"gpt" (cost 2 10)}}
+                 "google" {"models" {"gemini-4-neon" (cost 3 15)}}
+                 "opencode" {"models" {"x-free" (cost 0 0)}}
+                 "anthropic" {"models" {"claude-opus-5" (assoc (cost 5 25) "release_date" "2026-01-01")
+                                        "claude-opus-5-6" (assoc (cost 4 20) "release_date" "2026-09-01")}}}]
+    (is (= [4.0 6.0 0.0 8.0 0.0 nil]
+           (map (fn [[agent model]] (models/price catalog agent model))
+                [["omp" "openai-codex/gpt"] ["agy" "neon"] ["opencode" "opencode/x-free"]
+                 ["claude" "opus"] ["omp" "llamacpp/local-code"] ["agy" "claude"]])))))
