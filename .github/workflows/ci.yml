@@ -1,0 +1,45 @@
+# Runs every part of `bb ci` after a push, each as its own job, on Arch like the real machines.
+name: ci
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bb:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ["test", "test:deno", "test:sh", "lint", "fmt:check", "fmt:width"]
+    steps:
+      - name: Install packages
+        run: pacman -Syu --noconfirm --needed git mise zsh bubblewrap socat jq deno which diffutils
+      - uses: actions/checkout@v4
+      # Maven Central throttles (429) when every job downloads at once.
+      - uses: actions/cache@v4
+        with:
+          path: /home/ci/.m2
+          key: m2-${{ hashFiles('bb.edn') }}
+      # Some tests check file permissions, which root ignores.
+      - name: Run bb ${{ matrix.task }} as a normal user
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # mise reads GitHub releases
+          TASK: ${{ matrix.task }}
+        run: |
+          useradd --create-home --shell /bin/zsh ci
+          chown -R ci: . /home/ci
+          runuser -u ci -- env HOME=/home/ci USER=ci SHELL=/bin/zsh bash -euc '
+            mise use -g babashka clj-kondo github:weavejester/cljfmt
+            unset GITHUB_TOKEN
+            export PATH="$HOME/.local/share/mise/shims:$PATH"
+            for wait in 10 20 40; do bb -e nil && break; sleep $wait; done
+            bb "$TASK"'
