@@ -29,7 +29,17 @@
    "-limit" "height" "16384"
    "-limit" "time" "30"])
 
-(declare move-dir! delete-dir-no-follow! card-tokens)
+(def ^:private stop-words
+  "Folded English and Portuguese words that say nothing about a design."
+  (set (str/split (str "an and are as at be by can do does for from how in into is it its of on or our that the "
+                       "their this to we what when where which who why with you your "
+                       "ao aos as com como da das de do dos em entre esta este isso na nas no nos os ou para pela "
+                       "pelo por qual quando que se sem seu sua um uma umas uns "
+                       "design interface page screen site website work works "
+                       "funciona pagina tela")
+                  #" ")))
+
+(declare move-dir! delete-dir-no-follow! card-tokens brief-tokens check-filters!)
 
 (defn refs-dir [env]
   (state/join-path (common/directory env) "refs"))
@@ -287,10 +297,7 @@
   fonts and type, with accent folding and optional type/density/limit filters.
   Returns {:cards [...] :fallback? bool :total int}."
   [env {:keys [brief type density limit]}]
-  (when (and (some? type) (not (contains? page-types type)))
-    (spec/die (str "design refs: invalid --type '" type "' (expected app, slides, or landing)") 2))
-  (when (and (some? density) (not (contains? density-levels density)))
-    (spec/die (str "design refs: invalid --density '" density "' (expected airy, medium, or dense)") 2))
+  (check-filters! type density)
   (let [lim (cond
               (nil? limit) default-limit
               (and (integer? limit) (<= 1 limit max-limit)) limit
@@ -298,7 +305,7 @@
         all-cards (list-cards env)
         by-type (if type (filterv #(= type (get % "type")) all-cards) all-cards)
         filtered (if density (filterv #(= density (get % "density")) by-type) by-type)
-        q-tokens (if (value/present brief) (vec (distinct (fold-tokens brief))) [])]
+        q-tokens (brief-tokens brief)]
     (if (empty? q-tokens)
       {:cards (vec (take lim filtered)) :fallback? false :total (count filtered)}
       (let [n (count all-cards)
@@ -320,6 +327,16 @@
           {:cards (vec (take lim (map :card scored))) :fallback? false :total (count scored)}
           (let [pool (if (seq filtered) filtered by-type)]
             {:cards (vec (take lim pool)) :fallback? true :total 0}))))))
+
+(defn catalog
+  "Every card matching the optional type/density filters, grouped by type, then by id."
+  [env {:keys [type density]}]
+  (check-filters! type density)
+  (->> (list-cards env)
+       (filter #(and (or (nil? type) (= type (get % "type")))
+                     (or (nil? density) (= density (get % "density")))))
+       (sort-by (juxt #(str (get % "type")) #(str (get % "id"))))
+       vec))
 
 (defn build-contact-sheet!
   "Render one labelled contact sheet PNG for `cards` via magick montage.
@@ -376,6 +393,18 @@
       (delete-dir-no-follow! entry)
       (fs/delete entry)))
   (fs/delete root-path))
+
+(defn- check-filters! [type density]
+  (when (and (some? type) (not (contains? page-types type)))
+    (spec/die (str "design refs: invalid --type '" type "' (expected app, slides, or landing)") 2))
+  (when (and (some? density) (not (contains? density-levels density)))
+    (spec/die (str "design refs: invalid --density '" density "' (expected airy, medium, or dense)") 2)))
+
+(defn- brief-tokens
+  "Distinct search words of `brief` without stop words, unless nothing else is left."
+  [brief]
+  (let [tokens (vec (distinct (fold-tokens brief)))]
+    (or (not-empty (vec (remove stop-words tokens))) tokens)))
 
 (defn- card-tokens [card]
   (let [desc (let [d (get card "description")] (if (map? d) d {}))

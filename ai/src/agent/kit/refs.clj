@@ -17,7 +17,7 @@
 (def ^:private max-use-text-chars 500)
 
 (declare parse-add-args parse-refs-args parse-use-args parse-axes
-         print-add-result print-card-summary print-full-card
+         print-add-result print-card-summary print-full-card print-catalog
          read-describe-json)
 
 (defn usage []
@@ -29,6 +29,8 @@
        "  agent-kit design ref rm <id>             remove a reference card from the library\n"
        "  agent-kit design refs [\"<brief>\"] [--type t] [--density d] [--limit n]\n"
        "                                           search references and build a contact sheet\n"
+       "  agent-kit design refs --catalog [--type t] [--density d]\n"
+       "                                           list every card on one line, to pick from by reading\n"
        "  agent-kit design use <id> [--axes a,b] <what is taken...>\n"
        "                                           record what a design learns from a reference"))
 
@@ -169,14 +171,20 @@
       (spec/die (str "unknown design ref command '" sub "'\n" (usage)) 2))))
 
 (defn run-refs
-  "Run `agent-kit design refs [brief] [--type t] [--density d] [--limit n]`."
+  "Run `agent-kit design refs [brief] [--type t] [--density d] [--limit n]`
+  or `agent-kit design refs --catalog [--type t] [--density d]`."
   [ctx args]
   (let [opts (parse-refs-args args)
         env (:env ctx)
-        {:keys [cards fallback?]} (library/search env opts)]
+        catalog? (:catalog opts)
+        {:keys [cards fallback?]} (if catalog?
+                                    {:cards (library/catalog env opts)}
+                                    (library/search env opts))]
     (println reference-header)
-    (if (empty? cards)
-      (println "No reference cards found.")
+    (cond
+      (empty? cards) (println "No reference cards found.")
+      catalog? (print-catalog cards)
+      :else
       (do
         (when fallback?
           (println (str "No match for '" (library/sanitize-text (:brief opts) 80)
@@ -230,9 +238,15 @@
          opts {:type nil :density nil :limit nil}
          pos []]
     (if (empty? rem)
-      (assoc opts :brief (when (seq pos) (str/join " " pos)))
+      (do
+        (when (and (:catalog opts) (or (seq pos) (:limit opts)))
+          (spec/die "design refs: --catalog lists every card; it takes no brief or --limit" 2))
+        (assoc opts :brief (when (seq pos) (str/join " " pos))))
       (let [a (first rem)]
         (cond
+          (= a "--catalog")
+          (recur (rest rem) (assoc opts :catalog true) pos)
+
           (= a "--type")
           (let [v (second rem)]
             (when-not v (spec/die "design refs: --type needs a value" 2))
@@ -380,6 +394,24 @@
     (when why (println (str "  why: " why)))
     (when look (println (str "  look: " (library/sanitize-text look 110))))
     (when notes (println (str "  notes: " (library/sanitize-text notes 110))))))
+
+(defn- print-catalog
+  "One line per card: id, type, density, title, then mood, structure, distinctive part and tags."
+  [cards]
+  (println (str (count cards) " cards; open the ones you pick with `agent-kit design ref show <id>`"))
+  (doseq [card cards]
+    (let [desc (let [d (get card "description")] (if (map? d) d {}))
+          tags (when (sequential? (get desc "tags"))
+                 (str/join ", " (map #(library/sanitize-text % 30) (get desc "tags"))))
+          parts (keep value/present
+                      [(str (get card "type") (when-let [d (get card "density")] (str ", " d)))
+                       (when-not (str/starts-with? (str (get card "id")) (str (get card "title")))
+                         (library/sanitize-text (get card "title") 50))
+                       (library/sanitize-text (get desc "mood") 50)
+                       (library/sanitize-text (get desc "structure") 100)
+                       (library/sanitize-text (get desc "distinctive") 100)
+                       tags])]
+      (println (str "[" (get card "id") "] " (str/join " | " parts))))))
 
 (defn- print-full-card [env card]
   (println reference-header)

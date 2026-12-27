@@ -249,6 +249,22 @@
       (testing "filters by type and density"
         (is (= ["slides-33333333"] (mapv #(get % "id") (:cards (library/search env {:type "slides"})))))
         (is (= ["financas-11111111"] (mapv #(get % "id") (:cards (library/search env {:type "app" :density "dense"}))))))
+      (testing "stop words do not rank cards, unless the brief has nothing else"
+        (is (false? (:fallback? (library/search env {:brief "de com the"}))))
+        (is (= ["financas-11111111"]
+               (mapv #(get % "id") (:cards (library/search env {:brief "tela de fluxo"}))))))
+      (testing "catalog prints one sanitized line per card, filters, and takes no brief"
+        (let [out (atom nil)
+              code (with-out-str-code #(refs/run-refs ctx ["--catalog"]) out)
+              lines (filter #(str/starts-with? % "[") (str/split-lines @out))]
+          (is (= 0 code))
+          (is (= ["[financas-11111111]" "[generic-22222222]" "[slides-33333333]"]
+                 (mapv #(first (str/split % #" ")) lines)))
+          (is (str/includes? (first lines) "finanças, tabela"))
+          (is (not (str/includes? @out "\u001b"))))
+        (is (= ["generic-22222222"] (mapv #(get % "id") (library/catalog env {:type "app" :density "airy"}))))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"takes no brief"
+                              (refs/run-refs ctx ["--catalog" "painel"]))))
       (testing "no match reports fallback and returns newest cards of that type"
         (let [res (library/search env {:brief "zzzznonexistent" :type "app"})]
           (is (true? (:fallback? res)))

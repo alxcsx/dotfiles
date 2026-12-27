@@ -275,6 +275,9 @@
 
   const SECTION_TAGS = new Set(["header", "nav", "main", "aside", "section", "article", "footer"]);
   const sections = [];
+  // 3D transforms and huge canvases give positions no layout can use.
+  const isPlaced = (rect) =>
+    [rect.left, rect.top, rect.width, rect.height].every((n) => Math.abs(n) <= 100000);
   let tablesCount = 0;
   let chartsCount = 0;
   let formsCount = 0;
@@ -309,7 +312,7 @@
       if (sections.length < MAX_SECTIONS && (SECTION_TAGS.has(tag) || el.hasAttribute("role"))) {
         const cs = getComputedStyle(el);
         const rect = el.getBoundingClientRect();
-        if (isVisible(el, cs, rect)) {
+        if (isVisible(el, cs, rect) && isPlaced(rect)) {
           sections.push({
             tag: tag.slice(0, 32),
             role: role || null,
@@ -330,7 +333,7 @@
       const el = sectionEls[i];
       const cs = getComputedStyle(el);
       const rect = el.getBoundingClientRect();
-      if (!isVisible(el, cs, rect)) continue;
+      if (!isVisible(el, cs, rect) || !isPlaced(rect)) continue;
       const role = (el.getAttribute("role") || "").trim().toLowerCase().slice(0, 32);
       sections.push({
         tag: (el.tagName || "").toLowerCase().slice(0, 32),

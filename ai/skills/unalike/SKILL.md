@@ -5,8 +5,8 @@ description: Design a distinctive interface from scratch or remove the generic A
 
 ## NEW — design from a brief
 
-Search real references first with `agent-kit design refs "<brief>"` and open the contact sheet. Search
-again by part ("flow diagram", "menu", "transition") without `--type`: any card can serve any use.
+Read `agent-kit design refs --catalog` once (one line per card), choose by meaning, and open your picks with
+`agent-kit design ref show <id>`. Any card can serve any use. For one part ("menu"), `design refs "<words>"` searches.
 
 **Mix, never copy one.** References are parts, not templates: take one or two parts from each of 3-5 cards of
 different types and looks (layout, how data is drawn, motion, tone). Record each with `agent-kit design use
