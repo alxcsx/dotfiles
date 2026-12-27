@@ -26,7 +26,7 @@
   (mise "github:duckdb/duckdb")
   (mise "github:boyter/scc")
   (uv "pgcli" "sqlfluff" "check-jsonschema")
-  (packages "jq" "arch:bubblewrap" "arch:socat" "arch:chromium")
+  (packages "jq" "arch:bubblewrap" "arch:socat" "arch:chromium" "arch:imagemagick" "arch:poppler")
   (uv "gdtoolkit==4.*"))
 
 (install

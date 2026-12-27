@@ -23,7 +23,7 @@ jobs:
     steps:
       # The design kit tests take and compare real screenshots.
       - name: Install packages
-        run: pacman -Syu --noconfirm --needed git mise zsh bubblewrap socat jq deno shfmt which diffutils ${{ matrix.task == 'test' && 'chromium imagemagick' || '' }}
+        run: pacman -Syu --noconfirm --needed git mise zsh bubblewrap socat jq deno shfmt which diffutils ${{ matrix.task == 'test' && 'chromium imagemagick poppler' || '' }}
       - uses: actions/checkout@v4
       # Maven Central throttles (429) when every job downloads at once.
       - uses: actions/cache@v4
