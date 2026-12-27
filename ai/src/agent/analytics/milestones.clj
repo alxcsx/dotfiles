@@ -17,7 +17,8 @@
    ["review" #"(?iu)\b(review|audit|revis)"]
    ["explore" #"(?iu)\b(inspect|investig|read|explor|understand|map|trace|research|pesquis|prep)"]
    ["design" #"(?iu)\b(plan|design|spec|scope)"]
-   ["implement" #"(?iu)\b(implement|build|appl[iy]|chang|writ|rewrit|port|add|refactor|clean|creat|updat|remov|reescr|render|deploy|public)"]
+   ["implement" (re-pattern (str "(?iu)\\b(implement|build|appl[iy]|chang|writ|rewrit|port|add|refactor|clean"
+                                 "|creat|updat|remov|reescr|render|deploy|public)"))]
    ["report" #"(?iu)\b(report|deliver|relat)"]])
 
 (defn kind

@@ -18,4 +18,6 @@ fi
 
 args=(-y "chrome-devtools-mcp@1.6.0" --isolated)
 [ -n "$exec_path" ] && args+=(--executablePath "$exec_path")
+# `ask` sandboxes make ~/.npm read-only; the cache folder stays writable.
+export npm_config_cache="${npm_config_cache:-${XDG_CACHE_HOME:-$HOME/.cache}/npm}"
 exec npx "${args[@]}" "$@"

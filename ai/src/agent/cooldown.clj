@@ -13,9 +13,14 @@
 
 (def ^:private kind-patterns
   ;; First match wins: a 403 that speaks of credits is quota, not login.
-  [["quota" #"(?i)quota|usage.?limit|limit.?reached|rate.?limit|too many requests|free usage|insufficient.{0,20}(balance|credit|fund)|billing|payment required"]
-   ["login" #"(?i)providerautherror|unauthori[sz]ed|authenticat|invalid.{0,10}api.?key|api.?key.{0,20}(missing|invalid)|token.{0,20}(expired|revoked)|log.?in again|not logged in|credential|on_hold|not_allowed"]
-   ["outage" #"(?i)overloaded|unavailable|server.?error|bad gateway|timed? ?out|econn|enotfound|fetch failed|network|socket|connection|model.{0,60}(not.?found|not supported|does not exist)"]])
+  [["quota" (re-pattern (str "(?i)quota|usage.?limit|limit.?reached|rate.?limit|too many requests|free usage"
+                             "|insufficient.{0,20}(balance|credit|fund)|billing|payment required"))]
+   ["login" (re-pattern (str "(?i)providerautherror|unauthori[sz]ed|authenticat|invalid.{0,10}api.?key"
+                             "|api.?key.{0,20}(missing|invalid)|token.{0,20}(expired|revoked)"
+                             "|log.?in again|not logged in|credential|on_hold|not_allowed"))]
+   ["outage" (re-pattern (str "(?i)overloaded|unavailable|server.?error|bad gateway|timed? ?out|econn|enotfound"
+                              "|fetch failed|network|socket|connection"
+                              "|model.{0,60}(not.?found|not supported|does not exist)"))]])
 
 (def ^:private status-kinds
   {401 "login" 403 "login" 402 "quota" 429 "quota" 404 "outage" 408 "outage"})
@@ -74,7 +79,8 @@
 (defn- wait-seconds
   "Seconds in `try again in 3h 20m` or `resets in 45 seconds`, or nil."
   [message]
-  (when-let [[_ span] (re-find #"(?i)\b(?:in|after)\s+((?:\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[dhms])(?![a-z])[\s,]*)+)"
+  (when-let [[_ span] (re-find #"(?ix)\b(?:in|after)\s+
+                                 ((?:\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[dhms])(?![a-z])[\s,]*)+)"
                                (text/slice-code-points (str message) 0 2000))]
     (reduce + (for [[_ n unit] (re-seq #"(?i)(\d+(?:\.\d+)?)\s*([dhms])" span)]
                 (* (parse-double n) (get {"d" 86400 "h" 3600 "m" 60 "s" 1} (str/lower-case unit)))))))
