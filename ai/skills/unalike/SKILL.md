@@ -5,16 +5,21 @@ description: Design a distinctive interface from scratch or remove the generic A
 
 ## NEW — design from a brief
 
-Search real references first with `agent-kit design refs "<brief>"` (filter by `--type` when known) and
-open the contact sheet. Pick 2-3 references and run `agent-kit design use <id> [--axes ...] <notes>` to
-record what you learn from each (structure, hierarchy, density — never text, images, or branding).
+Search real references first with `agent-kit design refs "<brief>"` and open the contact sheet. Search
+again by part ("flow diagram", "menu", "transition") without `--type`: any card can serve any use.
+
+**Mix, never copy one.** References are parts, not templates: take one or two parts from each of 3-5 cards of
+different types and looks (layout, how data is drawn, motion, tone). Record each with `agent-kit design use
+<id> [--axes ...] <part and why it fits>` (never text, images, or branding). Then make them one system: one
+type scale, one colour code, one line and corner style.
 
 Then run `agent-kit design draw` once; axes already taken by your `use` entries are skipped, and the
 rest are drawn for you. Treat its output as the starting point, not a menu to reroll.
 
 Sketch three directions that differ in structure: what owns the first screen, where the eye goes next,
 and how the user finds the main action. Name each structure before discussing colour or type. Three
-palettes on the same layout are one direction. Pick the direction that best serves the brief and build it.
+palettes on the same layout are one direction. Give each direction a different mix. If the
+user is there to choose, show all three with their parts; otherwise build the best and report the other two.
 
 ## DE-AI — redesign an existing interface
 
@@ -38,6 +43,10 @@ For image or PDF captures, pass `--source <url>` when it came from the web and s
   the content, act in one step with instant feedback and undo, open details without losing the place in
   the list, keep "create" always at hand, show what is new since the last visit. Leave out what only
   serves engagement: endless feeds, streaks, nagging notifications.
+- **Data:** prefer a visual cue to plain text (partial fill, a bar in the row, a sparkline, state colour). Keep
+  one colour per thing across diagram, table and chart, so different views explain each other.
+- **Motion:** a very minimal page needs motion to fill it; give it a meaning tied to the subject, keep the
+  navigation still, and respect `prefers-reduced-motion`. A slow site is a motion reference, not a build model.
 - **Slides:** one idea per slide, type size legible at a distance, and visual rhythm between slides.
 
 ## Both modes
