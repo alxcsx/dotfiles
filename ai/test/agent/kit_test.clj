@@ -440,6 +440,22 @@
           (is (empty? (:open (checks/run-checks (test-ctx root) ["tells"]
                                                 {:root (str root) :changed ["index.html" "src/app.clj"]
                                                  :added clean :report ""}))))))
+      (testing "silent on look-alikes seen in real projects"
+        (let [css [".a { border-radius: 4px; }"
+                   ".b { box-shadow: 0 1px 2px #000; }"
+                   ".c { border-radius: 4px; box-shadow: inset 0 -2px red; }"
+                   ".d{letter-spacing:.1em}.e{text-transform:uppercase}"
+                   ".f:hover { color: red; }"
+                   ".g { transform: scale(0.7); }"
+                   "const s = node.getWorldScale(v);"
+                   "<button aria-label=\"Close\">✕</button>"
+                   "<link href=\"https://fonts.googleapis.com/css2?family=Archivo:wght@400&family=IBM+Plex+Mono\">"]
+              added (vec (map-indexed (fn [i l] {:line (inc i) :text l}) css))]
+          (is (empty? (:open (checks/run-checks (test-ctx root) ["tells"]
+                                                {:root (str root) :changed ["index.html" "vendor/x.css"]
+                                                 :added {"index.html" added
+                                                         "vendor/x.css" [{:line 1 :text "backdrop-filter: blur(2px);"}]}
+                                                 :report ""}))))))
       (testing "multi-line CSS rules are reported at the offending line"
         (let [css ["<style>"
                    ".card {"

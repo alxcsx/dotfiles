@@ -17,7 +17,7 @@
   (let [rel (str rel)
         ext (some-> (fs/extension rel) str/lower-case)]
     (and (not (support/test-file? rel))
-         (not (str/includes? rel "node_modules/"))
+         (not (re-find #"(?:^|/)(?:node_modules|vendor)/|\.min\.[a-z]+$" rel))
          (or (contains? ui-exts ext)
              (and (contains? #{"js" "mjs" "cjs" "ts"} ext)
                   (some ui-dirs (str/split rel #"/")))
@@ -69,7 +69,26 @@
                    "(?:accent|highlight|gradient|primary|purple|indigo|violet)[^\"']*[\"'][^>]*>[^<]+</span>")))
 
 (def ^:private emoji-re
-  #"[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B50}\x{2B55}]")
+  "Characters shown as emoji; typographic symbols such as ✕ or ★ are not."
+  #"\p{IsEmoji_Presentation}|\p{IsEmoji}\x{FE0F}")
+
+(def ^:private rounded-re
+  #"border-radius\s*:(?!\s*0\s*[;}])|(?<![-\w$.@])rounded(?!-none)(?:-[\w\[\]./]+)?(?=[\s\"'`]|$)")
+
+(def ^:private shadow-re
+  #"box-shadow\s*:(?!\s*(?:none|inset)\b)|(?<![-\w$.@])shadow(?!-none)(?:-[\w\[\]./]+)?(?=[\s\"'`]|$)")
+
+(def ^:private uppercase-re
+  #"text-transform\s*:\s*uppercase|(?<![-\w$.@])uppercase(?=[\s\"'`]|$)")
+
+(def ^:private tracked-re
+  #"letter-spacing\s*:(?!\s*(?:0|normal)\s*[;}])|(?<![-\w$.@])tracking-")
+
+(def ^:private hover-re #":hover|hover:")
+
+(def ^:private scale-re #"(?<!\w)scale\(|hover:scale-")
+
+(def ^:private gradient-re #"(?i)(?:linear|radial|conic)-gradient\(|bg-gradient")
 
 (defn- tokens [line]
   (set (re-seq #"[A-Za-z0-9:\[\]/_.-]+" line)))
@@ -89,14 +108,6 @@
   "Simple single-line tells: [{:kind :detail}]."
   [line]
   (let [toks (tokens line)
-        rounded? (or (boolean (re-find #"(?i)border-radius\s*:" line))
-                     (boolean (some #(str/starts-with? % "rounded") toks)))
-        shadow? (or (boolean (re-find #"(?i)box-shadow\s*:" line))
-                    (boolean (some #(str/starts-with? % "shadow") toks)))
-        uppercase? (or (boolean (re-find #"(?i)text-transform\s*:\s*uppercase" line))
-                       (contains? toks "uppercase"))
-        tracked? (or (boolean (re-find #"(?i)letter-spacing\s*:" line))
-                     (boolean (some #(str/starts-with? % "tracking-") toks)))
         font-decl (re-find #"(?i)font-family\s*:([^;\n]*)" line)
         stock-font (or (when font-decl
                          (let [v (second font-decl)
@@ -105,17 +116,15 @@
                            (or (re-find stock-font-re first-family)
                                (when (re-find generic-family-re first-family)
                                  first-family))))
-                       (when (re-find #"(?i)fonts\.googleapis\.com/css2\?family=" line)
-                         (second (re-find #"(?i)family=([^&\"']+)" line)))
+                       (when (str/includes? line "fonts.googleapis.com/css")
+                         (some #(re-find stock-font-re (str/replace (second %) "+" " "))
+                               (re-seq #"family=([^:&\"']+)" line)))
                        (when (contains? toks "font-sans")
                          "font-sans"))
         purple? (or (re-find purple-gradient-re line)
                     (re-find #"(?i)(?:bg-gradient|from-|to-|via-)(?:purple|indigo|violet|fuchsia)" line)
                     (re-find #"(?i)(?:purple|indigo|violet)[^;\n]*(?:linear|radial)-gradient" line))]
     (cond-> []
-      (and rounded? shadow?)
-      (conj {:kind "rounded-card-grid" :detail "rounded, shadowed card/block"})
-
       (or (re-find #"(?i)>\s*0[1-3]\s*<" line)
           (re-find #"^\s*0[1-3][.):\s]\s*\S" line)
           (re-find #"(?i)[\"']0[1-3][.:)]?[\"']" line)
@@ -124,9 +133,6 @@
 
       (accent-word? line)
       (conj {:kind "accented-headline" :detail "one accented headline word"})
-
-      (and uppercase? tracked?)
-      (conj {:kind "eyebrow" :detail "uppercase tracked eyebrow label"})
 
       (emoji-icon? line)
       (conj {:kind "emoji-icon" :detail "emoji used as icon"})
@@ -141,12 +147,7 @@
       (conj {:kind "stock-font" :detail (str "stock font stack (" stock-font ")")})
 
       (boolean (re-find #"(?i)backdrop-filter\s*:[^;]*blur|-webkit-backdrop-filter\s*:[^;]*blur|backdrop-blur" line))
-      (conj {:kind "backdrop-blur" :detail "backdrop blur"})
-
-      (or (and (re-find #"(?i)scale\(" line) (re-find #"(?i)hover|transform" line))
-          (re-find #"(?i)hover:scale-" line)
-          (and (re-find #"(?i):hover" line) (re-find #"(?i)scale\(" line)))
-      (conj {:kind "hover-scale" :detail "hover scale"}))))
+      (conj {:kind "backdrop-blur" :detail "backdrop blur"}))))
 
 (defn- runs
   "Split lines into runs of consecutive line numbers."
@@ -157,38 +158,32 @@
               (conj acc [l])))
           [] (sort-by :line lines)))
 
-(defn- block-tells
-  "Tells that span consecutive added lines (a CSS rule, a class list)."
+(defn- blocks
+  "Cut a run of lines into CSS rules and markup tags, each a seq of {:line :text},
+  so that a tell never joins properties of unrelated elements."
   [lines]
-  (let [combined (str/join "\n" lines)
-        first-line (fn [re]
-                     (some (fn [{:keys [line text]}] (when (re-find re text) line)) lines))]
-    (cond-> []
-      (and (re-find #"(?i)border-radius\s*:|\brounded-" combined)
-           (re-find #"(?i)box-shadow\s*:|\bshadow-" combined))
-      (conj {:line (or (first-line #"(?i)box-shadow\s*:|\bshadow-")
-                       (first-line #"(?i)border-radius\s*:|\brounded-"))
-             :kind "rounded-card-grid"
-             :detail "rounded, shadowed card/block"})
+  (->> lines
+       (mapcat (fn [{:keys [line text]}]
+                 (map (fn [part] {:line line :text part})
+                      (str/split text #"(?<=\})|(?<=[^\s=]>)|(?=<[a-zA-Z])"))))
+       (reduce (fn [acc {:keys [text] :as part}]
+                 (let [open (if (re-find #"^<[a-zA-Z]" text) (conj acc []) acc)
+                       acc (conj (pop open) (conj (peek open) part))]
+                   (if (re-find #"\}$|[^\s=]>$" text) (conj acc []) acc)))
+               [[]])
+       (remove empty?)))
 
-      (and (re-find #"(?i)text-transform\s*:\s*uppercase" combined)
-           (re-find #"(?i)letter-spacing\s*:" combined))
-      (conj {:line (or (first-line #"(?i)letter-spacing\s*:") (first-line #"(?i)text-transform\s*:\s*uppercase"))
-             :kind "eyebrow"
-             :detail "uppercase tracked eyebrow label"})
-
-      (and (re-find #"(?i):hover" combined)
-           (re-find #"(?i)scale\(" combined))
-      (conj {:line (or (first-line #"(?i)scale\(") (first-line #"(?i):hover"))
-             :kind "hover-scale"
-             :detail "hover scale"})
-
-      (and (re-find #"(?i)(?:linear|radial|conic)-gradient\(|bg-gradient" combined)
-           (re-find purple-re combined))
-      (conj {:line (or (first-line #"(?i)(?:linear|radial|conic)-gradient\(|bg-gradient")
-                       (first-line #"(?i)(?:purple|indigo|violet|fuchsia)"))
-             :kind "purple-gradient"
-             :detail "purple/indigo gradient"}))))
+(defn- block-tells
+  "Tells made of two properties of one element: a CSS rule or a tag's class list."
+  [block]
+  (let [line-of (fn [re] (some (fn [{:keys [line text]}] (when (re-find re text) line)) block))]
+    (for [[kind detail at with] [["rounded-card-grid" "rounded, shadowed card/block" shadow-re rounded-re]
+                                 ["eyebrow" "uppercase tracked eyebrow label" tracked-re uppercase-re]
+                                 ["hover-scale" "hover scale" scale-re hover-re]
+                                 ["purple-gradient" "purple/indigo gradient" gradient-re purple-re]]
+          :let [line (line-of at)]
+          :when (and line (line-of with))]
+      {:line line :kind kind :detail detail})))
 
 (defn- category [kind]
   (let [r (get (zipmap structure-order (range)) kind 99)]
@@ -204,8 +199,7 @@
                      (for [{:keys [line text]} ls
                            t (line-tells text)]
                        (assoc t :line line))
-                     (for [t (block-tells ls) :when t]
-                       t)))
+                     (mapcat block-tells (blocks ls))))
                   (runs lines)))
         rank (zipmap structure-order (range))
         sorted (sort-by (juxt #(get rank (:kind %) 99) :line :kind) raw)]
