@@ -55,6 +55,7 @@ const FILE_MENU = [
 const AGENT_MENU = [
   { id: "board", label: "Board", icon: "mods/agents-tabs/board.svg", width: 68 },
   { id: "strip", label: "Status", icon: "mods/agents-tabs/status.svg", width: 72 },
+  { id: "models", label: "Models", icon: "mods/agents-tabs/models.svg", width: 78 },
   {
     id: "extensions",
     label: "Extensions",

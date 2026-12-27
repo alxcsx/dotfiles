@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Agent models",
+  "overlay": {
+    "kind": "window",
+    "key": "agent-models",
+    "width": 460,
+    "height": 0.85
+  },
+  "palette": [
+    {
+      "title": "Agent models",
+      "command": "mod.open",
+      "args": {
+        "name": "agent-models"
+      },
+      "words": "models ranking roles stats telemetry scores"
+    }
+  ]
+}

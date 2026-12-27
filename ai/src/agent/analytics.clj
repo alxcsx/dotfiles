@@ -1,7 +1,9 @@
 (ns agent.analytics
   "Analyze agent delegation history, gate friction, quota burn, and choke points."
   (:require [agent.analytics.milestones :as milestones]
+            [agent.analytics.ranking :as ranking]
             [agent.analytics.render :as render]
+            [agent.disabled :as disabled]
             [agent.proc :as proc]
             [agent.quota :as quota]
             [agent.state :as state]
@@ -12,7 +14,7 @@
             [clojure.string :as str]
             [flatland.ordered.map :as ordered]))
 
-(declare analyze load-events sync-remote parse-float cli-error record-event most-common
+(declare analyze rank load-events sync-remote parse-float cli-error record-event most-common
          summarize-models summarize-gates summarize-verifies attributed-burn build-suggestions)
 
 ;; ---------------------------------------------------------------------------
@@ -23,11 +25,12 @@
         ;; so the parser takes them literally; keep missing distinct from empty.
         args (mapcat (fn [[flag value]]
                        (case flag
-                         ("--json" "--summary" "--milestones") [flag]
+                         ("--json" "--summary" "--milestones" "--ranking") [flag]
                          ("--sync" "--days") [flag (if (some? value) (str "v" value) "missing")]
                          nil))
                      (partition-all 2 1 argv))
         opts (cli/parse-opts args {:coerce {:json :boolean :summary :boolean :milestones :boolean
+                                            :ranking :boolean
                                             :sync [:string] :days [:string]}})
         sync (first (:sync opts))
         days (first (:days opts))
@@ -41,9 +44,12 @@
       :else
       (let [days (when (some? days) (parse-float (subs days 1)))
             events (load-events env days)
-            report (if (:milestones opts) (milestones/analyze events) (analyze env events days))]
+            report (cond
+                     (:milestones opts) (milestones/analyze events)
+                     (:ranking opts) (rank env events days)
+                     :else (analyze env events days))]
         (cond
-          (:json opts) (println (state/json-pretty report))
+          (or (:json opts) (:ranking opts)) (println (state/json-pretty report))
           (:milestones opts) (milestones/render report)
           (:summary opts) (render/render-summary report)
           :else (render/render-text report))
@@ -151,6 +157,14 @@
       "gate" gate-summary
       "verify" verify-summary
       "suggestions" (build-suggestions models gate-summary)))))
+
+(defn rank
+  "Roles and scored models for the Herdr Models panel (`--ranking`, always JSON)."
+  [env events days]
+  (let [bin-dir (state/tool-bin-dir)
+        roles (state/parse-json! (slurp (state/join-path (state/module-dir) "agents" "roles.json")))]
+    (ranking/build roles (disabled/entries bin-dir)
+                   (get (analyze env (ranking/across-roles events) days) "models"))))
 
 ;; ---------------------------------------------------------------------------
 ;; Sync over SSH

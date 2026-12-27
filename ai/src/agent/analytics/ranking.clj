@@ -1,0 +1,70 @@
+(ns agent.analytics.ranking
+  "Roles with their models in routing order, and every model scored by its graded runs."
+  (:require [agent.disabled :as disabled]
+            [agent.quota :as quota]
+            [agent.state :as state]
+            [clojure.string :as str]))
+
+(declare score role-entry model-entry split-id)
+
+(defn across-roles
+  "Events with every run under one role, so that a model's runs add up."
+  [events]
+  (map #(if (= "start" (get % "event")) (assoc % "role" "all") %) events))
+
+(defn build
+  "roles: roles.json. off: disabled ids. models: analyze's model summaries of `across-roles` events."
+  [roles off models]
+  (let [stats (into {} (map (juxt #(get % "model") identity)) models)
+        routed (distinct (mapcat (fn [[_ role]] (concat (get role "agents") (get role "expiring"))) roles))
+        graded (for [[id summary] stats
+                     :when (and (seq (get summary "grades")) (second (split-id id)))]
+                 id)
+        entries (map #(model-entry % (get stats %) roles off) (distinct (concat routed graded)))]
+    (state/omap
+     "roles" (mapv (fn [[name role]] (role-entry name role)) roles)
+     "models" (vec (sort-by (juxt #(- (or (get % "score") -1.0)) #(- (get % "started")) #(get % "id")) entries)))))
+
+(defn- role-entry [name role]
+  (state/omap "name" name
+              "when" (get role "when" "")
+              "effort" (get role "effort")
+              "agents" (vec (get role "agents"))
+              "expiring" (vec (get role "expiring"))))
+
+(defn- model-entry [id summary roles off]
+  (let [[agent model] (split-id id)
+        grades (get summary "grades")
+        pass (get grades "pass" 0)
+        graded (reduce + 0 (vals grades))]
+    (state/omap
+     "id" id
+     "pool" (quota/quota-row agent model)
+     "disabled" (disabled/disabled? off agent model)
+     "roles" (vec (for [[name role] roles :when (some #{id} (get role "agents"))] name))
+     "score" (score pass graded)
+     "quality_pct" (get summary "quality_pct")
+     "graded" graded
+     "pass" pass
+     "partial" (get grades "partial" 0)
+     "fail" (get grades "fail" 0)
+     "started" (get summary "started" 0)
+     "reported" (get summary "reported" 0)
+     "passed" (get summary "passed" 0)
+     "checked" (get summary "checked" 0)
+     "p50_s" (get summary "p50_s"))))
+
+(defn- score
+  "Lower bound of the pass rate (Wilson, 95%): 2 of 2 must not outrank 24 of 24. Nil without grades."
+  [pass graded]
+  (when (pos? graded)
+    (let [z 1.96
+          n (double graded)
+          p (/ pass n)
+          z2 (/ (* z z) n)]
+      (/ (- (+ p (/ z2 2)) (* z (Math/sqrt (/ (+ (* p (- 1 p)) (/ z2 4)) n))))
+         (+ 1 z2)))))
+
+(defn- split-id [id]
+  (let [[agent model] (str/split id #":" 2)]
+    [agent (not-empty model)]))

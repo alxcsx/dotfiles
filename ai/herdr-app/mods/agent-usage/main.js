@@ -1,5 +1,6 @@
 // Quota left in each agent account, for the Agents sidebar. Click for every
-// window and its reset time. Data comes from `agent-quota`, which caches it.
+// window and its reset time, and to switch economy mode (e on/off, a automatic).
+// Data comes from `agent-quota`, which caches it.
 
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -23,8 +24,11 @@ export default class AgentUsage extends View {
     this.details = !!props()?.overlay;
     this.nextPoll = 0;
     this.error = "";
+    this.busy = false;
+    if (this.details) this.handle = cx.focus_handle();
     if (checking()) return;
     if (this.details) {
+      this.handle.focus();
       if (!shared(DATA)) this.load(cx);
       return;
     }
@@ -53,9 +57,45 @@ export default class AgentUsage extends View {
     });
   }
 
+  setEconomy(mode, cx) {
+    if (this.busy) return;
+    this.busy = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let failure = "";
+      try {
+        const result = await exec("agent-quota", ["economy", mode], { on: null, timeout: 15000 });
+        if (result.code !== 0) failure = result.stderr.trim() || "agent-quota economy failed";
+      } catch (error) {
+        failure = String(error);
+      }
+      this.busy = false;
+      if (failure) {
+        this.error = failure;
+        cx.notify();
+      } else {
+        this.load(cx);
+      }
+    });
+  }
+
+  handleKey(event, cx) {
+    const { control, alt, platform } = event.modifiers;
+    const economy = shared(DATA)?.economy;
+    if (control || alt || platform || !economy) return;
+    if (event.key === "e") this.setEconomy(opposite(economy), cx);
+    else if (event.key === "a") this.setEconomy("auto", cx);
+    else return;
+    cx.stop_propagation();
+  }
+
   render(_cx) {
     const data = shared(DATA);
-    if (this.details) return details(data, this.error);
+    if (this.details) {
+      return details(data, this.error, this.economyControls(data))
+        .track_focus(this.handle)
+        .on_key_down((event, cx) => this.handleKey(event, cx));
+    }
     if (!checking() && !visible(layout())) return div().size_full().overflow_hidden();
     const t = theme();
     const rows = meteredRows(data?.rows ?? []);
@@ -83,6 +123,45 @@ export default class AgentUsage extends View {
       })
       .children(cells);
   }
+
+  economyControls(data) {
+    const t = theme();
+    if (!data) return div();
+    const on = data.economy === "on";
+    const forced = data.why === "forced";
+    return h_flex()
+      .flex_none()
+      .gap(4)
+      .items_center()
+      .text_size(11)
+      .child(div().text_color(t.dim).child("Economy"))
+      .child(chip("economy-toggle", this.busy ? "…" : on ? "On" : "Off", on,
+        `Turn economy mode ${opposite(data.economy)} (e)`,
+        (_event, cx) => this.setEconomy(opposite(data.economy), cx)))
+      .child(chip("economy-auto", "Auto", !forced,
+        forced ? "Let quota decide (a)" : data.why,
+        (_event, cx) => this.setEconomy("auto", cx)));
+  }
+}
+
+const opposite = (economy) => economy === "on" ? "off" : "on";
+
+function chip(id, text, active, tip, action) {
+  const t = theme();
+  return h_flex()
+    .id(id)
+    .h(20)
+    .px(7)
+    .items_center()
+    .border_1()
+    .border_color(active ? t.solid : t.border)
+    .bg(active ? t.solid : t.raised)
+    .text_color(active ? t.solid_foreground : t.foreground)
+    .cursor_pointer()
+    .hover((s) => s.opacity(0.85))
+    .tooltip(tip)
+    .on_click(action)
+    .child(text);
 }
 
 const isInactive = (row) => row.state === "disabled" || row.state === "unknown";
@@ -119,7 +198,7 @@ function cell(row) {
     .child(h_flex().h(4).child(meter(percent, stateColor(row, t), t)));
 }
 
-function details(data, error) {
+function details(data, error, controls) {
   const t = theme();
   return v_flex()
     .id("agent-usage-details")
@@ -131,9 +210,11 @@ function details(data, error) {
     .text_size(12)
     .child(h_flex()
       .flex_none()
-      .h(18)
+      .h(20)
+      .items_center()
       .child(div().flex_1().font_semibold().text_color(t.foreground).child("Usage"))
-      .child(div().text_size(11).text_color(t.dim).child(`Economy: ${data?.economy ?? "unknown"}`)))
+      .child(controls))
+    .when(Boolean(data && error), (el) => el.child(div().flex_none().text_color(t.blocked).child(error)))
     .when(!data, (el) => el.child(div().text_color(t.dim).child(error || "Loading usage…")))
     .children(detailRows(data?.rows ?? []).map((row) => v_flex()
       .flex_none()
@@ -165,7 +246,7 @@ function details(data, error) {
 
 function detailsHeight(data) {
   const rows = detailRows(data.rows).reduce((sum, row) => sum + 28 + 18 * (row.windows?.length ?? 0), 0);
-  return Math.min(620, 44 + rows);
+  return Math.min(620, 46 + rows);
 }
 
 // One neutral hue; color appears only when an account needs attention.

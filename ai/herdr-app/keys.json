@@ -5,6 +5,7 @@
   },
   "layout:agents": {
     "ctrl-shift-g": "layout.toggle:board",
-    "ctrl-shift-j": "layout.toggle:strip"
+    "ctrl-shift-j": "layout.toggle:strip",
+    "ctrl-shift-m": "layout.toggle:models"
   }
 }

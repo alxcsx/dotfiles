@@ -443,6 +443,22 @@
                       "docked": true
                     }
                   }
+                },
+                {
+                  "id": "models",
+                  "type": "block",
+                  "hidden": true,
+                  "size": {
+                    "px": 400
+                  },
+                  "min": 340,
+                  "max": 900,
+                  "content": {
+                    "mod": "agent-models",
+                    "props": {
+                      "docked": true
+                    }
+                  }
                 }
               ],
               "divider": {
