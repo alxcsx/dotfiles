@@ -12,7 +12,7 @@
              [dot.systemd :as systemd]]})
 
 (declare git-identity-step migrate-gitconfig-step omnisharp-step npm-typescript-step
-         link-current-elixir-step retire-elixir-hook-step linux-elixir-runner-steps
+         link-current-elixir-step linux-elixir-runner-steps
          macos-podman-step current-elixir-path)
 
 (install
@@ -35,7 +35,6 @@
   (mise "elixir")
   (mise "elixir-ls")
   (link-current-elixir-step)
-  (retire-elixir-hook-step)
   (on :linux (linux-elixir-runner-steps))
   (mise "rust")
   (mise "just")
@@ -123,14 +122,6 @@
     (let [target (system/command-output ["mise" "where" "elixir"] str/trim-newline)]
       (when (and (seq target) (fs/directory? target))
         (run-now! (link target :to (current-elixir-path)))))))
-
-(defn- retire-elixir-hook-step []
-  (let [dest (fs/absolutize (config "elixir_ls" "setup.sh"))
-        source (fs/normalize (fs/absolutize (here "elixir_ls" "setup.sh")))]
-    (step (str "Remove link " dest)
-      :when (and (fs/sym-link? dest)
-                 (= source (fs/normalize (fs/path (fs/parent dest) (fs/read-link dest)))))
-      (sh "rm" "--" (str dest)))))
 
 (defn- linux-elixir-runner-steps []
   (let [target (str (current-elixir-path))

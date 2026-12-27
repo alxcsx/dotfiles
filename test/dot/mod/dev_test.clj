@@ -207,27 +207,6 @@
             (is (= relative (fs/read-link dest)))))
         (is (= #{[["mise" "where" "elixir"] :string]} (set @probes)))))))
 
-(deftest retires-only-the-installer-owned-elixir-hook
-  (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "dev")
-          dest (fs/path (:config (:dirs ctx)) "elixir_ls" "setup.sh")
-          old-source (fs/path (:module-dir ctx) "elixir_ls" "setup.sh")
-          other-source (fs/path root "other-setup.sh")
-          steps [(find-step ((:install dev-manifest) ctx) (str "Remove link " dest))]]
-      (fs/create-dirs (fs/parent dest))
-      (fs/create-sym-link dest old-source)
-      (is (zero? (:exit (dry-run! ctx steps))))
-      (is (= old-source (fs/read-link dest)))
-      (is (zero? (:exit (run-local! ctx steps))))
-      (is (not (fs/sym-link? dest)))
-      (fs/create-sym-link dest other-source)
-      (is (zero? (:exit (run-local! ctx steps))))
-      (is (= other-source (fs/read-link dest)))
-      (fs/delete dest)
-      (spit (str dest) "user script")
-      (is (zero? (:exit (run-local! ctx steps))))
-      (is (= "user script" (slurp (str dest)))))))
-
 (deftest local-ai-preset-and-model-prompts-run-in-order
   (doseq [[vram expected] [[nil "cpu"] ["6999 MiB\n" "cpu"] ["7000 MiB\n" "gpu-8gb"]
                            ["13999 MiB\n" "gpu-8gb"] ["14000 MiB\n" "gpu-16gb"]]]
