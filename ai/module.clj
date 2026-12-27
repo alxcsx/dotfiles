@@ -108,6 +108,10 @@
                       "omp/extensions/agent-gate.ts=extensions/agent-gate.ts"
                       "omp/extensions/agent-context.ts=extensions/agent-context.ts")
      (link agents-md :to (fs/path omp-home "AGENTS.md") :desc "Link agent rules for omp")
+     ;; On a new account omp asks whether to import Claude's config, which blocks every `ask` child.
+     (step "Skip omp's import of Claude config"
+       :unless (fs/exists? (fs/path omp-home "foreign-config-reviewed"))
+       (spit (str (fs/path omp-home "foreign-config-reviewed")) (str (java.time.Instant/now) "\n")))
      (mkdir (home ".gemini" "config"))
      (link agents-md :to (home ".gemini" "GEMINI.md") :desc "Link agent rules for agy")
      (merge-json-step "Merge Antigravity permission gate hook"
