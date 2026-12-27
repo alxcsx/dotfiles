@@ -27,7 +27,7 @@
            [java.security SecureRandom]
            [java.util HexFormat]))
 
-(declare failure* watch-child
+(declare options-after-role failure* watch-child
          drop-packet! respawn-failed! todo-progress print-disabled run-cli context require-cli-args dispatch-cli system-env
          reported-marker move-replace! close-later save-handoff-report refresh-quota
          latest-progress active-run reap-terminals unique-terminal record-gone! reap-idle!
@@ -107,7 +107,7 @@
 
 (defn run-cli [argv ctx]
   (loop [argv (vec argv)
-         {:keys [effort sudo keep sandbox review-of kit] :as opts}
+         opts
          {:effort "" :sudo "" :keep false :sandbox "" :review-of "" :kit ""}]
     (require-cli-args argv 1)
     (let [flag (first argv)
@@ -120,8 +120,26 @@
               (recur args (assoc opts option value))
               (recur (subvec args 1) (assoc opts option (first args)))))
           (dispatch-cli ctx flag args))
-        (do (require-cli-args args 1)
-            (spawn/spawn ctx flag args effort sudo keep sandbox review-of kit))))))
+        (let [[args {:keys [effort sudo keep sandbox review-of kit]}] (options-after-role args opts)]
+          (require-cli-args args 1)
+          (spawn/spawn ctx flag args effort sudo keep sandbox review-of kit))))))
+
+(defn- options-after-role
+  "[task args, opts] of the arguments after the role: options are also taken there,
+  before the task and on both sides of --spec, and never become the task's text."
+  [args opts]
+  (loop [args (vec args) opts opts spec nil]
+    (let [[flag value] args
+          [option minimum fixed] (get spawn-flags flag)]
+      (cond
+        (and option (zero? minimum)) (recur (subvec args 1) (assoc opts option fixed) spec)
+        option (do (require-cli-args args 2)
+                   (recur (subvec args 2) (assoc opts option value) spec))
+        (and (= "--spec" flag) (nil? spec)) (do (require-cli-args args 2)
+                                                (recur (subvec args 2) opts value))
+        (and flag (re-matches #"--[a-z][a-z-]*" flag)) (spec/die (str "unknown option after the role: " flag))
+        (and spec flag) (spec/die (str "--spec takes no task text: " flag))
+        :else [(if spec ["--spec" spec] args) opts]))))
 
 (defn context
   "Build the explicit context map used by every public function."

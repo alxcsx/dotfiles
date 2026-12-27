@@ -33,7 +33,10 @@
     (is (= "wait" (get (quota/row "omp" [["5h" 0.0 nil]] 10000) "route")))
     (is (= "low" (get (quota/row "omp" [["5h" 0.2 nil]] 10000) "state")))
     (is (= "prefer-now" (get (quota/row "agy" [["weekly" 0.85 58000] ["5h" 0.79 22000]] 10000) "route")))
-    (doseq [[why windows] {"only a 5h window" [["5h" 0.5 19000]]
+    (is (= "prefer-now" (get (quota/row "omp" [["7d" 0.44 26000] ["monthly" 0.68 1400000]] 10000) "route"))
+        "a week ends before its month")
+    (doseq [[why windows] {"month is short" [["7d" 0.44 26000] ["monthly" 0.25 1400000]]
+                           "only a 5h window" [["5h" 0.5 19000]]
                            "little left" [["weekly" 0.25 19000]]
                            "5h window low" [["weekly" 0.85 19000] ["5h" 0.1 12000]]
                            "far from reset" [["weekly" 0.85 100000]]}]

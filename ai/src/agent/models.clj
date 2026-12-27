@@ -33,6 +33,12 @@
 
     :else model))
 
+(defn economy-effort
+  "The effort that saves quota: low, or the model's own default when it is weak below it."
+  [agent model]
+  (or (when (= agent "agy") (nth (get agy-models model) 2 nil))
+      "low"))
+
 (defn catalog
   "opencode's cached copy of https://models.dev/api.json, or nil."
   [env]

@@ -65,7 +65,7 @@
         effort (if (value/present effort)
                  effort
                  (if (or forced (= "low" (get rows (quota/quota-row agent model))))
-                   "low"
+                   (models/economy-effort agent model)
                    (get role-cfg "effort" "")))
         sudo (if (and spec (not (value/present sudo)))
                (or (value/present (get spec "sudo_reason"))
@@ -118,15 +118,16 @@
 
 (defn pick
   "Resolve a role or agent[:model] to [role agent model]. The free copy of a paid
-  model goes first; models that failed lately are skipped. Pools in `expiring` reset
-  soon with quota to spare: they go before all, starting with the role's stronger
-  `expiring` models. A role's `kits` map adds candidates per kit, after `expiring`
-  and before its `agents`."
+  model goes first; models that failed lately are skipped, with their whole pool when
+  it was out of quota. Pools in `expiring` reset soon with quota to spare: they go
+  before all, starting with the role's stronger `expiring` models. A role's `kits`
+  map adds candidates per kit, after `expiring` and before its `agents`."
   [ctx target rows & [expiring kits]]
   (let [roles (spec/roles-data ctx)
         off (disabled/entries (:bin-dir ctx))
         cooling (cooldown/active ctx)
-        cooling? (fn [agent model] (contains? cooling (str agent ":" model)))
+        cooling-entry (partial cooldown/entry-for cooling)
+        cooling? (comp some? cooling-entry)
         ready? (fn [[agent model]]
                  (and (some? ((:which-fn ctx) agent))
                       (not (disabled/disabled? off agent model))
@@ -184,7 +185,7 @@
         (if (and twin (ready? twin))
           (into ["opencode"] twin)
           (do
-            (when-let [entry (get cooling (str agent ":" model))]
+            (when-let [entry (cooling-entry agent model)]
               (spec/die (str "cooling down after an error: " (cooldown/describe entry)
                              "; use a role to pick another, or ask --enable " (get entry "id"))))
             (when (models/unknown? ctx agent model)

@@ -1,6 +1,7 @@
 (ns agent.cooldown
   "Models to skip for a while after a model error, and what kind of error it was."
-  (:require [agent.state :as state]
+  (:require [agent.quota :as quota]
+            [agent.state :as state]
             [agent.text :as text]
             [agent.value :as value]
             [babashka.fs :as fs]
@@ -63,6 +64,20 @@
                    :let [{:strs [id until] :as entry} (state/read-json path)]
                    :when (and (string? id) (number? until) (> until now))]
                [id entry]))))
+
+(defn entry-for
+  "The entry of `cooling` (see `active`) that rules out agent:model: its own, or the
+  quota error of another model of its pool."
+  [cooling agent model]
+  (let [pool (quota/quota-row agent model)]
+    (or (get cooling (str agent ":" model))
+        ;; opencode's free models have no measured pool in common.
+        (when-not (= "opencode" pool)
+          (some (fn [{:strs [id kind] :as entry}]
+                  (when (and (= "quota" kind)
+                             (= pool (apply quota/quota-row (str/split id #":" 2))))
+                    entry))
+                (vals cooling))))))
 
 (defn clear! [ctx id]
   (fs/delete-if-exists (entry-path ctx id)))

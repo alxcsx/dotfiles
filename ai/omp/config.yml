@@ -56,6 +56,8 @@ retry:
     slow:
       - openai-codex/gpt-6.2-sol:auto
       - opencode-go/glm-5.3:auto
+    vision:
+      - opencode-go/subq-savant-1.5
 symbolPreset: nerd
 composer:
   shape: band

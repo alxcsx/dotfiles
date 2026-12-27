@@ -338,3 +338,21 @@
                   "open" []
                   "not_run" []}
                  (get rep "kit_result"))))))))
+
+(deftest options-are-taken-after-the-role-too
+  (let [calls (atom [])
+        run (fn [& argv]
+              (reset! calls [])
+              (ask/run-cli (vec argv) {:env {}})
+              (first @calls))]
+    (with-redefs-fn {#'spawn/spawn (fn [_ target args effort _ keep _ _ kit]
+                                     (swap! calls conj [target args effort keep kit]) 0)}
+      (fn []
+        (is (= ["implement" ["--spec" "x.json"] "high" false "ui"]
+               (run "--effort" "high" "--kit" "ui" "implement" "--spec" "x.json")
+               (run "implement" "--effort" "high" "--kit" "ui" "--spec" "x.json")
+               (run "implement" "--spec" "x.json" "--effort" "high" "--kit" "ui")))
+        (is (= ["quick" ["fix" "--keep" "in" "help"] "" true ""]
+               (run "quick" "--keep" "fix" "--keep" "in" "help")) "the task text stays as written")
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unknown option" (run "quick" "--efort" "high" "x")))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no task text" (run "quick" "--spec" "x.json" "do")))))))

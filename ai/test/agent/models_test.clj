@@ -35,7 +35,9 @@
 (deftest agy-default-effort
   (is (= "gemini-4-hydrogen-medium" (models/model-id "agy" "hydrogen" "")))
   (is (= "gemini-helium-high" (models/model-id "agy" "helium" "")) "too weak at medium")
-  (is (= "gemini-helium-low" (models/model-id "agy" "helium" "low")) "an explicit effort wins"))
+  (is (= "gemini-helium-low" (models/model-id "agy" "helium" "low")) "an explicit effort wins")
+  (is (= ["high" "low" "low"] (map #(apply models/economy-effort %)
+                                   [["agy" "helium"] ["agy" "neon"] ["claude" "sonnet"]]))))
 
 (deftest prices-models-from-the-catalog
   (let [cost (fn [input output] {"cost" {"input" input "output" output}})

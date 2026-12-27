@@ -95,7 +95,11 @@
       (is (= ["agy" "neon"] (pick "agy")))
       (is (= ["claude" "sonnet"] (pick "claude")) "a ranked model moves up too")
       (cooldown/record! ctx "agy:neon" "quota" 2000 "limit")
-      (is (= ["agy" "hydrogen"] (pick "agy"))))))
+      (is (= ["omp" "openai-codex/sol"] (pick "agy")) "a quota error skips the whole pool")
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"ask --enable agy:neon"
+                            (spawn/pick ctx "agy:hydrogen" rows)))
+      (cooldown/record! ctx "agy:neon" "outage" 2000 "overloaded")
+      (is (= ["agy" "hydrogen"] (pick "agy")) "an outage skips only its model"))))
 
 (deftest local-role-never-leaves-the-machine
   (fs/with-temp-dir [root {}]

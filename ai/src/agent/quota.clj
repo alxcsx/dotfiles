@@ -211,20 +211,16 @@
                             (when (get u "resets_in")
                               (str " (" (get u "resets_in") ")"))))
                      usage)
-          longest (reduce
-                   (fn [best w]
-                     (let [r (nth w 2)]
-                       ;; The 5h window refills all day; only longer ones expire unused.
-                       (if (and (not= "5h" (first w)) (number? r) (not (zero? r))
-                                (or (nil? best) (> r (nth best 2))))
-                         w
-                         best)))
-                   nil
-                   windows)
+          ;; The 5h window refills all day; only longer ones expire unused.
+          long-windows (filter (fn [[label _ reset]]
+                                 (and (not= "5h" label) (number? reset) (not (zero? reset))))
+                               windows)
           route (cond
                   (= state "out") "wait"
-                  (and longest (= state "ok") (>= (second longest) spare)
-                       (<= 0 (- (nth longest 2) now) prefer-now)) "prefer-now"
+                  ;; A week that ends soon, unless the month it draws on is short.
+                  (and (= state "ok")
+                       (every? #(>= (second %) spare) long-windows)
+                       (some #(<= 0 (- (nth % 2) now) prefer-now) long-windows)) "prefer-now"
                   :else "normal")]
       (pool-row name state route (str "used: " (str/join ", " notes)) usage))
     (pool-row name "unknown" "unknown" "no usage data; check login" [])))
