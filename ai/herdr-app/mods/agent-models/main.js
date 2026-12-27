@@ -1,7 +1,6 @@
 // Models ranked by grade, speed and token cost, and each role's models in routing
 // order. Click a section title to fold it.
 // All data comes from `agent-analytics --ranking`; this file only draws it.
-// Toggle with ctrl-shift-m. Keys: r refresh, Esc close.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -19,13 +18,11 @@ const PROVIDERS = { omp: "opencode", agy: "gemini", "agy-3p": "claude" };
 export default class AgentModels extends View {
   init(_props, cx) {
     this.docked = !!props()?.docked;
-    this.handle = cx.focus_handle();
     this.data = null;
     this.error = "";
     this.loading = false;
     this.nextPoll = 0;
     if (checking()) return;
-    if (!this.docked) this.handle.focus();
     // Loads started in init repaint late, so a cheap tick starts them.
     cx.timer.every(250, (cx) => this.poll(cx));
   }
@@ -53,15 +50,6 @@ export default class AgentModels extends View {
     });
   }
 
-  handleKey(event, cx) {
-    const { control, alt, platform } = event.modifiers;
-    if (control || alt || platform) return;
-    if (event.key === "escape") this.dismiss();
-    else if (event.key === "r") this.load(cx);
-    else return;
-    cx.stop_propagation();
-  }
-
   dismiss() {
     if (this.docked) run("layout.hide", { id: BLOCK });
     else closeOverlay(props()?.overlay);
@@ -74,9 +62,6 @@ export default class AgentModels extends View {
     const pools = new Map((shared(QUOTA)?.rows ?? []).map((row) => [row.name, row]));
     return v_flex()
       .id("agent-models")
-      .track_focus(this.handle)
-      .on_mouse_down("left", () => this.handle.focus())
-      .on_key_down((event, cx) => this.handleKey(event, cx))
       .size_full()
       .min_h(0)
       .overflow_hidden()
@@ -112,8 +97,8 @@ export default class AgentModels extends View {
       .border_b(1)
       .border_color(t.border)
       .child(div().flex_1().font_semibold().text_size(13).text_color(t.foreground).child("Models"))
-      .child(button("refresh", "↻", "Refresh (r)", (_event, cx) => this.load(cx), t))
-      .child(button("close", "×", "Close (Esc)", () => this.dismiss(), t));
+      .child(button("refresh", "↻", "Refresh", (_event, cx) => this.load(cx), t))
+      .child(button("close", "×", "Close", () => this.dismiss(), t));
   }
 }
 

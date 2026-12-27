@@ -1,5 +1,5 @@
 // Quota left in each agent account, for the Agents sidebar. Click for every
-// window and its reset time, and to switch economy mode (e on/off, a automatic).
+// window and its reset time, and to switch economy mode.
 // Data comes from `agent-quota`, which caches it.
 
 import { View, div } from "gpui-kit";
@@ -25,10 +25,8 @@ export default class AgentUsage extends View {
     this.nextPoll = 0;
     this.error = "";
     this.busy = false;
-    if (this.details) this.handle = cx.focus_handle();
     if (checking()) return;
     if (this.details) {
-      this.handle.focus();
       if (!shared(DATA)) this.load(cx);
       return;
     }
@@ -79,22 +77,10 @@ export default class AgentUsage extends View {
     });
   }
 
-  handleKey(event, cx) {
-    const { control, alt, platform } = event.modifiers;
-    const economy = shared(DATA)?.economy;
-    if (control || alt || platform || !economy) return;
-    if (event.key === "e") this.setEconomy(opposite(economy), cx);
-    else if (event.key === "a") this.setEconomy("auto", cx);
-    else return;
-    cx.stop_propagation();
-  }
-
   render(_cx) {
     const data = shared(DATA);
     if (this.details) {
-      return details(data, this.error, this.economyControls(data))
-        .track_focus(this.handle)
-        .on_key_down((event, cx) => this.handleKey(event, cx));
+      return details(data, this.error, this.economyControls(data));
     }
     if (!checking() && !visible(layout())) return div().size_full().overflow_hidden();
     const t = theme();
@@ -136,10 +122,10 @@ export default class AgentUsage extends View {
       .text_size(11)
       .child(div().text_color(t.dim).child("Economy"))
       .child(chip("economy-toggle", this.busy ? "…" : on ? "On" : "Off", on,
-        `Turn economy mode ${opposite(data.economy)} (e)`,
+        `Turn economy mode ${opposite(data.economy)}`,
         (_event, cx) => this.setEconomy(opposite(data.economy), cx)))
       .child(chip("economy-auto", "Auto", !forced,
-        forced ? "Let quota decide (a)" : data.why,
+        forced ? "Let quota decide" : data.why,
         (_event, cx) => this.setEconomy("auto", cx)));
   }
 }

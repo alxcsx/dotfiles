@@ -1,11 +1,10 @@
 // Board for the agent system: what needs you, what this project offers, delegations.
 // All data comes from `agent-board`; this file only draws it. Rows open in Emacs.
-// Toggle with ctrl-shift-a. Keys: / filter, up/down or j/k move, Enter open,
-// e Emacs, r refresh, Esc back.
+// Esc clears the filter, then closes the board. Enter in the filter opens the first match.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Input, InputState, ScrollHandle } from "gpui-base";
-import { agents, exec, run, notify, checking, props, openOverlay, closeOverlay, setBadge, shared, setShared, theme, window, layout, focused, spaces } from "herdr";
+import { v_flex, h_flex, Input, InputState } from "gpui-base";
+import { agents, exec, run, checking, props, openOverlay, closeOverlay, shared, setShared, theme, window, layout, focused, spaces } from "herdr";
 
 const EMPTY = { tasks: [], waiting: [], permissions: [], runs: [] };
 const HANDOFFS_SHOWN = 4;
@@ -52,15 +51,11 @@ export default class AgentBoard extends View {
     this.projectSpace = null;
     this.expanded = {};
     this.items = [];
-    this.nodes = [];
-    this.selected = null;
     this.hot = null;
-    this.scroll = ScrollHandle.new();
     this.initFilter();
     this.loadError = "";
     this.commandError = "";
     this.loading = false;
-    this.seen = null;
     this.lastAgentsSig = null;
     if (checking()) return;
     // Loads started while rendering repaint late, so a cheap tick starts them.
@@ -77,10 +72,9 @@ export default class AgentBoard extends View {
   initFilter() {
     this.filter = "";
     this.typing = false;
-    this.input = InputState.new({ placeholder: "Filter  /" });
+    this.input = InputState.new({ placeholder: "Filter" });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value().trim().toLowerCase();
-      this.selected = null;
       cx.notify();
     });
     this.input.on("focus", () => { this.typing = true; });
@@ -129,7 +123,6 @@ export default class AgentBoard extends View {
         if (result.code !== 0) throw new Error(result.stderr || "agent-board failed");
         this.data = JSON.parse(result.stdout);
         this.loadError = "";
-        if (!this.docked) this.announce();
       } catch (error) {
         this.loadError = String(error);
       }
@@ -192,19 +185,6 @@ export default class AgentBoard extends View {
       this.detailLoading = false;
       detailCx.notify();
     });
-  }
-
-  // Herdr already announces blocked agents; permission requests are ours.
-  announce() {
-    const ids = this.data.permissions.map((p) => p.id);
-    // In the agents layout the strip sends these, even with the board closed.
-    if (this.seen && shared("layout") !== "agents") {
-      for (const p of this.data.permissions.filter((p) => !this.seen.includes(p.id)))
-        notify({ title: `Permission: ${p.tag}`, body: clip(p.detail, 120), level: "warning" });
-    }
-    this.seen = ids;
-    const count = ids.length + this.data.waiting.length;
-    setBadge(count ? String(count) : null);
   }
 
   // At its line, in the running Emacs: -r reuses a frame, or creates one for a bare daemon.
@@ -325,13 +305,12 @@ export default class AgentBoard extends View {
   }
 
   // One line: a lead mark, a title, a dim detail, and actions that replace the
-  // trailing text while the row is hovered or selected.
+  // trailing text while the row is hovered.
   row(item, { lead, title, detail, trailing, trailingColor, tooltip, actions = [], pinned = [] }) {
     const t = theme();
     this.items.push(item);
-    const selected = this.selected === item.id;
-    const active = selected || this.hot === item.id;
-    item.node = h_flex()
+    const active = this.hot === item.id;
+    return h_flex()
       .id(item.id)
       .flex_none()
       .h(SIZES.rowHeight)
@@ -339,8 +318,7 @@ export default class AgentBoard extends View {
       .gap(SIZES.cardGap)
       .items_center()
       .cursor_pointer()
-      .when(selected, (el) => el.bg(t.selected))
-      .hover((s) => s.bg(selected ? t.selected : t.hover))
+      .hover((s) => s.bg(t.hover))
       .accessibility_label(title)
       .tooltip(tooltip || title)
       .on_hover((hovered, cx) => {
@@ -350,7 +328,6 @@ export default class AgentBoard extends View {
       })
       .on_mouse_down("left", (e, cx) => this.focusControl(e, cx))
       .on_click((_e, cx) => {
-        this.selected = item.id;
         item.open(cx);
         cx.notify();
       })
@@ -376,7 +353,6 @@ export default class AgentBoard extends View {
         .child(trailing)))
       .children(active ? actions : [])
       .children(pinned);
-    return item.node;
   }
 
   chip(text) {
@@ -455,7 +431,6 @@ export default class AgentBoard extends View {
         svg(`${ICONS}/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim)));
   }
 
-  // Flat nodes, because the scroll handle only reveals direct children of the body.
   section(nodes, options, draw) {
     const key = `agent-board.fold.${options.title}`;
     const folded = Boolean(options.foldable) && !this.filter && shared(key) === true;
@@ -549,7 +524,7 @@ export default class AgentBoard extends View {
     const items = [...commands].sort((a, b) => rank(a) - rank(b));
     return this.limited("commands", items, COMMANDS_SHOWN, (item) => {
       const edit = (cx) => this.openInEmacs(item.file, item.line, cx);
-      return this.row({ id: `command-${item.id}`, open: () => runCommand(project, item), edit }, {
+      return this.row({ id: `command-${item.id}`, open: () => runCommand(project, item) }, {
         lead: this.chip(item.source),
         title: item.args ? `${item.name} …` : item.name,
         detail: item.about || " ",
@@ -860,52 +835,24 @@ export default class AgentBoard extends View {
         : this.filter ? "Nothing matches the filter." : "Nothing pending here.";
       nodes.push(div().p(SIZES.cardPadding).text_color(t.dim).child(message));
     }
-    this.nodes = nodes;
     return v_flex()
       .id("agent-board-body")
       .flex_1()
       .min_h(0)
       .overflow_y_scrollbar()
-      .track_scroll(this.scroll)
       .children(nodes);
-  }
-
-  move(step) {
-    if (!this.items.length) return;
-    const from = this.items.findIndex((item) => item.id === this.selected);
-    const last = this.items.length - 1;
-    const to = from < 0 ? (step > 0 ? 0 : last) : Math.max(0, Math.min(last, from + step));
-    this.selected = this.items[to].id;
-    const at = this.nodes.indexOf(this.items[to].node);
-    if (at >= 0) this.scroll.scroll_to_item(at);
   }
 
   clearFilter() {
     this.input.set_value("");
     this.filter = "";
-    this.selected = null;
   }
 
-  // While typing, only the keys that leave the field are the board's.
-  handleBoardKey(e, cx) {
-    const { key } = e;
-    const item = this.items.find((candidate) => candidate.id === this.selected);
-    if (e.modifiers.control || e.modifiers.alt || e.modifiers.platform) return;
-    if (this.typing) {
-      if (key === "escape") this.clearFilter();
-      else if (key === "down") this.move(1);
-      else return;
-      this.handle.focus();
-    } else if (key === "escape") {
-      if (this.filter) this.clearFilter();
-      else this.dismiss();
-    } else if (key === "/") this.input.focus();
-    else if (key === "down" || key === "j") this.move(1);
-    else if (key === "up" || key === "k") this.move(-1);
-    else if (key === "enter" && item) item.open(cx);
-    else if (key === "e" && item) (item.edit ?? item.open)(cx);
-    else if (key === "r") this.refresh(cx);
-    else return;
+  handleKey(event, cx) {
+    if (event.key !== "escape") return;
+    if (this.filter) this.clearFilter();
+    else if (this.typing) this.handle.focus();
+    else this.dismiss();
     cx.stop_propagation();
     cx.notify();
   }
@@ -920,7 +867,7 @@ export default class AgentBoard extends View {
       .id("agent-board")
       .track_focus(this.handle)
       .when(this.docked, (el) => el.on_mouse_down("left", () => this.handle.focus()))
-      .on_key_down((e, keyCx) => this.handleBoardKey(e, keyCx))
+      .on_key_down((e, keyCx) => this.handleKey(e, keyCx))
       .size_full()
       .min_h(0)
       .overflow_hidden()

@@ -1,6 +1,5 @@
 // Skills, plugins, extensions and MCP servers of every harness, with switches.
 // All data and changes go through `agent-ext`; this file only draws.
-// Toggle with ctrl-shift-e. Keys: r refresh, Esc close.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -32,8 +31,6 @@ const CLIP = {
 
 export default class AgentExt extends View {
   init(_props, cx) {
-    this.handle = cx.focus_handle();
-    this.handle.focus();
     this.items = null;
     this.harness = "all";
     this.busy = "";
@@ -183,13 +180,6 @@ export default class AgentExt extends View {
     );
   }
 
-  handleKey(event, cx) {
-    if (event.key === "escape") closeOverlay(props()?.overlay);
-    else if (event.key === "r") this.refresh(cx);
-    else return;
-    cx.stop_propagation();
-  }
-
   header(total, t) {
     const title = div()
       .flex_1()
@@ -276,8 +266,6 @@ export default class AgentExt extends View {
 
     return v_flex()
       .id("agent-ext")
-      .track_focus(this.handle)
-      .on_key_down((event, context) => this.handleKey(event, context))
       .size_full()
       .min_h(0)
       .overflow_hidden()

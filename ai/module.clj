@@ -99,8 +99,6 @@
      (apply link/link-files (here "herdr-app") herdr-app-dir herdr-app-files)
      (merge-json-step "Merge Herdr app settings"
                       "herdr-app/settings.json" (fs/path herdr-app-dir "settings.json"))
-     (merge-json-step "Merge Herdr app keybindings"
-                      "herdr-app/keys.json" (fs/path herdr-app-dir "keys.json"))
      (link/link-files (here) omp-home
                       "mcp.json"
                       "omp/config.yml=config.yml"
@@ -259,11 +257,8 @@
 (def ^:private herdr-app-files
   ["mods/agents-tabs/mod.json"
    "mods/agents-tabs/main.js"
-   "mods/agents-tabs/foot-left.svg"
-   "mods/agents-tabs/foot-right.svg"
    "mods/agents-tabs/preview.svg"
    "mods/agents-tabs/board.svg"
-   "mods/agents-tabs/status.svg"
    "mods/agents-tabs/models.svg"
    "mods/agents-tabs/extensions.svg"
    "mods/agent-ext/mod.json"
@@ -272,8 +267,6 @@
    "mods/agent-board/main.js"
    "mods/agent-models/mod.json"
    "mods/agent-models/main.js"
-   "mods/agents-strip/mod.json"
-   "mods/agents-strip/main.js"
    "mods/machine-stats/mod.json"
    "mods/machine-stats/main.js"
    "mods/agent-usage/mod.json"

@@ -1,8 +1,11 @@
+// Tab row of the agents layout. It is always on screen, so it also announces
+// permission requests, even with the board closed.
+
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import {
   spaces, panes, checking, run, openOverlay, theme, window, shared, setShared,
-  layout, settings, layoutOptions,
+  layout, settings, layoutOptions, exec, notify,
 } from "herdr";
 
 const TAB_HEIGHT = 35;
@@ -42,6 +45,7 @@ const MENU_SEPARATOR_MARGIN = 3;
 const MENU_SEPARATOR_WIDTH = 1;
 const MENU_SEPARATOR_HEIGHT = 16;
 const MENU_SEPARATOR = 2 * MENU_SEPARATOR_MARGIN + MENU_SEPARATOR_WIDTH;
+const PERMISSION_POLL_MS = 10000;
 const PANEL_SYNC_TIMEOUT_MS = 1000;
 const SWIPE_PAUSE_MS = 250;
 const FIRST_SWIPE_STEP_PX = 20;
@@ -54,7 +58,6 @@ const FILE_MENU = [
 ];
 const AGENT_MENU = [
   { id: "board", label: "Board", icon: "mods/agents-tabs/board.svg", width: 68 },
-  { id: "strip", label: "Status", icon: "mods/agents-tabs/status.svg", width: 72 },
   { id: "models", label: "Models", icon: "mods/agents-tabs/models.svg", width: 78 },
   {
     id: "extensions",
@@ -66,10 +69,36 @@ const AGENT_MENU = [
 ];
 
 export default class Tabs extends View {
-  init() {
+  init(_props, cx) {
     this.pressed = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
+    this.announced = [];
+    this.polling = false;
+    if (!checking()) cx.timer.every(PERMISSION_POLL_MS, (cx) => this.pollPermissions(cx));
+  }
+
+  pollPermissions(cx) {
+    if (this.polling) return;
+    this.polling = true;
+    cx.spawn(async () => {
+      try {
+        const result = await exec("agent-board", ["--json"], { on: null, timeout: 90000 });
+        if (result.code !== 0) throw new Error(result.stderr.trim() || "agent-board failed");
+        this.announce(JSON.parse(result.stdout).permissions);
+      } catch (error) {
+        console.log(String(error));
+      }
+      this.polling = false;
+    });
+  }
+
+  announce(permissions) {
+    for (const { id, tag, detail } of permissions) {
+      if (this.announced.includes(id)) continue;
+      notify({ title: `Permission: ${tag}`, body: detail.slice(0, 120), level: "warning" });
+    }
+    this.announced = permissions.map(({ id }) => id);
   }
 
   savePanel(space, value) {

@@ -342,18 +342,6 @@
                   "resizable": false,
                   "children": [
                     {
-                      "id": "strip",
-                      "type": "block",
-                      "size": {
-                        "px": 184
-                      },
-                      "min": 184,
-                      "max": 184,
-                      "content": {
-                        "mod": "agents-strip"
-                      }
-                    },
-                    {
                       "id": "main",
                       "type": "block",
                       "background": "border",

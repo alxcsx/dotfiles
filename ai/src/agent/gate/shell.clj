@@ -98,7 +98,7 @@
           (deny "Use ask: --to <child>, --reply, --done <child>. Direct terminal control is blocked.")
           (re-find git-hook-bypass-re stripped) (deny "Agents do not skip or redirect git hooks.")
           (re-find ext-toggle-re stripped)
-          (deny "Only the person toggles skills, plugins and MCP servers (Herdr: ctrl-shift-e)."))))))
+          (deny "Only the person toggles skills, plugins and MCP servers (Herdr: Extensions)."))))))
 
 (defn worker-boundary [env cmd]
   (cond
