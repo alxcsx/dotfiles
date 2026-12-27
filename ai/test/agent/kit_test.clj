@@ -473,6 +473,29 @@
                    "tells:eyebrow:styles/site.css:6"}
                  (set (map :id (:open r2))))))))))
 
+(deftest check-tells-covers-phoenix-views
+  (fs/with-temp-dir [root {}]
+    (let [card [{:line 1 :text "<div class=\"rounded-xl shadow-lg\">"}]
+          open-files (fn [files]
+                       (->> (checks/run-checks (test-ctx root) ["tells"]
+                                               {:root (str root) :changed files
+                                                :added (zipmap files (repeat card)) :report ""})
+                            :open
+                            (map #(nth (str/split (:id %) #":") 2))
+                            set))
+          views ["lib/shop_web/controllers/page_html/home.html.heex"
+                 "lib/shop_web/templates/page/index.html.eex"
+                 "lib/shop_web/components/core_components.ex"
+                 "lib/shop_web/live/cart/index.ex"
+                 "lib/shop_web/controllers/page_html.ex"
+                 "apps/shop_web/lib/shop_web/cart_live.ex"]]
+      (is (= (set views) (open-files views)))
+      (is (empty? (open-files ["lib/shop/cart.ex"
+                               "lib/shop/components/part.ex"
+                               "lib/shop_web/router.ex"
+                               "lib/shop_web/controllers/page_controller.ex"
+                               "test/shop_web/live/cart_live_test.exs"]))))))
+
 (deftest design-draw-never-repeats-recent-values
   (let [first-values (into {} (for [[axis [choice & _]] design/axes] [(name axis) choice]))
         blocked (vec (repeat 6 {"values" first-values}))

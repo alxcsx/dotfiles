@@ -6,10 +6,14 @@
             [clojure.string :as str]))
 
 (def ui-exts
-  #{"html" "htm" "css" "scss" "sass" "less" "vue" "svelte" "jsx" "tsx" "astro"})
+  #{"html" "htm" "css" "scss" "sass" "less" "vue" "svelte" "jsx" "tsx" "astro" "heex" "leex"})
 
 (def ui-dirs
   #{"components" "pages" "views" "styles" "css" "scss" "ui" "layouts" "templates" "public" "static"})
+
+(def ^:private phoenix-view-re
+  "Phoenix files that hold markup: HTML EEx templates, and web-layer modules that embed ~H."
+  #"\.html\.eex$|(?:^|/)\w+_web/(?:.*/)?(?:(?:live|components)/.*|\w+_(?:html|live|component))\.ex$")
 
 (defn ui-file?
   "True when `rel` is a UI source file (and not a test file)."
@@ -19,6 +23,7 @@
     (and (not (support/test-file? rel))
          (not (re-find #"(?:^|/)(?:node_modules|vendor)/|\.min\.[a-z]+$" rel))
          (or (contains? ui-exts ext)
+             (boolean (re-find phoenix-view-re rel))
              (and (contains? #{"js" "mjs" "cjs" "ts"} ext)
                   (some ui-dirs (str/split rel #"/")))
              (= "svg" ext)))))
