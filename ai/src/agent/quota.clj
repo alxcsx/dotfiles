@@ -225,6 +225,15 @@
       (pool-row name state route (str "used: " (str/join ", " notes)) usage))
     (pool-row name "unknown" "unknown" "no usage data; check login" [])))
 
+(defn llamacpp-note
+  "Names the models whose last load failed; the router lists them as if they worked."
+  [body]
+  (let [failed (keep #(when (get-in % ["status" "failed"]) (get % "id"))
+                     (get (state/parse-json body) "data"))]
+    (if (seq failed)
+      (str "cannot load " (str/join ", " failed) " (see agent-doctor); other models ready")
+      "llama.cpp models ready")))
+
 (defn llamacpp []
   (try
     (let [{:keys [status body]}
@@ -233,7 +242,7 @@
                      :as :stream :decompress-body false})]
       (with-open [_ body]
         (if (< status 400)
-          ["ok" "local" "llama.cpp models ready"]
+          ["ok" "local" (llamacpp-note (slurp body))]
           ["out" "local" "daemon not responding"])))
     (catch Exception _
       ["out" "local" "daemon not responding"])))

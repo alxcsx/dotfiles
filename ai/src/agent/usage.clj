@@ -10,7 +10,8 @@
 (def kinds "`input` leaves out what came from the cache." ["input" "output" "cache_read" "cache_write"])
 
 (def ^:private work-count-keys
-  ["requests" "calls" "failed" "repeated" "result_chars" "permission_waits"])
+  ["requests" "calls" "failed" "repeated" "result_chars" "permission_waits"
+   "context_first" "context_peak"])
 (def ^:private max-work-count 1000000000000)
 (def ^:private max-work-models 200)
 (def ^:private max-model-id 200)

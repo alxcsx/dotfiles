@@ -61,6 +61,11 @@
     ],
     "checks": ["compile", "format"]
   },
+  "clojure": {
+    "brief": "You are non-interactive.\nWrite plain Clojure or Babashka: small functions, `declare` instead of reordering, no speculative options.\nChecks that will run when you stop: compile (clj-kondo), format (cljfmt check).\nRun `cljfmt fix <changed files>` and `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
+    "skills": [],
+    "checks": ["compile", "format"]
+  },
   "research": {
     "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nGround every factual claim in verifiable primary sources and report exact citations without using API keys.\nChecks that will run when you stop: refs (file:line citations), cites (DOIs, arXiv ids, and URLs resolve).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
     "skills": [

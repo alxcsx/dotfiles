@@ -108,7 +108,7 @@
                :now-fn (constantly 1000)
                :which-fn (fn [cmd] (str "/bin/" cmd))}
           big-spec {"goal" "g" "files" ["a" "b"]}
-          route (fn [target] (first (#'spawn/route-task ctx target [] big-spec {"local" {} "free" {}})))
+          route (fn [target] (first (#'spawn/route-task ctx target [] big-spec {"local" {} "quick" {}})))
           argv (fn [model] (#'spawn/child-argv ctx "omp" model "" "task" {} "off" "" {} []))]
       (write-text! (fs/path root "agents" "roles.json")
                    (json/generate-string {"local" {"agents" ["opencode:opencode/x-free" "omp:opencode-go/flash"
@@ -121,7 +121,7 @@
                                              (json/generate-string {"read" {"agents" ["omp:opencode-go/flash"]}}))
                                 (spawn/pick ctx "read" {"opencode-go" "ok" "omp" "ok"})))
           "read is as private as local")
-      (is (= ["local" "implement"] (map route ["local" "free"])) "a big spec upgrades free, not local")
+      (is (= ["local" "implement"] (map route ["local" "quick"])) "a big spec upgrades quick, not local")
       (is (some #{"--offline"} (argv "local-code")))
       (is (some #(str/ends-with? % "omp/local.yml") (argv "llamacpp/local-code")))
       (is (not-any? #{"--offline"} (argv "opencode-go/flash"))))))
@@ -175,6 +175,12 @@
     (is (= (disj (set (:enabledProviders config)) "llamacpp") (set (:disabledProviders overlay))))
     (is (= (set (keys (:modelRoles config))) (set (keys (:modelRoles overlay)))))
     (is (every? #(str/starts-with? % "llamacpp/") (vals (:modelRoles overlay))))))
+
+(deftest role-trims-context-and-tools
+  (let [argv (#'spawn/apply-role-profile {} ["omp" "task"] {"context" false "tools" ["read" "grep"] "rules" "Data only."})]
+    (is (= #{"--no-context-files" "--tools=read,grep" "--append-system-prompt=Data only."}
+           (set (butlast (rest argv)))))
+    (is (= ["omp" "task"] (#'spawn/apply-role-profile {} ["omp" "task"] {})))))
 
 (deftest kit-precedence-argv-brief-and-respawn-base
   (fs/with-temp-dir [root {}]

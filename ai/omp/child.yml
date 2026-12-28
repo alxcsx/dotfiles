@@ -2,3 +2,8 @@
 # milestone feed (see trackMilestones in extensions/agent-gate.ts).
 todo:
   eager: preferred
+# Nobody types into a child: guessing the next prompt resends its whole context each turn.
+composer:
+  predictions: false
+recap:
+  enabled: false

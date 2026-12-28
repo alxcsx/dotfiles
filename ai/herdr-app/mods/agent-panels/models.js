@@ -9,6 +9,9 @@ import { chip, errorText, execJson, foldSection, shown } from "./kit.js";
 
 const BLOCK = "models";
 const POLL_MS = 60000;
+// `agent-doctor` asks the other machine too, so it runs less often.
+const DOCTOR = ["--json", "--host", "agent@derby"];
+const DOCTOR_MS = 15 * 60000;
 // With fewer reports, a median says little: those models go last.
 const ENOUGH_REPORTS = 3;
 // Written by usage.js; adds which pools are low, out or about to reset.
@@ -22,6 +25,10 @@ export class ModelsView {
     this.error = "";
     this.loading = false;
     this.nextPoll = 0;
+    this.health = null;
+    this.healthError = "";
+    this.checkingHealth = false;
+    this.nextHealth = 0;
     if (checking()) return;
     // Loads started in init repaint late, so a cheap tick starts them.
     cx.timer.every(250, (cx) => this.poll(cx));
@@ -30,6 +37,23 @@ export class ModelsView {
   poll(cx) {
     if (!window()?.visible || !shown(layout(), BLOCK)) return;
     if (Date.now() >= this.nextPoll) this.load(cx);
+    if (Date.now() >= this.nextHealth) this.loadHealth(cx);
+  }
+
+  loadHealth(cx) {
+    if (this.checkingHealth) return;
+    this.checkingHealth = true;
+    this.nextHealth = Date.now() + DOCTOR_MS;
+    cx.spawn(async (cx) => {
+      try {
+        this.health = (await execJson("agent-doctor", DOCTOR, { on: null, timeout: 120000 })).machines;
+        this.healthError = "";
+      } catch (error) {
+        this.healthError = String(error);
+      }
+      this.checkingHealth = false;
+      cx.notify();
+    });
   }
 
   load(cx) {
@@ -74,7 +98,7 @@ export class ModelsView {
         .border_b(1)
         .border_color(t.border)
         .child(div().flex_1().font_semibold().text_size(13).text_color(t.foreground).child("Models"))
-        .child(chip("refresh", "Refresh", (_e, cx) => this.load(cx), { glyph: "↻", height: 24, flat: true }))
+        .child(chip("refresh", "Refresh", (_e, cx) => { this.load(cx); this.loadHealth(cx); }, { glyph: "↻", height: 24, flat: true }))
         .child(chip("close", "Close", () => run("layout.hide", { id: BLOCK }), { glyph: "×", height: 24, flat: true })))
       .when(Boolean(this.error), (el) => el.child(errorText(this.error)))
       .child(v_flex()
@@ -82,6 +106,7 @@ export class ModelsView {
         .flex_1()
         .min_h(0)
         .overflow_y_scrollbar()
+        .children(section("Health", healthHint(this.health), () => healthRows(this.health, this.healthError, t)))
         .when(!this.data && !this.error, (el) => el.child(div().p(12).text_color(t.dim).child("Loading models…")))
         .when(models.length > 0, (el) => el
           .children(section("Grade", "pass rate · graded runs", () =>
@@ -94,6 +119,31 @@ export class ModelsView {
           .children(section("Kits", using.size ? `${using.size} in use` : "pass rate · graded runs", () =>
             kits.map((kit) => kitRow(kit, using.get(kit.name), t))))));
   }
+}
+
+const healthHint = (machines) => {
+  const count = (machines ?? []).reduce((sum, m) => sum + m.findings.length, 0);
+  return !machines ? "checking…" : count ? `${count} to look at` : "all good";
+};
+
+// What `agent-doctor` found on each machine; the tooltip says how to fix it.
+function healthRows(machines, error, t) {
+  const rows = (machines ?? []).flatMap((machine) => [
+    div().flex_none().px(12).pt(6).text_size(11).text_color(t.dim)
+      .child(`${machine.host}${machine.findings.length ? "" : ": all good"}`),
+    ...machine.findings.map((f, i) => h_flex()
+      .id(`health-${machine.host}-${i}`)
+      .flex_none()
+      .px(12)
+      .py(4)
+      .gap(8)
+      .hover((s) => s.bg(t.hover))
+      .tooltip(`${f.text}\nFix: ${f.fix}`)
+      .child(div().w(52).flex_none().text_size(11)
+        .text_color(f.level === "bad" ? t.blocked : t.working).child(f.area))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(f.text))),
+  ]);
+  return error ? [errorText(error), ...rows] : rows;
 }
 
 // Kit name -> how many live agents carry it, and whether the focused session is or started one.

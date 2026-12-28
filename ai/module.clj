@@ -269,7 +269,7 @@
 (def ^:private bin-scripts
   ["omp" "omp-ui" "ask" "agent-gate" "agent-kit" "agent-context" "agent-ext"
    "agent-board" "agent-quota" "agent-analytics" "privileged-request"
-   "mcp-chrome-devtools" "agents-index"])
+   "mcp-chrome-devtools" "agents-index" "agent-doctor"])
 
 (defn- omp-installed? [ctx]
   (fs/executable? (fs/path (get-in ctx [:dirs :data]) "omp" "bin" "omp")))

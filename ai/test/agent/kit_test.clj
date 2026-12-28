@@ -126,7 +126,13 @@
         (is (= ["format:lib/bad.ex"] (mapv :id (:open r1)))))
       (let [r2 (checks/run-checks ctx ["format"] {:root (str root) :changed ["lib/a.ex"] :added {} :report ""})]
         (is (= 1 (:passed r2)))
-        (is (empty? (:open r2)))))))
+        (is (empty? (:open r2)))))
+    (write-text! (fs/path root "src/bad.clj") "(def  a 1)\n")
+    (let [cljfmt (make-exe! (fs/path root "bin/cljfmt") "#!/bin/sh\necho \"$2 has incorrect formatting\"; exit 1\n")
+          args {:root (str root) :changed ["src/bad.clj"] :added {} :report ""}
+          with (fn [bin] (checks/run-checks (assoc (test-ctx root) :which-fn (constantly bin)) ["format"] args))]
+      (is (= ["format:src/bad.clj"] (mapv :id (:open (with (str cljfmt))))))
+      (is (= 0 (:passed (with nil))) "a missing tool never counts as passed"))))
 
 (deftest check-test-lint-fires-and-stays-silent
   (fs/with-temp-dir [root {}]

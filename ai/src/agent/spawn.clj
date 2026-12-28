@@ -360,15 +360,15 @@
                            ;; The judge is a cloud model, so private roles are only ever asked for by name.
                            (apply dissoc roles private-roles))
                  target)
-        upgrade? (and (#{"quick" "free"} target) spec
+        upgrade? (and (= "quick" target) spec
                       (or (> (count (get spec "files" [])) 1)
                           (> (text/code-point-count (get spec "goal" "")) 400)))
         chosen (if upgrade? "implement" target)]
     (when upgrade?
       (warn! (str "ask: spec too big for '" target "' (>1 file or long goal); using 'implement'")))
-    (when (and spec (not (seq (get spec "files"))) (#{"implement" "hard" "free" "local"} chosen))
+    (when (and spec (not (seq (get spec "files"))) (#{"implement" "hard" "local"} chosen))
       (warn! (str "ask: warning: read-only spec (no files[]) sent to '"
-                  chosen "'; consider 'review' or 'review-deep'")))
+                  chosen "'; consider 'explore' or 'review'")))
     [chosen (if upgrade? (str routed "+upgraded") routed)]))
 
 (defn- spawn-parent [ctx]
@@ -422,7 +422,7 @@
   (vec (concat [(first argv)] items (rest argv))))
 
 (defn- apply-role-profile [ctx argv role-cfg]
-  (let [{:strs [disable only_mcp]} role-cfg
+  (let [{:strs [disable only_mcp context tools rules]} role-cfg
         argv (if (seq disable)
                (let [made (spec/run ctx (into [(str (fs/path (:bin-dir ctx) "agent-ext")) "overlay"] disable))]
                  (when-not (zero? (:exit made))
@@ -430,7 +430,11 @@
                  (insert-at-1 argv "--config" (text/trim-whitespace (:out made))))
                argv)]
     (cond-> argv
-      (value/present only_mcp) (insert-at-1 (str "--only-mcp=" only_mcp)))))
+      (value/present only_mcp) (insert-at-1 (str "--only-mcp=" only_mcp))
+      ;; A small context window has no room for project rules and every tool.
+      (false? context) (insert-at-1 "--no-context-files")
+      (seq tools) (insert-at-1 (str "--tools=" (str/join "," tools)))
+      (value/present rules) (insert-at-1 (str "--append-system-prompt=" rules)))))
 
 (defn- omp-overlay [ctx file]
   (str (fs/path (fs/parent (fs/absolutize (:bin-dir ctx))) "omp" file)))

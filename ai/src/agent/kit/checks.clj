@@ -14,7 +14,7 @@
            [java.time Duration]
            [java.util.regex Pattern]))
 
-(declare check-refs check-unused check-deps check-compile check-format check-test-lint
+(declare check-refs check-unused check-deps check-compile check-format unformatted check-test-lint
          check-prose check-blender check-meta check-cites check-render
          strip-report-meta slug-id file-lines test-file? extract-defs skip-symbol?
          symbol-referenced? repo-text-files dep-section-lines extract-dep dep-locked?
@@ -254,25 +254,31 @@
 ;; 5. format
 
 (defn- check-format [{:keys [root changed ctx]}]
-  (let [ex-files (filterv #(and (contains? #{"ex" "exs"} (some-> (fs/extension %) str/lower-case))
-                                (fs/regular-file? (fs/path root %)))
-                          changed)]
-    (if (empty? ex-files)
-      []
-      (if-let [mix ((:which-fn ctx) "mix")]
-        (let [res (support/run ctx (into [mix "format" "--check-formatted"] ex-files)
-                               (cond-> {:dir root :merge-stderr? true}
-                                 (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))]
-          (if (zero? (:exit res))
-            []
-            (let [out (:out res)
-                  hit (filterv #(str/includes? out %) ex-files)
-                  targets (if (seq hit) hit [(first ex-files)])]
-              (mapv (fn [f] {:id (str "format:" f)
-                             :where (str f ":1")
-                             :message "file is not formatted (run mix format)"})
-                    targets))))
-        {:skipped "mix not installed"}))))
+  (let [of (fn [exts] (filterv #(and (contains? exts (some-> (fs/extension %) str/lower-case))
+                                     (fs/regular-file? (fs/path root %)))
+                               changed))
+        found (for [[tool args exts] [["mix" ["format" "--check-formatted"] #{"ex" "exs"}]
+                                      ["cljfmt" ["check"] #{"clj" "cljs" "cljc" "bb"}]]
+                    :let [files (of exts)]
+                    :when (seq files)]
+                (if-let [bin ((:which-fn ctx) tool)]
+                  (unformatted ctx root tool (into [bin] args) files)
+                  {:skipped (str tool " not installed")}))
+        ran (remove :skipped found)]
+    (if (and (seq found) (empty? ran))
+      (first found)
+      (vec (mapcat :problems ran)))))
+
+(defn- unformatted [ctx root tool argv files]
+  (let [res (support/run ctx (into argv files)
+                         (cond-> {:dir root :merge-stderr? true}
+                           (:check-timeout ctx) (assoc :timeout (:check-timeout ctx))))
+        hit (filterv #(str/includes? (or (:out res) "") %) files)]
+    {:problems (when-not (zero? (:exit res))
+                 (for [f (if (seq hit) hit [(first files)])]
+                   {:id (str "format:" f)
+                    :where (str f ":1")
+                    :message (str "file is not formatted (run " (if (= tool "mix") "mix format" "cljfmt fix") ")")}))}))
 
 ;; ---------------------------------------------------------------------------
 ;; 6. test-lint

@@ -3,7 +3,7 @@
   agents/roles.json, so omp follows the same models as `ask` children."
   (:require [clojure.string :as str]))
 
-(declare models with-slots block replace-block model-roles-yaml chains-yaml providers-yaml)
+(declare models local? with-slots block replace-block model-roles-yaml chains-yaml providers-yaml)
 
 ;; omp slot -> the roles.json roles it draws from, and its thinking level.
 ;; The `judge` slot has no matching role and stays as written.
@@ -13,7 +13,7 @@
    :plan    [["hard"] "high"]
    :slow    [["hard"] "auto"]
    :advisor [["hard"] "high"]
-   :smol    [["free" "quick" "implement"] "high"]
+   :smol    [["quick" "implement"] "high"]
    :commit  [["quick" "implement"] "low"]
    :vision  [["ui"] nil]})
 
@@ -22,7 +22,9 @@
   `config` is the parsed text, `usable?` tells whether an omp model is switched on."
   [text config roles providers usable?]
   (let [chosen (for [[slot [names level]] slots
-                     :let [found (filter usable? (models roles names))]
+                     :let [found (filter usable? (models roles names))
+                           ;; Labels and hints time out while a local model loads.
+                           found (if (= slot :smol) (remove local? found) found)]
                      :when (seq found)]
                  [slot (map #(cond-> % level (str ":" level)) found)])
         [primary chains] (with-slots config chosen)]
@@ -36,6 +38,9 @@
        (mapcat #(get-in roles [% "agents"]))
        (keep #(second (re-matches #"omp:(.+)" %)))
        distinct))
+
+(defn- local? [model]
+  (str/starts-with? model "llamacpp/"))
 
 (defn- with-slots [config chosen]
   (reduce (fn [[primary chains] [slot [head & more]]]

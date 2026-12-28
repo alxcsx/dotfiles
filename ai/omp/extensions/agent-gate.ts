@@ -77,11 +77,17 @@ function trackWork(pi) {
   const seen = new Set();
   pi.on("before_provider_request", () => { stats.requests++; });
   // The finished message names the model that answered, also after a fallback at the provider.
-  pi.on("message_end", (event) => {
+  pi.on("message_end", (event, ctx) => {
     const message = event?.message;
     if (message?.role !== "assistant" || !message.model || message.stopReason === "error") return;
     const id = message.provider ? `${message.provider}/${message.model}` : message.model;
     stats.models[id] = (stats.models[id] ?? 0) + 1;
+    // What the prompt weighed: rules, tools and task on the first request, everything at the peak.
+    const { input = 0, cacheRead = 0, cacheWrite = 0 } = message.usage ?? {};
+    const context = input + cacheRead + cacheWrite;
+    if (!context || ctx?.agent?.kind === "sub") return;
+    stats.context_first ??= context;
+    stats.context_peak = Math.max(stats.context_peak ?? 0, context);
   });
   pi.on("tool_result", (event, ctx) => {
     for (const id of skillsRead?.(event?.toolName, event?.input, ctx?.cwd) ?? [])

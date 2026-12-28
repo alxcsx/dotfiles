@@ -67,6 +67,7 @@
        "  ask --stats --milestones [--days N] time, errors and pains per milestone kind; split of the work\n"
        "  ask --disable|--enable <id>      switch an agent, provider (copilot), provider/model or agent:model off or on\n"
        "  ask --disabled                   list what is switched off\n"
+       "  ask --guide                      how to delegate: roles, specs, kits, grades, model ranking, local models\n"
        "  ask --sync                       regenerate omp's model roles from roles.json\n"
        "\n"
        "Roles are listed in agents/roles.json; the first candidate with quota wins.\n"
@@ -761,6 +762,7 @@
                                    (print-disabled (disabled/set-disabled! (:bin-dir ctx) arg1 (= flag "--disable")))
                                    0)
       "--watch" (do (require-cli-args args 3) (apply watch-child ctx (take 3 args)))
+      "--guide" (do (print (slurp (str (fs/path (fs/parent (spec/roles-path ctx)) "DELEGATING.md")))) (flush) 0)
       "--sync" (do (disabled/sync! (:bin-dir ctx)) 0)
       "--disabled" (do (print-disabled (disabled/entries (:bin-dir ctx)))
                        (doseq [entry (vals (cooldown/active ctx))]
