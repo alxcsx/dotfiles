@@ -456,14 +456,14 @@
 (defn- add-local!
   "Run `capture/add!` normally first (with Chromium's sandbox ON). Only if this
   test environment itself is a nested sandbox that blocks Chromium's sandbox,
-  fall back to running Chromium on the local 127.0.0.1 fixture without sandbox."
+  fall back to running Chromium without sandbox on the test's own fixture (127.0.0.1 or a local file)."
   [ctx opts]
   (let [opts (assoc opts :wait 0)]
     (try
       (capture/add! ctx opts)
       (catch clojure.lang.ExceptionInfo e
         (if (and (str/includes? (or (::spec/message (ex-data e)) (ex-message e) "") "outside it")
-                 (str/starts-with? (str (:target opts)) "http://127.0.0.1:"))
+                 (re-find #"^(?:http://127\.0\.0\.1:|/)" (str (:target opts))))
           (with-redefs [browser/browse! (fn [c u s o] (real-browse! c u s (assoc o :sandbox? false)))]
             (capture/add! ctx opts))
           (throw e))))))
