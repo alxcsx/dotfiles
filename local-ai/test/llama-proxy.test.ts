@@ -172,10 +172,32 @@ Deno.test("returns a JSON 502 when the upstream closes before replying", async (
   await closed;
 });
 
-Deno.test("CLI requires -- and returns the child's exit code", async () => {
+Deno.test("rejects unsupported methods", async () => {
+  await withProxy(() => new Response("unexpected"), async (origin) => {
+    const response = await fetch(origin, {
+      method: "PATCH",
+      signal: AbortSignal.timeout(2_000),
+    });
+    equal(response.status, 501);
+    equal(await response.text(), "");
+  });
+});
+
+Deno.test("CLI requires --, validates ports and returns the child's exit code", async () => {
   const usage = await proxyCommand([]).output();
   equal(usage.code, 2);
   match(decoder.decode(usage.stderr), /\[host port upstream_port\] --/);
+  const badPort = await proxyCommand([
+    hostname,
+    "70000",
+    "0",
+    "--",
+    "deno",
+    "eval",
+    "0",
+  ]).output();
+  equal(badPort.code, 1);
+  match(decoder.decode(badPort.stderr), /invalid port: 70000/);
   const exit = await proxyCommand([
     hostname,
     "0",

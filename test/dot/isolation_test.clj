@@ -31,6 +31,20 @@
           (is (pos? exit))
           (is (not (fs/exists? (:state-file env)))))))))
 
+(deftest failures-stop-dependents-and-nested-steps
+  (fs/with-temp-dir [root {}]
+    (let [tree (module-tree! root)]
+      (testing "a failed requirement never runs install steps"
+        (let [env (test-env root tree)
+              {:keys [exit]} (run-dot! env "install" "reqfail")]
+          (is (pos? exit))
+          (is (not (fs/exists? (fs/file tree "reqfail" "after"))))))
+      (testing "run-now! stops at its first failure"
+        (let [env (test-env root tree)
+              {:keys [exit]} (run-dot! env "install" "nestedfail")]
+          (is (pos? exit))
+          (is (not (fs/exists? (fs/file tree "nestedfail" "after")))))))))
+
 (defn- put! [file content]
   (fs/create-dirs (fs/parent file))
   (spit file content))
@@ -58,4 +72,13 @@
     (put! (fs/file tree "stepfail" "module.clj")
           (str "(dot.module/defmodule stepfail {})\n"
                "(install (step \"Failing step\" false) (step \"Later step\" true))"))
+    (put! (fs/file tree "reqfail" "module.clj")
+          (str "(dot.module/defmodule reqfail {})\n"
+               "(requires (step \"Fail requirement\" false))\n"
+               "(install (step \"Write after requirement\" (spit (str (here \"after\")) \"ran\")))"))
+    (put! (fs/file tree "nestedfail" "module.clj")
+          (str "(dot.module/defmodule nestedfail {})\n"
+               "(install (step \"Run nested\" (dot.module/run-now!\n"
+               "  (step \"Nested failure\" false)\n"
+               "  (step \"Nested write\" (spit (str (here \"after\")) \"ran\")))))"))
     tree))

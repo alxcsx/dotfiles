@@ -1,24 +1,25 @@
 (ns agent.board-test
   (:require [agent.board :as board]
-            [clojure.test :refer [deftest is testing]]))
-
-(deftest helper-behavior
-  (testing "tasks and waiting"
-    (let [t (board/task {"address" "t1" "labels" {"agent" "omp" "model" "sonnet"}
-                         "status" {"state" "working"}})]
-      (is (= "omp:sonnet" (get t "model")))
-      (is (= "t1" (get t "name")))
-      (is (= "" (get t "role")))
-      (is (= "working" (get t "state")))
-      (is (= "" (get t "task"))))
-    (is (= "omp:opus"
-           (get (board/task {"address" "t2"
-                             "labels" {"agent" "omp" "model" "omp:opus"}
-                             "status" {}})
-                "model")))
-    (is (nil? (board/waiting {"status" {"state" "working"}})))
-    (let [w (board/waiting {"address" "t1" "labels" {"where" "repo"}
-                            "status" {"state" "blocked"}})]
-      (is (= "repo" (get w "name")))
-      (is (= "blocked" (get w "kind")))
-      (is (= "" (get w "message"))))))
+            [agent.proc :as proc]
+            [babashka.fs :as fs]
+            [cheshire.core :as json]
+            [clojure.test :refer [deftest is]]))
+(deftest board-shows-only-local-delegations-but-includes-nondelegated-blockers
+  (fs/with-temp-dir [root {}]
+    (let [ctx (board/context {"HOME" (str root) "AGENT_GATE_HC" "hc"})
+          child {"address" "child" "labels" {"ask" "1" "agent" "omp" "model" "omp:opus"}
+                 "state" "idle" "status" {"state" "working"}}
+          parent {"address" "parent" "labels" {"where" "repo"} "status" {"state" "blocked" "kind" "question" "msg" "Which branch?"}}]
+      (with-redefs [proc/run-capture
+                    (fn [{:keys [cmd]} _]
+                      {:exit 0 :out (json/generate-string
+                                     (case cmd
+                                       ["hc" "ls" "--json"] {"terminals" (mapv #(hash-map "address" %)
+                                                                               ["child" "parent" "remote/child"])}
+                                       ["hc" "get" "child" "--json"] child
+                                       ["hc" "get" "parent" "--json"] parent
+                                       ["hc" "get" "remote/child" "--json"] (assoc child "address" "remote/child")))})]
+        (let [snapshot (board/snapshot ctx)]
+          (is (= [["child" "omp:opus" "working"]] (mapv #(mapv % ["name" "model" "state"]) (get snapshot "tasks"))))
+          (is (= [{"address" "parent" "name" "repo" "kind" "question" "message" "Which branch?"}]
+                 (get snapshot "waiting"))))))))

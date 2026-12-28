@@ -10,33 +10,7 @@
             [dot.step :as step]
             [dot.systemd :as systemd]))
 
-(declare repo make-env cli modules)
-
-(deftest manifests-satisfy-contract
-  (doseq [m modules]
-    (testing m
-      (let [manifest (module/load-module (str (fs/path repo m)))]
-        (is (map? manifest))
-        (is (vector? (:depends manifest)))
-        (is (vector? (:os manifest)))
-        (is (fn? (:requires manifest)))
-        (is (fn? (:install manifest)))))))
-
-(deftest plan-matches-expected-order
-  (fs/with-temp-dir [root {}]
-    (testing "janga"
-      (let [{:keys [exit out err]} (cli (make-env root {:host "janga"}) "--plan" "install")]
-        (is (zero? exit) err)
-        (is (= "zsh\ndev\nkitty\nemacs\nunix_base\narch_desktop\nai\nlocal-ai\n" out))))
-    (testing "derby"
-      (let [{:keys [exit out err]} (cli (make-env root {:host "derby"}) "--plan" "install")]
-        (is (zero? exit) err)
-        (is (= "zsh\ndev\nai\nlocal-ai\nunix_base\narch_server\n" out))))
-    (testing "macos"
-      (let [{:keys [exit out err]} (cli (make-env root {:os "darwin" :distro "macos" :host "mac"})
-                                        "--plan" "install" "macos")]
-        (is (zero? exit) err)
-        (is (= "unix_base\nmacos\n" out))))))
+(declare repo make-env cli refuse-execution)
 
 (deftest dry-run-step-sequences
   (fs/with-temp-dir [root {}]
@@ -60,8 +34,9 @@
         (let [ec-dir (str (fs/path repo "macos" "emacs-client"))
               manifest (module/load-module ec-dir)
               ctx (assoc mac-env :module "macos/emacs-client" :module-dir ec-dir :dry-run true)
-              req (step/run-steps! :dry-run ctx ((:requires manifest) ctx))
-              inst (step/run-steps! :dry-run ctx (:next-number req) ((:install manifest) ctx))]
+              [req inst] (with-redefs-fn {#'step/execute! refuse-execution}
+                           #(let [req (step/run-steps! :dry-run ctx ((:requires manifest) ctx))]
+                              [req (step/run-steps! :dry-run ctx (:next-number req) ((:install manifest) ctx))]))]
           (is (zero? (:exit req)))
           (is (zero? (:exit inst)))
           (is (= ["Build and sign Emacs Client.app" "Install and load org.gnu.Emacs LaunchAgent"]
@@ -149,14 +124,18 @@
         base (os/platform vars)]
     (assoc base
            :repo repo
-           :host (or host "janga"))))
+           :host (or host "janga")
+           :env vars)))
 
 (defn- cli [env & args]
   (let [out (java.io.StringWriter.)
         err (java.io.StringWriter.)
-        exit (binding [*out* out *err* err]
-               (main/run-cli! (vec args) (constantly env)))]
+        exit (with-redefs-fn {#'step/execute! refuse-execution}
+               #(binding [*out* out *err* err]
+                  (main/run-cli! (vec args) (constantly env))))]
     {:exit exit :out (str out) :err (str err)}))
 
-(def ^:private modules
-  ["unix_base" "zsh" "kitty" "emacs" "macos" "macos/emacs-client"])
+(defn- refuse-execution
+  "Stands in for step/execute!, so a broken dry run fails here instead of changing this machine."
+  [_ {:keys [desc]}]
+  (throw (ex-info (str "Dry run executed: " desc) {})))

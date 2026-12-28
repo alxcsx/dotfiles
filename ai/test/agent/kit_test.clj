@@ -1,4 +1,5 @@
 (ns agent.kit-test
+  "Verify kit CLI checks, gates, design/proof/mutate commands and launch state."
   (:require [agent.ask :as ask]
             [agent.kit :as kit]
             [agent.kit.checks :as checks]
@@ -322,9 +323,11 @@
           base (kit/capture-diff-base ctx (str root))]
       (is (some? (get base "commit")))
       (is (contains? (get base "untracked") "old-untracked.txt"))
-      ;; No child changes yet
+      ;; No child changes yet, including after the child stages the pre-existing file
+      (bp/shell {:dir (str root) :out :discard :err :discard} "git" "add" "old-untracked.txt")
       (let [empty-diff (kit/diff-changes ctx (str root) base)]
-        (is (empty? (:changed empty-diff))))
+        (is (empty? (:changed empty-diff)))
+        (is (empty? (:added empty-diff))))
       ;; Child edits tracked.txt and adds new.txt
       (write-text! (fs/path root "tracked.txt") "base\npreexisting dirty\nchild line\n")
       (write-text! (fs/path root "new.txt") "hello\nworld\n")
@@ -378,7 +381,12 @@
       (is (str/includes? list-out "prose"))
       (let [code (with-out-str-code #(kit/run-cli ["check" "writer"] ctx) check-out)]
         (is (= 1 code))
-        (is (str/includes? @check-out "prose:ai-word:doc.md:2"))))))
+        (is (str/includes? @check-out "prose:ai-word:doc.md:2")))
+      (is (= 0 (kit/check-cli ctx [])) "no kits is a clean no-op")
+      (let [env-out (atom nil)
+            env-code (with-out-str-code #(kit/check-cli (assoc-in ctx [:env "ASK_KIT"] "writer") []) env-out)]
+        (is (= 1 env-code) "falls back to ASK_KIT when no kit is given")
+        (is (str/includes? @env-out "prose:ai-word:doc.md:2"))))))
 
 (defn- with-out-str-code [f out-atom]
   (let [w (java.io.StringWriter.)
@@ -767,24 +775,6 @@
           (is (= source (slurp (str src-file))))
           (is (empty? (fs/list-dir (fs/path root "cache" "agent-kits")))))))))
 
-(deftest ui-kit-wires-unalike-and-design-checks
-  (let [cwd (System/getProperty "user.dir")
-        kits-path (first (filter fs/regular-file?
-                                 [(fs/path cwd "ai/agents/kits.json")
-                                  (fs/path cwd "agents/kits.json")
-                                  (fs/path cwd "../ai/agents/kits.json")]))
-        kits (json/parse-string (slurp (str kits-path)))
-        skill-path (fs/path (fs/parent (fs/parent kits-path)) "skills" "unalike" "SKILL.md")]
-    (is (some #{"own/unalike"} (get-in kits ["ui" "skills"])))
-    (is (= ["design" "tells"] (get-in kits ["ui" "checks"])))
-    (is (some #{"proof"} (get-in kits ["testing" "checks"])))
-    (is (fs/regular-file? skill-path))
-    (let [skill (slurp (str skill-path))]
-      (is (< (count (str/split-lines skill)) 60))
-      (is (str/includes? skill "agent-kit design draw"))
-      (is (str/includes? skill "agent-kit design shot --before"))
-      (is (str/includes? skill "agent-kit check")))))
-
 (deftest design-polarity-and-launch-additions
   (fs/with-temp-dir [root {}]
     (let [ctx (test-ctx root)
@@ -851,6 +841,12 @@
       (is (= {:count 1 :first [1 2] :bounced ["refs:a"]} (kit/bounce-state env rid)))
       (spit path (json/generate-string {"count" "x" "first" ["a"] "bounced" "no"}))
       (is (= {:count 0 :first nil :bounced []} (kit/bounce-state env rid)))
+      (doseq [first [[0 2] [1 0]]]
+        (spit path (json/generate-string {"count" 0 "first" first "bounced" []}))
+        (is (= first (:first (kit/bounce-state env rid)))))
+      (doseq [first [[-1 2] [1 "x"] [1 2 3]]]
+        (spit path (json/generate-string {"count" 0 "first" first "bounced" []}))
+        (is (nil? (:first (kit/bounce-state env rid)))))
       (is (= 1 (kit/increment-bounce! env rid)))
       (is (= {"count" 1 "first" nil "bounced" []}
              (json/parse-string (slurp path)))))))
@@ -866,6 +862,9 @@
                                             {:kits ["debunk"] :open open :passed (- 1 (count open)) :total 1}))]
         (is (some? (:bounce (gate 100 "dirty"))))
         (is (some? (:bounce (gate 700 "dirty"))))
+        (let [final (gate 1200 "dirty")]
+          (is (nil? (:bounce final)) "the bounce limit is enforced")
+          (is (str/starts-with? (:kit-line final) "KIT debunk")))
         (is (= {"input" 100} (:first-tokens (kit/bounce-state env rid))))
         (is (= {"input" 100} (get-in (gate 900 "clean") [:kit-result :first_tokens])))))))
 

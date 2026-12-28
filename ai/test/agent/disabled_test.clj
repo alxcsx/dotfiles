@@ -1,8 +1,9 @@
 (ns agent.disabled-test
+  "Disabling a provider affects both the launch router and omp configuration."
   (:require [agent.disabled :as disabled]
             [agent.spawn :as spawn]
             [babashka.fs :as fs]
-            [clojure.string :as str]
+            [clj-yaml.core :as yaml]
             [clojure.test :refer [deftest is]]))
 
 (declare fixture!)
@@ -18,7 +19,7 @@
     (disabled/sync! (str (fs/path root "bin")))
     (is (= (slurp (str (fs/path ai-dir "omp/config.yml")))
            (slurp (str (fs/path root "omp/config.yml"))))
-        "run `ask --sync` after editing agents/roles.json")))
+        "sync the tracked omp config after changing roles")))
 
 (deftest matches-agent-provider-model-and-pair
   (doseq [id ["omp" "github-copilot" "github-copilot/mai" "omp:github-copilot/mai"]]
@@ -29,22 +30,21 @@
   (fs/with-temp-dir [root {}]
     (let [{:keys [bin config]} (fixture! root)
           ctx {:bin-dir bin :env {"HOME" (str root)} :now-fn (constantly 1000) :which-fn (constantly "/bin/agent")}
-          rows {"copilot" "ok" "omp" "ok"}]
-      (is (= ["omp" "omp" "github-copilot/mai"] (spawn/pick ctx "omp" rows)))
-      (is (= ["github-copilot"] (disabled/set-disabled! bin "copilot" true)))
-      (is (= ["github-copilot"] (disabled/set-disabled! bin "copilot" true)))
-      (is (str/includes? (slurp config) "default: opencode-go/flash\n"))
-      (is (str/ends-with? (slurp config) "disabledProviders:\n  - github-copilot\n"))
+          rows {"copilot" "ok" "omp" "ok"}
+          pick #(spawn/pick ctx % rows)
+          summary #(let [c (yaml/parse-string (slurp config))]
+                     [(get-in c [:modelRoles :default]) (vec (get c :disabledProviders))])]
+      (is (= ["omp" "omp" "github-copilot/mai"] (pick "omp")))
+      (dotimes [_ 2] (disabled/set-disabled! bin "copilot" true))
+      (is (= ["opencode-go/flash" ["github-copilot"]] (summary)))
       (is (disabled/pool-disabled? (disabled/entries bin) "copilot"))
-      (is (= ["quick" "omp" "opencode-go/flash"] (spawn/pick ctx "quick" rows)))
-      (is (= ["omp" "omp" "opencode-go/flash"] (spawn/pick ctx "omp" rows)))
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"disabled"
-                            (spawn/pick ctx "omp:github-copilot/mai" rows)))
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unknown"
-                            (disabled/set-disabled! bin "copliot" true)))
-      (is (= [] (disabled/set-disabled! bin "copilot" false)))
-      (is (str/ends-with? (slurp config) "disabledProviders: []\n"))
-      (is (str/includes? (slurp config) "default: github-copilot/mai\n")))))
+      (is (= ["quick" "omp" "opencode-go/flash"] (pick "quick")))
+      (is (= ["omp" "omp" "opencode-go/flash"] (pick "omp")))
+      (is (thrown? clojure.lang.ExceptionInfo (pick "omp:github-copilot/mai")))
+      (is (thrown? clojure.lang.ExceptionInfo (disabled/set-disabled! bin "copliot" true)))
+      (disabled/set-disabled! bin "copilot" false)
+      (is (= ["github-copilot/mai" []] (summary)))
+      (is (= ["omp" "omp" "github-copilot/mai"] (pick "omp"))))))
 
 (defn- fixture! [root]
   (let [config (str (fs/path root "omp" "config.yml"))

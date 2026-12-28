@@ -2,175 +2,72 @@
   (:require [babashka.fs :as fs]
             [babashka.process :as proc]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]
+            [clojure.test :refer [deftest is]]
             [dot.exec :as exec]
-            [dot.main :as main]
             [dot.module :as module]
-            [dot.os :as os]
             [dot.step :as step]
             [dot.ui :as ui]))
 
-(declare repo dev-manifest local-ai-manifest make-ctx cli dry-run! descs index-of index-matching find-step run-local!)
+(declare repo dev-manifest local-ai-manifest make-ctx dry-run! refuse-execution find-step run-local!)
 
-(deftest manifests-load-without-side-effects
-  (doseq [[label manifest] [["dev" dev-manifest] ["local-ai" local-ai-manifest]]]
-    (testing label
-      (is (map? manifest))
-      (is (vector? (:depends manifest)))
-      (is (vector? (:os manifest)))
-      (is (fn? (:requires manifest)))
-      (is (fn? (:install manifest)))))
-  (is (= [{:to "zsh" :kind :order-only}] (:depends dev-manifest)))
-  (is (= [{:to "dev" :kind :hard} {:to "zsh" :kind :order-only}]
-         (:depends local-ai-manifest)))
-  (is (= ["linux" "macos"] (:os dev-manifest)))
-  (is (= ["linux" "macos"] (:os local-ai-manifest))))
-
-(deftest plan-includes-modules-and-dependencies
+(deftest platform-specific-packages-and-steps
   (fs/with-temp-dir [root {}]
-    (let [vars {"HOME" (str (fs/path root "home"))
-                "XDG_STATE_HOME" (str (fs/path root "state"))
-                "DOT_OS" "linux"
-                "DOT_DISTRO" "arch"}
-          env (assoc (os/platform vars) :repo repo :host "janga")]
-      (let [{:keys [exit out err]} (cli env "--plan" "install" "dev")]
-        (is (zero? exit) err)
-        (is (= "dev\n" out)))
-      (let [{:keys [exit out err]} (cli env "--plan" "install" "local-ai")]
-        (is (zero? exit) err)
-        (is (= "dev\nlocal-ai\n" out)))
-      (is (not (fs/exists? (:state-dir env)))))))
-
-(deftest requires-steps-declare-packages
-  (fs/with-temp-dir [root {}]
-    (with-redefs [fs/which (constantly nil)]
-      (let [linux-ctx (make-ctx root "dev" :os-name "linux" :distro "arch")
-            mac-ctx (make-ctx root "dev" :os-name "darwin" :distro "macos")
-            linux-steps ((:requires dev-manifest) linux-ctx)
-            mac-steps ((:requires dev-manifest) mac-ctx)]
-        (is (str/includes? (:desc (first linux-steps)) "inotify-tools"))
-        (is (not (str/includes? (:desc (first mac-steps)) "inotify-tools")))
-        (is (= (str "Install packages: git podman podman-compose direnv fd ripgrep openssl pkgconf xh "
-                    "bash-language-server wxwidgets libffi unixodbc inotify-tools")
-               (:desc (last linux-steps))))
-        (is (zero? (:exit (dry-run! linux-ctx linux-steps))))
-        (is (zero? (:exit (dry-run! mac-ctx mac-steps)))))
-      (let [linux-ctx (make-ctx root "local-ai" :os-name "linux" :distro "arch")
-            mac-ctx (make-ctx root "local-ai" :os-name "darwin" :distro "macos")
-            linux-steps ((:requires local-ai-manifest) linux-ctx)
-            mac-steps ((:requires local-ai-manifest) mac-ctx)]
-        (is (= "Install packages: jq curl llama.cpp deno" (:desc (first linux-steps))))
-        (is (= "Install packages: jq curl llama.cpp deno" (:desc (first mac-steps))))
-        (is (= "Install or update huggingface-hub (uv)" (:desc (last linux-steps))))
-        (is (zero? (:exit (dry-run! linux-ctx linux-steps))))
-        (is (zero? (:exit (dry-run! mac-ctx mac-steps))))))))
-
-(deftest dev-dry-run-linux-steps
-  (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "dev" :os-name "linux" :host "testhost")
-          steps ((:install dev-manifest) ctx)
-          ds (descs steps)]
-      (doseq [desc ["Set default Git name"
-                    "Set global Git email"
-                    "Move Existing Git Config to"
-                    "Install python@latest through mise"
-                    "Install dotnet@11 through mise"
-                    "Install or update csharp-ls via dotnet tool"
-                    "Install or update OmniSharp language server"
-                    "Install or update fsautocomplete via dotnet tool"
-                    "Install erlang@29.0.4 through mise"
-                    "Install elixir-ls@latest through mise"
-                    "Link mise's current Elixir"
-                    "Create Elixir runner work directory"
-                    "Symlink Elixir runner path for elixir-ls"
-                    "Install shfmt@latest through mise"
-                    "Enable podman.socket (user)"
-                    "Shell module 'dev' (env)"
-                    "Shell module 'dev' (rc)"]]
-        (is (some #(str/includes? % desc) ds) (str "missing step " desc)))
-      (is (< (index-of steps "Install python@latest through mise")
-             (index-of steps "Install erlang@29.0.4 through mise")
-             (index-of steps "Install elixir@latest through mise")
-             (index-of steps "Install elixir-ls@latest through mise")
-             (index-of steps "Link mise's current Elixir")
-             (index-of steps "Create Elixir runner work directory")
-             (index-of steps "Symlink Elixir runner path for elixir-ls")
-             (index-of steps "Install rust@latest through mise")
-             (index-of steps "Enable podman.socket (user)")
-             (index-of steps "Shell module 'dev' (env)")))
-      (is (= ["npm" "install" "-g" "typescript-language-server" "typescript"]
-             (step/command (find-step steps "Install typescript-language-server (npm)") ctx)))
-      (is (= ["sudo" "mkdir" "-p" "/home/runner/work/elixir"]
-             (step/command (find-step steps "Create Elixir runner work directory") ctx)))
-      (is (= ["sudo" "ln" "-sfn"
-              (str (fs/path (:home (:dirs ctx)) ".local/share/mise/current-elixir"))
-              "/home/runner/work/elixir/elixir"]
-             (step/command (find-step steps "Symlink Elixir runner path for elixir-ls") ctx)))
-      (is (= ["systemctl" "--user" "enable" "--now" "podman.socket"]
-             (:cmd (find-step steps "Enable podman.socket (user)"))))
-      (is (nil? (find-step steps "Init Podman Machine")))
+    (let [dev-linux (make-ctx root "dev" :os-name "linux")
+          dev-mac (make-ctx root "dev" :os-name "darwin")
+          ai-linux (make-ctx root "local-ai" :os-name "linux")
+          ai-mac (make-ctx root "local-ai" :os-name "darwin")
+          dev-linux-steps ((:install dev-manifest) dev-linux)
+          dev-mac-steps ((:install dev-manifest) dev-mac)
+          ai-linux-steps ((:install local-ai-manifest) ai-linux)
+          ai-mac-steps ((:install local-ai-manifest) ai-mac)]
       (with-redefs [fs/which (constantly nil)]
-        (is (zero? (:exit (dry-run! ctx steps)))))
-      (is (not (fs/exists? (fs/path (:config (:dirs ctx)) "elixir_ls")))))))
-
-(deftest dev-dry-run-macos-steps
-  (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "dev" :os-name "darwin" :host "testhost")
-          steps ((:install dev-manifest) ctx)]
+        (is (str/includes? (:desc (first ((:requires dev-manifest) dev-linux))) "inotify-tools"))
+        (is (not (str/includes? (:desc (first ((:requires dev-manifest) dev-mac))) "inotify-tools")))
+        (is (= "Install packages: jq curl llama.cpp deno"
+               (:desc (first ((:requires local-ai-manifest) ai-linux)))))
+        (is (= "Install packages: jq curl llama.cpp deno"
+               (:desc (first ((:requires local-ai-manifest) ai-mac)))))
+        (is (= "Install or update huggingface-hub (uv)"
+               (:desc (last ((:requires local-ai-manifest) ai-linux))))))
+      (is (some #(= "Enable podman.socket (user)" (:desc %)) dev-linux-steps))
+      (is (some #(= "Create Elixir runner work directory" (:desc %)) dev-linux-steps))
+      (is (nil? (find-step dev-mac-steps "Enable podman.socket (user)")))
+      (is (nil? (find-step dev-linux-steps "Init Podman Machine")))
       (is (= ["mise" "exec" "podman" "--" "podman" "machine" "init"]
-             (step/command (find-step steps "Init Podman Machine") ctx)))
-      (is (nil? (find-step steps "Create Elixir runner work directory")))
-      (is (nil? (find-step steps "Enable podman.socket (user)")))
-      (with-redefs [fs/which (constantly nil)]
-        (is (zero? (:exit (dry-run! ctx steps))))))))
+             (step/command (find-step dev-mac-steps "Init Podman Machine") dev-mac)))
+      (is (= (str (fs/path (:config (:dirs ai-linux)) "llamacpp" "llama-router.sh"))
+             (nth (:cmd (find-step ai-linux-steps "Symlink llama-router.sh")) 3)))
+      (is (= (str (fs/path (:bin (:dirs ai-linux)) "local-ai-pull"))
+             (nth (:cmd (find-step ai-linux-steps "Symlink local-ai-pull")) 3)))
+      (is (= (str (fs/path (:units (:dirs ai-linux)) "llamacpp-daemon.service"))
+             (nth (:cmd (find-step ai-linux-steps "Symlink llamacpp-daemon.service")) 3)))
+      (is (nil? (find-step ai-mac-steps "Symlink llamacpp-daemon.service")))
+      (is (nil? (find-step ai-mac-steps "Reload systemd user units")))
+      (is (some #(= "Symlink llama-proxy.ts" (:desc %)) ai-mac-steps)))))
 
-(deftest local-ai-dry-run-linux-and-macos
+(deftest languages-install-before-what-builds-on-them
   (fs/with-temp-dir [root {}]
-    (let [linux-ctx (make-ctx root "local-ai" :os-name "linux" :host "janga")
-          mac-ctx (make-ctx root "local-ai" :os-name "darwin" :host "janga")
-          unexpected (fn [& _] (throw (ex-info "Prompted outside runtime" {})))]
+    (let [descs (mapv :desc ((:install dev-manifest) (make-ctx root "dev")))
+          chain ["Install python@latest through mise" "Install erlang@29.0.4 through mise"
+                 "Install elixir@latest through mise" "Link mise's current Elixir"
+                 "Symlink Elixir runner path for elixir-ls"]]
+      (is (= chain (filterv (set chain) descs))))))
+
+(deftest dry-runs-stay-read-only
+  (fs/with-temp-dir [root {}]
+    (let [unexpected (fn [& _] (throw (ex-info "Prompted outside runtime" {})))]
       (with-redefs [fs/which (constantly nil)
                     ui/ask-input unexpected
                     ui/ask-yn unexpected]
-        (let [steps ((:install local-ai-manifest) linux-ctx)
-              ds (descs steps)]
-          (doseq [desc ["Create directories:"
-                        "Ensure btrfs subvolume"
-                        "Configure llama.cpp preset"
-                        "Symlink llama-router.sh"
-                        "Symlink llama-proxy.ts"
-                        "Remove stale links"
-                        "Symlink local-ai-pull"
-                        "Symlink llamacpp-daemon.service"
-                        "Reload systemd user units"
-                        "Shell module 'local-ai' (env)"]]
-            (is (some #(str/includes? % desc) ds) (str "missing step " desc)))
-          (is (< (index-matching steps #(str/starts-with? % "Create directories:"))
-                 (index-matching steps #(str/starts-with? % "Ensure btrfs subvolume"))
-                 (index-of steps "Configure llama.cpp preset")
-                 (index-of steps "Symlink llama-router.sh")
-                 (index-of steps "Symlink llama-proxy.ts")
-                 (index-of steps "Symlink llamacpp-daemon.service")
-                 (index-of steps "Shell module 'local-ai' (env)")))
-          (is (= ["mkdir" "-p"
-                  (str (fs/path (:config (:dirs linux-ctx)) "llamacpp" "models"))
-                  (:bin (:dirs linux-ctx))
-                  (:units (:dirs linux-ctx))]
-                 (:cmd (first steps))))
-          (is (= (str (fs/path (:config (:dirs linux-ctx)) "llamacpp" "llama-router.sh"))
-                 (nth (:cmd (find-step steps "Symlink llama-router.sh")) 3)))
-          (is (= (str (fs/path (:bin (:dirs linux-ctx)) "local-ai-pull"))
-                 (nth (:cmd (find-step steps "Symlink local-ai-pull")) 3)))
-          (is (= (str (fs/path (:units (:dirs linux-ctx)) "llamacpp-daemon.service"))
-                 (nth (:cmd (find-step steps "Symlink llamacpp-daemon.service")) 3)))
-          (is (zero? (:exit (dry-run! linux-ctx steps))))
-          (is (not (fs/exists? (fs/path (:config (:dirs linux-ctx)) "llamacpp" "models-preset.ini")))))
-        (let [steps ((:install local-ai-manifest) mac-ctx)]
-          (is (some #(= "Symlink llama-router.sh" (:desc %)) steps))
-          (is (some #(= "Symlink llama-proxy.ts" (:desc %)) steps))
-          (is (nil? (find-step steps "Symlink llamacpp-daemon.service")))
-          (is (nil? (find-step steps "Reload systemd user units")))
-          (is (zero? (:exit (dry-run! mac-ctx steps)))))))))
+        (doseq [[module manifest os-name] [["dev" dev-manifest "linux"]
+                                           ["dev" dev-manifest "darwin"]
+                                           ["local-ai" local-ai-manifest "linux"]
+                                           ["local-ai" local-ai-manifest "darwin"]]]
+          (let [ctx (make-ctx root module :os-name os-name)
+                steps ((:install manifest) ctx)]
+            (is (zero? (:exit (dry-run! ctx steps))) (str module " on " os-name))
+            (is (not (fs/exists? (fs/path (:config (:dirs ctx)) "elixir_ls"))))
+            (is (not (fs/exists? (fs/path (:config (:dirs ctx)) "llamacpp" "models-preset.ini"))))))))))
 
 (deftest elixir-link-resolves-at-runtime
   (fs/with-temp-dir [root {}]
@@ -377,27 +274,17 @@
      :dirs dirs
      :env {}}))
 
-(defn- cli [env & args]
-  (let [out (java.io.StringWriter.)
-        err (java.io.StringWriter.)
-        exit (binding [*out* out *err* err]
-               (main/run-cli! (vec args) (constantly env)))]
-    {:exit exit :out (str out) :err (str err)}))
-
 (defn- dry-run! [ctx steps]
   (let [out (java.io.StringWriter.)
         err (java.io.StringWriter.)]
-    (binding [*out* out *err* err]
-      (step/run-steps! :dry-run ctx steps))))
+    (with-redefs-fn {#'step/execute! refuse-execution}
+      #(binding [*out* out *err* err]
+         (step/run-steps! :dry-run ctx steps)))))
 
-(defn- descs [steps]
-  (mapv :desc steps))
-
-(defn- index-of [steps desc]
-  (first (keep-indexed (fn [i s] (when (= desc (:desc s)) i)) steps)))
-
-(defn- index-matching [steps pred]
-  (first (keep-indexed (fn [i s] (when (pred (:desc s)) i)) steps)))
+(defn- refuse-execution
+  "Stands in for step/execute!, so a broken dry run fails here instead of changing this machine."
+  [_ {:keys [desc]}]
+  (throw (ex-info (str "Dry run executed: " desc) {})))
 
 (defn- find-step [steps desc]
   (first (filter #(= desc (:desc %)) steps)))

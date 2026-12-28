@@ -1,4 +1,5 @@
 (ns agent.kit-refs-test
+  "Real capture paths, untrusted inputs and store state for design references."
   (:require [agent.ask :as ask]
             [agent.kit.browser :as browser]
             [agent.kit.design :as design]
@@ -73,6 +74,15 @@
                 (is (= "Tight 3-column operations console" (get refreshed "why")))
                 (is (= "calm tabular" (get-in refreshed ["description" "mood"])))))))
 
+        (testing "local HTML is captured through its file URL"
+          (let [html (fs/path root "local.html")
+                _ (spit (str html) (str "<!doctype html><html><head><title>Local Fixture</title></head>"
+                                        "<body style='background:#123456'><h1>Local</h1></body></html>"))
+                card (capture/add! ctx {:target (str html) :by "Local Team, 2024" :wait 0})
+                dir (library/ref-dir (:env ctx) (get card "id"))]
+            (is (= "Local Fixture" (get card "title")))
+            (is (every? #(fs/regular-file? (fs/path dir %)) ["desktop.png" "phone.png"]))))
+
         (testing "slides URL captures only 1920x1080 slides.png"
           (let [card (add-local! ctx {:target (str base-url "/slides")
                                       :type "slides"
@@ -136,7 +146,9 @@
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only http, https and local files"
                                 (capture/add! ctx {:target "javascript:alert(1)" :type nil :why nil})))
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only http, https and local files"
-                                (capture/add! ctx {:target "ftp://example.com/a" :type nil :why nil}))))
+                                (capture/add! ctx {:target "ftp://example.com/a" :type nil :why nil})))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"invalid URL"
+                                (capture/add! ctx {:target "https:///no-host" :by "Team, 2021"}))))
 
         (testing "sandboxed Chromium is invoked without --no-sandbox and dies with guidance when blocked"
           (let [argv-log (fs/path root "chromium-argv.txt")
@@ -188,7 +200,22 @@
       (is (thrown? clojure.lang.ExceptionInfo (capture/validate-measurements (assoc valid "density_score" Double/NaN))))
       (is (thrown? clojure.lang.ExceptionInfo (capture/validate-measurements (assoc valid "palette" [{"color" "red" "share" 1.0}]))))
       (is (thrown? clojure.lang.ExceptionInfo (capture/validate-measurements (assoc-in valid ["counts" "tables"] -3))))
-      (is (thrown? clojure.lang.ExceptionInfo (capture/validate-measurements (assoc valid "title" 42)))))
+      (is (thrown? clojure.lang.ExceptionInfo (capture/validate-measurements (assoc valid "title" 42))))
+      (is (thrown? clojure.lang.ExceptionInfo (capture/validate-measurements (assoc valid "fonts" [{"family" 42 "share" 0.5}]))))
+      (is (thrown? clojure.lang.ExceptionInfo (capture/validate-measurements (assoc valid "fonts" [{"family" "Georgia" "share" 1.5}]))))
+      (is (thrown? clojure.lang.ExceptionInfo (capture/validate-measurements (assoc-in valid ["sections" 0 "x"] 100001))))
+      (is (thrown? clojure.lang.ExceptionInfo (capture/validate-measurements (assoc valid "radii" "4px")))))
+    (testing "valid fractional shares and negative widths are clamped"
+      (let [clean (capture/validate-measurements
+                   (-> valid
+                       (assoc "fonts" [{"family" "Georgia" "share" 0.5}])
+                       (assoc "palette" [{"color" "#ffffff" "share" 0.5}])
+                       (assoc "sections" [{"tag" "section" "x" 0 "y" 0 "w" -5 "h" 1}])))]
+        (is (= 0.5 (get-in clean ["fonts" 0 "share"])))
+        (is (= 0.5 (get-in clean ["palette" 0 "share"])))
+        (is (= 0 (get-in clean ["sections" 0 "w"]))))
+      (is (= ["airy" "airy" "medium" "medium" "dense"]
+             (mapv capture/derive-density [0 14.999 15 44.999 45]))))
     (testing "oversized lists, huge strings, control characters and extra section fields are bounded/stripped"
       (let [hostile (-> valid
                         (assoc "title" (str "\u001b[31m" (apply str (repeat 400 "A")) "\u0000"))
@@ -198,6 +225,8 @@
                                                            "x" 0 "y" 0 "w" 100 "h" 100}))))
             clean (capture/validate-measurements hostile)]
         (is (<= (count (get clean "title")) 200))
+        (is (str/includes? (get clean "title") "AAA"))
+        (is (str/ends-with? (get clean "title") "…"))
         (is (not (str/includes? (get clean "title") "\u001b")))
         (is (not (str/includes? (get clean "title") "\u0000")))
         (is (= 12 (count (get clean "fonts"))))
@@ -215,6 +244,26 @@
                               (library/ref-dir env bad)))
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"invalid ref id"
                               (refs/run-ref ctx ["show" bad])))))))
+
+(deftest failed-contact-sheet-leaves-nothing-and-list-ignores-bad-folders
+  (fs/with-temp-dir [root {}]
+    (let [ctx (test-ctx root)
+          env (:env ctx)
+          refs-root (library/refs-dir env)
+          png (make-png! ctx (fs/path root "card.png") "rectangle 0,0 31,63")]
+      (seed-card! env {:id "sheet-11111111" :at 10 :type "app" :title "Sheet" :png png})
+      (doseq [bad [".staging" "INVALID"]]
+        (let [dir (fs/path refs-root bad)]
+          (fs/create-dirs dir)
+          (spit (str (fs/path dir "card.json")) (state/json-string {"id" bad}))))
+      (is (= ["sheet-11111111"] (mapv #(get % "id") (library/list-cards env))))
+      (let [c (assoc ctx :which-fn (fn [cmd] (when (= cmd "magick") "magick")))]
+        (with-redefs [spec/run (fn [_ argv _]
+                                 (if (some #{"montage"} argv)
+                                   {:exit 1 :out "" :err "magick failed"}
+                                   {:exit 0 :out "" :err ""}))]
+          (is (nil? (library/build-contact-sheet! c env (library/list-cards env))))
+          (is (empty? (fs/list-dir (fs/path refs-root ".sheets")))))))))
 
 (deftest search-ranks-folds-accents-filters-and-sanitizes-output
   (fs/with-temp-dir [root {}]
@@ -265,6 +314,14 @@
         (is (= ["generic-22222222"] (mapv #(get % "id") (library/catalog env {:type "app" :density "airy"}))))
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"takes no brief"
                               (refs/run-refs ctx ["--catalog" "painel"]))))
+      (testing "search and catalog reject invalid filters and truncate text visibly"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"--limit must be an integer between 1 and"
+                              (library/search env {:limit 0})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"invalid --type"
+                              (library/search env {:type "poster"})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"invalid --density"
+                              (library/catalog env {:density "packed"})))
+        (is (= "abcd…" (library/sanitize-text "abcdef" 5))))
       (testing "no match reports fallback and returns newest cards of that type"
         (let [res (library/search env {:brief "zzzznonexistent" :type "app"})]
           (is (true? (:fallback? res)))
@@ -283,7 +340,11 @@
                                        (str/split-lines text))]
             (is (<= 2 (count card-lines) 6))
             (is (some #(str/includes? % "source: https://fin.example/painel") card-lines))
-            (is (some #(str/includes? % "by: Estúdio Sul, 2021") card-lines))))))))
+            (is (some #(str/includes? % "by: Estúdio Sul, 2021") card-lines)))))
+      (testing "cards without a timestamp still search"
+        (seed-card! env {:id "legacy-44444444" :at nil :title "Legacy" :png p1})
+        (is (= ["legacy-44444444"]
+               (mapv #(get % "id") (:cards (library/search env {:brief "legacy"})))))))))
 
 (deftest draw-skips-used-axes-for-same-project-and-run
   (fs/with-temp-dir [root {}]
@@ -397,14 +458,15 @@
   test environment itself is a nested sandbox that blocks Chromium's sandbox,
   fall back to running Chromium on the local 127.0.0.1 fixture without sandbox."
   [ctx opts]
-  (try
-    (capture/add! ctx opts)
-    (catch clojure.lang.ExceptionInfo e
-      (if (and (str/includes? (or (::spec/message (ex-data e)) (ex-message e) "") "outside it")
-               (str/starts-with? (str (:target opts)) "http://127.0.0.1:"))
-        (with-redefs [browser/browse! (fn [c u s o] (real-browse! c u s (assoc o :sandbox? false)))]
-          (capture/add! ctx opts))
-        (throw e)))))
+  (let [opts (assoc opts :wait 0)]
+    (try
+      (capture/add! ctx opts)
+      (catch clojure.lang.ExceptionInfo e
+        (if (and (str/includes? (or (::spec/message (ex-data e)) (ex-message e) "") "outside it")
+                 (str/starts-with? (str (:target opts)) "http://127.0.0.1:"))
+          (with-redefs [browser/browse! (fn [c u s o] (real-browse! c u s (assoc o :sandbox? false)))]
+            (capture/add! ctx opts))
+          (throw e))))))
 
 (def ^:private app-fixture-html
   (str "<!doctype html><html><head><title>Ops Console Fixture</title><style>"

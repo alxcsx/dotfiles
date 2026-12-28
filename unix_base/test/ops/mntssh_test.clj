@@ -2,6 +2,7 @@
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
+            [dot.exec :as exec]
             [ops.mntssh :as mntssh]))
 
 (declare capture)
@@ -83,6 +84,54 @@
       (let [r (capture #(mntssh/run-cli ["-u" "host"] opts))]
         (is (= 0 (:exit r)))
         (is (str/includes? (:out r) (str "mntssh: not mounted: " base "/host")))))))
+
+(deftest mntssh-cli-errors-and-live-commands
+  (fs/with-temp-dir [root {}]
+    (let [base (fs/path root "mnt")
+          vars {"HOME" (str root) "DOT_OS" "linux" "MNTSSH_DIR" (str base)}]
+      (is (= 1 (:exit (capture #(mntssh/run-cli [] {:vars vars})))))
+      (is (= 1 (:exit (capture #(mntssh/run-cli ["--bogus"] {:vars vars})))))
+      (is (= 1 (:exit (capture #(mntssh/run-cli ["-u"] {:vars vars})))))
+      (let [r (capture #(mntssh/run-cli ["host"] {:vars vars :which (constantly false)}))]
+        (is (= 1 (:exit r)))
+        (is (str/includes? (:err r) "sshfs not found")))
+      (is (not (fs/exists? base)))
+      (let [calls (atom [])
+            umount-fails (atom false)]
+        (with-redefs [exec/run! (fn [argv opts]
+                                  (swap! calls conj [argv opts])
+                                  (if (and (= "umount" (first argv)) @umount-fails) 5 0))]
+          (let [r (capture #(mntssh/run-cli ["user@host:/path"]
+                                            {:vars vars :which (constantly true)
+                                             :mounted-fn (constantly false)}))]
+            (is (= 0 (:exit r)))
+            (is (str/includes? (:out r) (str "Mounted user@host:/path -> " base "/host (ro)")))
+            (is (= [[["sshfs" "user@host:/path" (str base "/host")
+                      "-o" "reconnect" "-o" "ServerAliveInterval=15"
+                      "-o" "ServerAliveCountMax=3" "-o" "follow_symlinks" "-o" "ro"]
+                     {:inherit true}]] @calls)))
+          (reset! calls [])
+          (let [r (capture #(mntssh/run-cli ["-u" "host"]
+                                            {:vars (assoc vars "DOT_OS" "darwin")
+                                             :which (constantly false)
+                                             :mounted-fn (constantly true)}))]
+            (is (= 0 (:exit r)))
+            (is (= [["umount" (str base "/host")]] (mapv first @calls))))
+          (reset! calls [])
+          (reset! umount-fails true)
+          (let [r (capture #(mntssh/run-cli ["-u" "host"]
+                                            {:vars (assoc vars "DOT_OS" "darwin")
+                                             :which (constantly false)
+                                             :mounted-fn (constantly true)}))]
+            (is (= 0 (:exit r)))
+            (is (= [["umount" (str base "/host")] ["diskutil" "unmount" (str base "/host")]]
+                   (mapv first @calls)))))))
+    (is (true? (mntssh/is-mounted? "/m" {:os "linux" :which #(when (= "mountpoint" %) %)
+                                         :run-capture (fn [_] {:exit 0})})))
+    (is (true? (mntssh/is-mounted? "/m" {:os "darwin" :which (constantly false)
+                                         :run-capture (fn [_] {:exit 0 :out "x on /m (macfuse)\n"})})))
+    (is (false? (mntssh/is-mounted? "/m" {:os "darwin" :which (constantly false)
+                                          :run-capture (fn [_] {:exit 0 :out "x on /other\n"})})))))
 
 (defn capture [f]
   (let [out (java.io.StringWriter.)

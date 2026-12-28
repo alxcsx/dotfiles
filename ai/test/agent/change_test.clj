@@ -17,7 +17,7 @@
 (deftest measures-added-lines-within-the-spec-files
   (fs/with-temp-dir [root {}]
     (let [{:keys [main tree]} (repo-with-worktree root)
-          ctx (context root tree "src/**\ntest/**")]
+          ctx (context root tree "src/**\ntest/**\n.agents/**")]
       (is (= {"files" 3 "lines" 7 "test_lines" 1} (into {} (measured-run ctx tree))))
       (let [saved (state/read-json (state/join-path (state/agents-dir (:env ctx)) "changes" (str rid ".json")))]
         (is (= (str (fs/real-path main)) (get saved "checkout")) "the main checkout, not the linked worktree")
@@ -26,12 +26,17 @@
 
 (deftest a-run-that-cannot-be-measured-reports-nothing
   (fs/with-temp-dir [root {}]
-    (let [{:keys [tree]} (repo-with-worktree root)
-          ctx (context root tree "")]
+    (let [{:keys [main tree]} (repo-with-worktree root)
+          ctx (context root tree "")
+          base (change/snapshot ctx (str tree))]
       (is (nil? (change/measure! ctx rid)) "no recorded diff base")
       (is (nil? (change/measure! ctx "bad")))
-      (state/write-json! (state/launch-path (:env ctx) rid) {"diff_base" {"commit" "0000000000000000000000000000000000000000"}})
-      (is (nil? (change/measure! ctx rid)) "a commit git does not know"))))
+      (state/write-json! (state/launch-path (:env ctx) rid)
+                         {"diff_base" (assoc base "commit" "0000000000000000000000000000000000000000")})
+      (is (nil? (change/measure! ctx rid)) "a commit git does not know")
+      (git! main "config" "extensions.worktreeConfig" "true")
+      (state/write-json! (state/launch-path (:env ctx) rid) {"diff_base" base})
+      (is (nil? (change/measure! ctx rid)) "a child-writable worktree config is not trusted"))))
 
 (deftest links-made-by-a-child-are-not-read
   (fs/with-temp-dir [root {}]
@@ -69,7 +74,7 @@
       (report! (- now 100))
       (change/record-fates! ctx)
       (is (empty? (fates)) "too recent to judge")
-      (report! (- now (* 4 86400)))
+      (report! (- now (* 3 86400)))
       (change/record-fates! ctx)
       (change/record-fates! ctx)
       (is (= [["kid" rid 2 4]] (mapv (juxt #(get % "name") #(get % "run_id") #(get % "kept") #(get % "added")) (fates))))
@@ -85,7 +90,8 @@
   (spit (str path) content))
 
 (defn- git! [dir & args]
-  (apply bp/shell {:dir (str dir) :out :discard :err :discard} "git" "-c" "user.email=t@e.com" "-c" "user.name=T" args))
+  (apply bp/shell {:dir (str dir) :out :discard :err :discard}
+         "git" "-c" "user.email=t@e.com" "-c" "user.name=T" "-c" "commit.gpgsign=false" args))
 
 (defn- repo-with-worktree [root]
   (let [main (fs/create-dirs (fs/path root "main"))

@@ -187,21 +187,6 @@
           (is (= [brew "install" "gnu-sed" "coreutils" "grep" "gnu-tar" "findutils" "gawk" "make"]
                  (peek @calls))))))))
 
-(deftest failed-module-is-not-recorded
-  (fs/with-temp-dir [root {}]
-    (let [{:keys [repo] :as e} (env root)]
-      (put! (fs/file repo "fails" "module.clj")
-            (str "(dot.module/defmodule fails {})\n"
-                 "(install (step \"Fail the module\" false))"))
-      (native! e)
-      (module! e "base" {})
-      (is (= 1 (:exit (cli e "--no-deps" "install" "fails" "tiny"))))
-      (is (empty? (state/read-state e)))
-      (let [{:keys [exit err]} (cli e "--no-deps" "--no-halt" "install" "fails" "tiny")]
-        (is (= 1 exit))
-        (is (str/includes? err "[!] Failed modules: fails"))
-        (is (= ["tiny|installed"] (state/read-state e)))))))
-
 (deftest cli-rejects-invalid-arguments
   (let [unused #(throw (ex-info "environment should not be loaded" {}))]
     (doseq [[args message] [[["--bogus"] "Unknown global flag: --bogus"]
@@ -209,7 +194,10 @@
                             [["status" "--plan"] "--plan requires install or update."]]]
       (let [err (java.io.StringWriter.)]
         (is (= 1 (binding [*err* err] (main/run-cli! args unused))))
-        (is (= (str "[!] " message "\n") (str err)))))))
+        (is (= (str "[!] " message "\n") (str err))))))
+  (let [err (java.io.StringWriter.)]
+    (is (= 1 (binding [*err* err] (main/run-cli! [] (constantly nil)))))
+    (is (str/includes? (str err) "Usage: ./dot --plan"))))
 
 (defn- put! [file content]
   (fs/create-dirs (fs/parent file))

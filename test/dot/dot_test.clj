@@ -4,9 +4,10 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dot.main :as main]
+            [dot.module :as module]
             [dot.os :as os]))
 
-(declare repo make-env module! raw-module! plan expected-plan expect-failure os-fixture!)
+(declare repo make-env put! module! raw-module! plan expected-plan expect-failure os-fixture!)
 
 (deftest hard-and-order-only-dependencies
   (fs/with-temp-dir [root {}]
@@ -29,6 +30,9 @@
     (testing "janga"
       (expected-plan (make-env root {:host "janga"}) ["install"]
                      "zsh\ndev\nkitty\nemacs\nunix_base\narch_desktop\nai\nlocal-ai\n"))
+    (testing "macos host"
+      (expected-plan (make-env root {:host "mac" :os "darwin" :distro "macos"}) ["install" "macos"]
+                     "unix_base\nmacos\n"))
     (testing "unlisted host"
       (expect-failure (make-env root {:host "unlisted"}) ["install"] "hosts/unlisted/modules"))))
 
@@ -91,6 +95,23 @@
         (testing (str "host " host)
           (is (zero? exit) (str "Host " host " failed to plan:\n" err)))))))
 
+(deftest module-contract-and-default-dir
+  (fs/with-temp-dir [root {}]
+    (let [tree (str (fs/path root "tree"))]
+      (put! (fs/file tree "no-install" "module.clj") "(dot.module/defmodule no-install {})")
+      (put! (fs/file tree "no-header" "module.clj") "(dot.module/install)")
+      (put! (fs/file tree "here-mod" "module.clj")
+            (str "(dot.module/defmodule here-mod {})\n"
+                 "(install (link \"file\" :to (str (here \"dest\"))))\n"))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid module contract"
+                            (module/load-module (str (fs/path tree "no-install")))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid module contract"
+                            (module/load-module (str (fs/path tree "no-header")))))
+      (let [manifest (module/load-module (str (fs/path tree "here-mod")))
+            steps ((:install manifest) {:repo tree :dirs {}})]
+        (is (= (str (fs/path tree "here-mod" "dest"))
+               (nth (:cmd (first steps)) 3)))))))
+
 (deftest plan-leaves-state-file-absent
   (fs/with-temp-dir [root {}]
     (let [env (make-env root {:host "derby"})]
@@ -145,7 +166,8 @@
          base (os/platform vars)]
      (assoc base
             :repo (or repo-dir repo)
-            :host (os/host base (or host "DERBY.example"))))))
+            :host (os/host base (or host "DERBY.example"))
+            :env vars))))
 
 (defn- cli [env & args]
   (let [out (java.io.StringWriter.)

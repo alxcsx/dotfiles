@@ -1,0 +1,7 @@
+{
+  "imports": {
+    "gpui-kit": "./stubs/gpui-kit.js",
+    "gpui-base": "./stubs/gpui-base.js",
+    "herdr": "./stubs/herdr.js"
+  }
+}

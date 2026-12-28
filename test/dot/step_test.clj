@@ -1,5 +1,6 @@
 (ns dot.step-test
   (:require [babashka.fs :as fs]
+            [babashka.process :as proc]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
             [dot.step :as step]))
@@ -33,10 +34,12 @@
                  {:desc "Touch marker" :cmd ["touch" "run marker"]}]
           halted (run :run ctx steps)]
       (is (= 1 (:exit halted)))
+      (is (= 2 (:next-number halted)))
       (is (not (fs/exists? marker)))
       (is (str/includes? (:err halted) "\t\tfixture-error"))
       (let [continued (run :run (assoc ctx :halt? false) steps)]
         (is (= 1 (:exit continued)))
+        (is (= 3 (:next-number continued)))
         (is (fs/regular-file? marker))
         (is (str/includes? (:err continued) "[OK] [fixture:2] Success"))))))
 
@@ -54,7 +57,51 @@
       (is (not (fs/exists? backup)))
       (is (zero? (:exit (run :run ctx steps))))
       (is (= "old\n" (slurp backup)))
-      (is (= "new\n" (slurp target))))))
+      (is (= "new\n" (slurp target)))
+      (spit target "middle\n")
+      (is (zero? (:exit (run :run ctx [{:desc "Replace again" :backup true
+                                        :cmd ["/bin/sh" "-c" "echo final > \"$1\"" "sh" "target"]}]))))
+      (is (= "middle\n" (slurp backup)))
+      (is (= "final\n" (slurp target))))))
+
+(deftest verbose-commands-inherit-output
+  (let [calls (atom [])
+        ctx {:module "fixture" :repo "."}
+        step {:desc "Run command" :cmd ["true"]}]
+    (with-redefs [proc/process (fn [opts]
+                                 (swap! calls conj opts)
+                                 (delay {:exit 0 :err "" :out ""}))]
+      (is (zero? (:exit (run :run (assoc ctx :verbose true) [step]))))
+      (is (= {:out :inherit :err :inherit} (select-keys (first @calls) [:out :err])))
+      (reset! calls [])
+      (let [result (run :run (assoc ctx :verbose false) [step])]
+        (is (zero? (:exit result)))
+        (is (not (str/includes? (:err result) "--- Verbose Output ---")))
+        (is (= {:out :discard :err :string} (select-keys (first @calls) [:out :err])))))))
+
+(deftest invalid-steps-are-refused
+  (let [ctx {:module "fixture" :repo "."}]
+    (doseq [[bad message]
+            [[{:cmd ["true"]} "missing :desc"]
+             [{:desc "both" :cmd ["true"] :fn (constantly true)} "needs exactly one of :cmd or :fn"]
+             [{:desc "empty" :cmd []} ":cmd must be a non-empty vector of strings or a function"]
+             [{:desc "non-string" :cmd ["true" 1]} ":cmd must be a non-empty vector of strings or a function"]
+             [{:desc "bad fn" :fn :not-a-fn} ":fn must be a function"]
+             [{:desc "bad skip" :skip-if true :fn (fn [_] nil)} ":skip-if must be a function"]
+             [{:desc "bad run" :run-if true :fn (fn [_] nil)} ":run-if must be a function"]
+             [{:desc "bad backup" :backup true :fn (fn [_] nil)} ":backup needs a target path or :cmd"]]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo (re-pattern (java.util.regex.Pattern/quote message))
+                            (step/run-steps! :plan ctx [bad]))))
+    (is (thrown-with-msg?
+         clojure.lang.ExceptionInfo #"Unknown step mode: :bogus" (step/run-steps!
+                                                                  :bogus ctx []))))
+  (fs/with-temp-dir [root {}]
+    (let [marker (fs/file root "marker")
+          result (run :run {:module "fixture" :repo (str root)}
+                      [{:desc "invalid" :cmd ["true"] :fn (fn [_] (spit (str marker) "x"))}])]
+      (is (= 1 (:exit result)))
+      (is (= :failed (:status (first (:results result)))))
+      (is (not (fs/exists? marker))))))
 
 (deftest closed-os-dispatch
   (is (= [:mac] (step/on-os {:module "fixture" :os "darwin"} "Set up" {:darwin [:mac]})))

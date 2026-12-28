@@ -1,7 +1,9 @@
 (ns agent.ask-test
+  "Child lifecycle, report delivery, and parent-owned permission decisions."
   (:require [agent.ask :as ask]
             [agent.cooldown :as cooldown]
             [agent.kit :as kit]
+            [agent.proc :as agent-proc]
             [agent.runs :as runs]
             [agent.spawn :as spawn]
             [agent.spec :as spec]
@@ -30,21 +32,24 @@
     (fs/with-temp-dir [root {}]
       (let [hc (fs/path root "hc")
             env (assoc (isolated-env root) "PATH" (System/getenv "PATH"))
-            ctx (ask/context env {:cwd (str root) :hc (str hc)})]
+            ctx (ask/context env {:cwd (str root) :hc (str hc)})
+            detach! agent-proc/detach!
+            launched (atom nil)]
         (write-text! hc (str "#!/bin/sh\nprintf '%s\n' \"$@\" > close-args\n"
                              "ps -o sid= -p \"$$\" > close-session\n"))
         (fs/set-posix-file-permissions hc "rwx------")
-        (let [p (#'ask/close-later ctx "worker")
-              result (deref p 8000 ::timeout)]
-          (if (= result ::timeout)
-            (do
-              (proc/destroy-tree p {:force true})
-              (is false "Delayed close timed out"))
-            (do
-              (is (= 0 (:exit result)))
-              (is (= "kill\nworker\n" (read-text (fs/path root "close-args"))))
-              (is (= (str (.pid ^Process (:proc p)))
-                     (str/trim (read-text (fs/path root "close-session"))))))))))))
+        (let [p (with-redefs [agent-proc/detach! (fn [opts]
+                                                   (reset! launched opts)
+                                                   (is (pos? (:delay opts)))
+                                                   (detach! (assoc opts :delay 0)))]
+                  (#'ask/close-later ctx "worker"))
+              result (deref p 8000 nil)]
+          (when-not result (proc/destroy-tree p {:force true}))
+          (is (= [(str hc) "kill" "worker"] (:cmd @launched)))
+          (is (= 0 (:exit result)) "nil: the delayed close timed out")
+          (is (= "kill\nworker\n" (read-text (fs/path root "close-args"))))
+          (is (= (str (.pid ^Process (:proc p)))
+                 (str/trim (read-text (fs/path root "close-session"))))))))))
 
 (deftest stale-run-reaper
   (fs/with-temp-dir [root {}]
@@ -199,6 +204,9 @@
       (let [out (with-out-str (is (= 0 (ask/pending ctx))))]
         (is (str/includes? out "req-1"))
         (is (not (str/includes? out "req-2"))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"belongs to 'other'"
+                            (ask/decide ctx "allow" "req-2" "not mine")))
+      (is (not (fs/exists? (fs/path dir "req-2.decision.json"))))
       (is (= "allow req-1 (fine)\n"
              (with-out-str (is (= 0 (ask/decide ctx "allow" "req-1" "fine"))))))
       (is (= {"decision" "allow" "reason" "fine"}

@@ -68,6 +68,14 @@
       (is (= [["followup" "kid" 300 "follow-up-run-0123456789"]]
              (mapv (juxt #(get % "event") #(get % "name") #(count (get % "text")) #(get % "run_id")) (journal ctx)))))))
 
+(deftest a-follow-up-keeps-only-a-valid-run-id
+  (fs/with-temp-dir [root {}]
+    (let [ctx (context root)]
+      (grade/log-follow-up! ctx {"name" "kid" "labels" {"run_id" "bad id"}} "text")
+      (grade/log-follow-up! ctx {"address" "t2" "labels" {"run_id" "good-run-0123456789"}} "more")
+      (is (= [["kid" "text" nil] ["t2" "more" "good-run-0123456789"]]
+             (mapv (fn [event] (mapv #(get event %) ["name" "text" "run_id"])) (journal ctx)))))))
+
 (defn- context [root]
   (ask/context {"HOME" (str root) "XDG_STATE_HOME" (str (fs/path root "state"))}
     {:cwd (str root) :now-fn (constantly 1000)}))

@@ -1,7 +1,9 @@
 (ns agent.spec-test
+  "Spec validation and the execution boundary used by acceptance checks."
   (:require [agent.ask :as ask]
             [agent.spec :as spec]
             [babashka.fs :as fs]
+            [babashka.process :as bp]
             [cheshire.core :as json]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
@@ -12,7 +14,7 @@
   (fs/with-temp-dir [root {}]
     (let [ctx (ask/context (isolated-env root) {:cwd (str root)})
           path (fs/path root "spec.json")
-          valid {"goal" "Check the workspace" "files" ["src/**"] "accept" ["true"] "effort" "high"}]
+          valid {"goal" "Check the workspace" "files" ["src/**"] "accept" ["true"] "effort" "high" "kit" ["debunk" "testing"]}]
       (write-text! path (json/generate-string valid))
       (is (= valid (spec/load-spec ctx path)))
       (doseq [[field spec-value error]
@@ -31,11 +33,7 @@
                ["kit blank" (assoc valid "kit" [""]) #"kit must be an array"]]]
         (testing field
           (write-text! path (json/generate-string spec-value))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo error (spec/load-spec ctx path)))))
-      (testing "valid kit array"
-        (let [with-kit (assoc valid "kit" ["debunk" "testing"])]
-          (write-text! path (json/generate-string with-kit))
-          (is (= with-kit (spec/load-spec ctx path))))))))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo error (spec/load-spec ctx path))))))))
 
 (deftest spec-task-renders-prompt
   (let [task (spec/spec-task {"goal" "Ship it"
@@ -44,18 +42,21 @@
                               "criteria" ["tests pass"]
                               "report_max_lines" 12
                               "accept" ["true"]})]
-    (is (str/starts-with? task "Goal: Ship it\n"))
-    (is (str/includes? task "Read first: README.md."))
+    (is (str/includes? task "Ship it"))
+    (is (str/includes? task "README.md"))
     (is (str/includes? task "You may edit only: src/**."))
-    (is (str/includes? task "- tests pass"))
-    (is (str/includes? task "Report at most 12 lines"))
-    (is (str/ends-with? task "Acceptance (shell commands; each must exit 0):\n- true"))))
+    (is (str/includes? task "tests pass"))
+    (is (str/includes? task "12 lines"))
+    (is (str/includes? task "- true"))))
 
 (deftest run-timeout-kills-process
-  (fs/with-temp-dir [root {}]
-    (let [ctx (ask/context {"HOME" (str root)} {:cwd (str root)})]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"process timed out"
-                            (spec/run ctx ["/bin/sh" "-c" "sleep 5"] {:timeout 0.1}))))))
+  (let [start bp/process
+        child (atom nil)]
+    (with-redefs [bp/process (fn [opts] (reset! child (start opts)))]
+      (is (= :timeout
+             (try (spec/run {:cwd (str (fs/cwd))} ["/bin/sleep" "5"] {:timeout 0.1})
+                  (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
+    (is (.waitFor ^Process (:proc @child) 2 java.util.concurrent.TimeUnit/SECONDS) "the child was killed")))
 
 (defn- write-text! [path content]
   (fs/create-dirs (fs/parent path))

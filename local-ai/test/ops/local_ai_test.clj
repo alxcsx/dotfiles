@@ -2,6 +2,7 @@
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
+            [dot.exec :as exec]
             [ops.local-ai-pull :as pull]))
 
 (declare capture put! ex-code)
@@ -63,6 +64,8 @@
   (let [p (pull/parse-args ["--host"] {:vars {"DOT_HOST" "Janga"
                                               "DOT_OS" "linux" "HOME" "/tmp"}})]
     (is (= "janga" (:host-name p))))
+  (is (= 0 (:exit (capture #(pull/run-cli ["--help"] {})))))
+  (is (= 2 (:exit (capture #(pull/run-cli ["--bogus"] {})))))
   (let [p (pull/parse-args ["--profile" "gpu-8gb"])]
     (is (= :profile (:mode p)))
     (is (= "gpu-8gb" (:profile p))))
@@ -121,6 +124,32 @@
                            :which (constantly false)
                            :free-gb (constantly 1)})))))))
 
+(deftest pull-checks-model-size-plus-headroom
+  (fs/with-temp-dir [root {}]
+    (let [models (str (fs/path root "models"))
+          entry (first (pull/parse-manifest "local-fast|gpu-8gb|r/f|model.gguf|5" :global))
+          run (fn [free]
+                (let [calls (atom [])]
+                  (with-redefs [exec/run! (fn [argv _]
+                                            (swap! calls conj argv)
+                                            (when (= "curl" (first argv))
+                                              (spit (nth argv 5) "data"))
+                                            0)]
+                    (let [code (binding [*out* (java.io.StringWriter.)]
+                                 (ex-code #(pull/pull-one! entry {:models-dir models
+                                                                  :which (constantly false)
+                                                                  :free-gb (constantly free)})))]
+                      [code @calls]))))]
+      (let [[code calls] (run 12)]
+        (is (= 1 code))
+        (is (empty? calls))
+        (is (not (fs/exists? (fs/path models "model.gguf")))))
+      (let [[code calls] (run 13)]
+        (is (= 0 code))
+        (is (= [["curl" "-fL" "-C" "-" "-o" (str models "/model.gguf.part")
+                 "https://huggingface.co/r/f/resolve/main/model.gguf"]] calls))
+        (is (= "data" (slurp (str (fs/path models "model.gguf")))))))))
+
 (defn capture [f]
   (let [out (java.io.StringWriter.)
         err (java.io.StringWriter.)]
@@ -136,6 +165,5 @@
 (defn ex-code [f]
   (try
     (f)
-    nil
     (catch clojure.lang.ExceptionInfo e
       (:ops-exit (ex-data e)))))

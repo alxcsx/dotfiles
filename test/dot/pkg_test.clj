@@ -43,7 +43,22 @@
         (reset! calls [])
         (is (= 0 ((:fn (first (apply pkg/require-pkgs ctx pkgs))) ctx)))
         (is (= expected @calls)))
-      (is (pkg/pkg-installed? {:os "linux" :distro "other"} "command-on-path")))))
+      (is (pkg/pkg-installed?
+           {:os "linux" :distro "other"} "command-on-path")))))
+
+(deftest install-failure-stops-later-commands
+  (let [calls (atom [])]
+    (with-redefs [fs/which identity
+                  proc/process (fn [{:keys [cmd]}]
+                                 (swap! calls conj cmd)
+                                 (delay (cond
+                                          (#{"-Qq" "ls"} (second cmd)) {:exit 1}
+                                          (some #{"pacman"} cmd) {:exit 7}
+                                          :else {:exit 0})))]
+      (let [step (first (pkg/require-pkgs {:os "linux" :distro "arch"} "foo" "aur:bar"))]
+        (is (= 7 ((:fn step) {:os "linux" :distro "arch"}))))
+      (is (= ["sudo" "-n" "pacman" "-S" "--needed" "--noconfirm" "foo"] (peek @calls)))
+      (is (not-any? #(= "yay" (first %)) @calls)))))
 
 (deftest tools-and-remote-actions
   (let [root (fs/create-temp-dir)

@@ -1,0 +1,20 @@
+// Stands in for Herdr's built-in "herdr" module, so its mods can be imported in tests.
+const h=()=>globalThis.__herdr;const fail=(...a)=>{throw new Error('herdr stub: '+JSON.stringify(a))};
+export const shared=k=>h().shared[k];
+export const setShared=(k,v)=>{h().shared[k]=v};
+export const run=(c,a)=>{h().calls.push([c,a])};
+export const layout=()=>h().layout;
+export const layoutOptions=()=>h().layoutOptions;
+export const window=()=>h().window;
+export const exec=(...a)=>h().exec(...a);
+export const closeOverlay=fail;
+export const props=()=>({});
+export const theme=()=>({});
+export const keys=()=>[];
+export const machines=()=>[];
+export const openOverlay=fail;
+export const panes=()=>[];
+export const spaces=()=>[];
+export const hc=fail;
+export const watchFolder=fail;
+export const checking=()=>false;

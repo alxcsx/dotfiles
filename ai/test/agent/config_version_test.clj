@@ -1,8 +1,9 @@
 (ns agent.config-version-test
   (:require [agent.config-version :as config-version]
-            [agent.proc :as proc]
             [babashka.fs :as fs]
+            [babashka.process :as proc]
             [cheshire.core :as json]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is]]))
 
 (declare write! changed)
@@ -18,7 +19,7 @@
           after (fn [edit!] (let [before (snap)] (edit!) (changed before (snap))))]
       (write! root "agents/AGENTS.md" "rules")
       (roles {"agents" ["omp:a"]})
-      (is (= #{"prompt" "routing" "harness" "gate"} (set (keys (snap)))) "no git, no commit")
+      (is (empty? (select-keys (snap) ["commit" "dirty"])) "no git, no checkout metadata")
       (is (= #{} (after #(write! root "omp/config.yml.lock" ""))))
       (is (= #{} (after #(write! root "agy/settings.json" "{}"))) "another agent's settings")
       (is (= #{"harness"} (after #(write! root "omp/extensions/x.ts" "x"))))
@@ -35,24 +36,28 @@
   (fs/with-temp-dir [root {}]
     (let [ctx {:bin-dir (str (fs/path root "bin")) :env (into {} (System/getenv))}
           git (fn [& args]
-                (is (zero? (:exit (proc/run-capture
-                                   {:cmd (into ["git" "-C" (str root) "-c" "user.name=t" "-c" "user.email=t@t"
-                                                "-c" "commit.gpgsign=false"] args)} 5000)))))
+                (str/trim (:out (apply proc/shell {:dir (str root) :out :string :err :string}
+                                       "git" "-c" "user.name=t" "-c" "user.email=t@t"
+                                       "-c" "commit.gpgsign=false" args))))
           state #(select-keys (config-version/snapshot ctx "implement" "omp") ["commit" "dirty"])]
       (write! root "agents/roles.json" "{}")
       (git "init" "-q")
       (git "add" ".")
       (git "commit" "-qm" "one")
-      (is (re-matches #"[0-9a-f]{12}" (get (state) "commit")))
-      (is (false? (get (state) "dirty")))
-      (write! root "agents/roles.json" "{ }")
-      (is (true? (get (state) "dirty"))))))
+      (let [commit (git "rev-parse" "--short=12" "HEAD")]
+        (is (= {"commit" commit "dirty" false} (state)))
+        (write! root "agents/roles.json" "{ }")
+        (is (= {"commit" commit "dirty" true} (state)))))))
 
 (deftest unreadable-config-never-stops-a-launch
-  (is (nil? (config-version/snapshot {:bin-dir "/nonexistent/bin" :env {}} "implement" "omp"))))
+  (fs/with-temp-dir [root {}]
+    (let [ctx {:bin-dir (str (fs/path root "bin")) :env {}}]
+      (doseq [text [nil "{"]]
+        (when text (write! root "agents/roles.json" text))
+        (is (nil? (config-version/snapshot ctx "implement" "omp")) (or text "missing roles.json"))))))
 
 (defn- changed [before after]
-  (set (for [[part version] after :when (not= version (get before part))] part)))
+  (set (for [part (keys (merge before after)) :when (not= (get before part) (get after part))] part)))
 
 (defn- write! [root path text]
   (let [file (fs/path root path)]

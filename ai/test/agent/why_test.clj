@@ -39,6 +39,8 @@
     (is (= ["impl-a-1111"] (why/matching-runs events "impl-a-1111")))
     (is (= ["impl-b-2222"] (why/matching-runs events "b-22")))
     (is (= ["impl-a-1111" "impl-b-2222"] (why/matching-runs events "impl")))
+    (is (= ["impl-a-1111"]
+           (why/matching-runs (concat events [{"event" "start" "name" "impl-a-1111-longer"}]) "impl-a-1111")))
     (is (= [] (why/matching-runs events "nope")))))
 
 (deftest an-old-run-says-only-what-it-knows
@@ -110,13 +112,23 @@
         lines (why/report-lines events "impl-b-2222" prices)]
     (is (>= 45 (count lines)))
     (is (every? #(>= 120 (count %)) lines))
+    (is (str/includes?
+         (str/join "\n" (why/report-lines (assoc-in full-events [5 "kit_result" "open"] (vec (repeat 10 "x")))
+                                          "impl-b-2222" prices))
+         "(+2 more)"))
     (is (str/starts-with? (last lines) "Likely cause: "))))
 
 (deftest causes-follow-their-order
   (let [report-without (fn [& paths]
-                         (reduce (fn [events path] (update events 5 #(update-in % (butlast path) dissoc (last path))))
+                         (reduce (fn [events path]
+                                   (update events 5 #(if (next path)
+                                                       (update-in % (butlast path) dissoc (last path))
+                                                       (dissoc % (first path)))))
                                  full-events paths))
-        cause #(last (why/report-lines % "impl-b-2222" prices))]
+        cause #(last (why/report-lines % "impl-b-2222" prices))
+        cause-with-work (fn [work]
+                          (cause (assoc-in (report-without ["acceptance"] ["kit_result" "open"] ["tokens"])
+                                           [5 "work"] work)))]
     (is (str/includes? (cause (report-without ["acceptance" "passed"] ["acceptance" "total"])) "kit checks still open"))
     (is (str/includes? (cause (report-without ["acceptance" "total"] ["kit_result" "open"])) "model changed mid-run"))
     (is (str/includes? (cause (assoc-in (report-without ["acceptance" "total"] ["kit_result" "open"])
@@ -127,7 +139,12 @@
                        "skill own/other was never read"))
     (is (str/includes? (cause (report-without ["acceptance" "total"] ["kit_result" "open"] ["work" "models" "vendor/n"]
                                               ["work" "skills"]))
-                       "50% of the tokens came after the first stop"))))
+                       "50% of the tokens came after the first stop"))
+    (is (str/includes? (cause-with-work {"calls" 5 "failed" 5 "repeated" 0})
+                       "many failed or repeated calls (5 failed, 0 repeated of 5)"))
+    (is (str/includes? (cause-with-work {"calls" 5 "failed" 0 "repeated" 5})
+                       "many failed or repeated calls (0 failed, 5 repeated of 5)"))
+    (is (str/includes? (cause-with-work {"calls" 26 "failed" 5}) "Likely cause: unclear"))))
 
 (deftest an-ambiguous-name-lists-the-matches
   (fs/with-temp-dir [root {}]

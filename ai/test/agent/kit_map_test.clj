@@ -1,4 +1,5 @@
 (ns agent.kit-map-test
+  "Verify repository map graphs, summaries, and architecture report checks."
   (:require [agent.ask :as ask]
             [agent.kit.checks :as checks]
             [agent.kit.map :as repo-map]
@@ -21,7 +22,15 @@
            (repo-map/cochanges commits [["a" "b"] ["c" "a"]]))
         "importing pairs are explained already")
     (is (= [] (repo-map/cochanges (take 2 commits) [])) "twice is chance")
-    (is (= [] (repo-map/cochanges (repeat 5 (map str (range 40))) [])) "sweeping commits say nothing")))
+    (is (= [] (repo-map/cochanges (repeat 5 (map str (range 40))) [])) "sweeping commits say nothing")
+    (is (= [{"a" "a" "b" "b" "together" 3 "of" 4}]
+           (repo-map/cochanges (concat (repeat 3 ["a" "b"]) (repeat 3 ["a" "x"]) [["b" "y"]])
+                               [["a" "x"] ["b" "y"]]))
+        "the denominator is the rarer file's commit count")
+    (is (= [{"a" "a" "b" "b" "together" 3 "of" 6}]
+           (repo-map/cochanges (concat (repeat 3 ["a" "b"]) (repeat 3 ["a" "x"]) (repeat 3 ["b" "y"]))
+                               [["a" "x"] ["b" "y"]]))
+        "exactly half of the commits is enough")))
 
 (deftest map-measures-reports-changes-and-names-what-it-could-not-do
   (with-repo
@@ -44,7 +53,11 @@
         (is (= [["lib/x.ex" "lib/y.ex"] ["web/a.ts" "web/b.ts"]] (get data "edges")))
         (is (= ["lib/x.ex" "lib/y.ex" "run" "web/a.ts" "web/b.ts"] (sort (keys (get data "files")))))
         (is (= 1 (get-in data ["files" "web/b.ts" "importers"])))
+        (is (zero? (get-in data ["files" "lib/x.ex" "importers"])))
         (is (= [{"name" "shared" "places" ["web/a.ts:2" "web/b.ts:1"]}] (get data "same_names")))
+        (is (str/includes? first-out "Map: 5 source files,"))
+        (is (str/includes? first-out "0 test files, 2 imports."))
+        (is (str/includes? first-out "Largest files:\n  web/a.ts:1 4 lines\n  lib/x.ex:1 3 lines\n  run:1 3 lines"))
         (is (= ["run:2 go" "web/a.ts:2 shared" "web/a.ts:4 arrow" "web/b.ts:1 shared"]
                (str/split-lines (slurp (str (fs/path root ".agents/map/functions.txt"))))) "no constants or modules")
         (is (str/includes? first-out "size (scc is not installed)"))

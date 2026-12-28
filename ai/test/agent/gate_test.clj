@@ -1,4 +1,5 @@
 (ns agent.gate-test
+  "The permission gate refuses unsafe actions and journals only sandboxed decisions."
   (:require [agent.gate :as gate]
             [agent.gate-io :as gate-io]
             [agent.gate.scratch :as scratch]
@@ -130,6 +131,8 @@
       (fs/create-dirs dir)
       (spit req-a (json/generate-string {"id" "req-1" "tag" "write" "worker" "w1" "command" "rm -rf x"}))
       (spit req-b (json/generate-string {"id" "req-2" "tag" "shell" "worker" "w2" "path" "/etc"}))
+      (spit (str (fs/path dir "req-bad.req.json")) "{bad")
+      (spit (str (fs/path dir "req-empty.req.json")) "{}")
       (is (= ["req-1" "req-2"] (mapv #(get % "id") (gate-io/pending-requests dir))))
       (is (= (str (fs/path dir "req-1.decision.json"))
              (gate-io/write-decision! dir "req-1" "allow" "ok")))
@@ -200,6 +203,152 @@
       (gate-io/log-decision! env (assoc request "sandboxed" true) "deny" "no")
       (is (= ["gate" "t1" "git-write" "deny" "no"]
              (mapv (json/parse-string (slurp file)) ["event" "name" "tag" "decision" "reason"]))))))
+
+(deftest hard-boundaries-refuse-privileged-and-terminal-control
+  (let [pre (fn [env command]
+              (#'gate/evaluate-pre (assoc env "HOME" "/home/alice") {"tool_name" "Bash" "tool_input" {"command" command}
+                                                                     "cwd" "/w"} "claude"))]
+    (doseq [command ["sudo apt update"
+                     "rm -rf /"
+                     "rm -rf ~"
+                     "hc send other hi"
+                     "git commit --no-verify -m x"
+                     "claude plugin enable foo"]]
+      (let [[decision reason] (pre {"HC_TERMINAL_ID" "kid"} command)]
+        (is (= "deny" decision) command)
+        (is (seq reason) command)))
+    (is (= ["allow" "Trusted internal tool."]
+           (take 2 (pre {"HC_TERMINAL_ID" "kid"} "privileged-request check"))))
+    (is (nil? (pre {} "echo ok")) "ordinary shell commands are left to the client")))
+
+(deftest delegated-workers-cannot-control-other-agents-or-gate-state
+  (fs/with-temp-dir [root {}]
+    (let [workspace (str (fs/create-dirs (fs/path root "project")))
+          gate (str (fs/create-dirs (fs/path root "gate")))
+          env {"HOME" (str root) "ASK_PARENT" "boss" "ASK_WORKSPACE" workspace "AGENT_GATE_DIR" gate
+               "HC_TERMINAL_ID" "kid" "PATH" (System/getenv "PATH")}
+          pre (fn [env command]
+                (#'gate/evaluate-pre env {"tool_name" "Bash" "tool_input" {"command" command}
+                                          "cwd" workspace} "claude"))]
+      (doseq [command ["ask --allow req-1"
+                       "ask --deny req-1 not-mine"
+                       "hc send boss hi"
+                       "env FOO=1 hc kill boss"
+                       (str "cat " gate "/requests/req-1.req.json")]]
+        (let [[decision reason] (pre env command)]
+          (is (= "deny" decision) command)
+          (is (seq reason) command)))
+      (is (= ["allow" "Trusted internal tool."]
+             (take 2 (pre env "ask --pending"))))
+      (is (= ["allow" "Trusted internal tool."]
+             (take 2 (pre env "ask --reply 'done'"))))
+      (is (nil? (pre env "echo ok")))
+      (let [other (str (fs/create-dirs (fs/path root "other")))]
+        (is (= "deny" (first (pre (assoc env "ASK_WORKSPACE" other) "echo ok")))
+            "the working directory must stay inside the workspace")))))
+
+(deftest project-boundary-follows-symlinks-and-rejects-traversal-and-harness-uris
+  ;; Not under /tmp: the gate lets every project write there.
+  (fs/with-temp-dir [root {:dir (str (fs/create-dirs (fs/path (System/getProperty "user.home") ".cache")))}]
+    (let [root (str (fs/real-path root))
+          workspace (str (fs/create-dirs (fs/path root "project")))
+          outside (str (fs/create-dirs (fs/path root "outside")))
+          link (fs/create-sym-link (fs/path workspace "link") outside)
+          env {"ASK_WORKSPACE" workspace "ASK_SPEC_FILES" "src/**" "ASK_OUT_OF_SCOPE" "deny"}
+          write (fn [target env]
+                  (#'gate/evaluate-pre env {"tool_name" "Write"
+                                            "tool_input" {"file_path" target}
+                                            "cwd" workspace} "claude"))]
+      (doseq [target [(str outside "/new.txt")
+                      (str link "/new.txt")
+                      (str workspace "/src/../../outside/new.txt")]]
+        (let [[decision reason] (write target env)]
+          (is (= "deny" decision) target)
+          (is (str/includes? reason "Project boundary") target)))
+      (is (= ["allow" "Harness-internal agent:// URI."]
+             (take 2 (write "agent://harness/item" env))))
+      (doseq [target ["agent://../item" "agent://bad item" "agent://"]]
+        (let [[decision reason] (write target env)]
+          (is (= "deny" decision) target)
+          (is (str/includes? reason "Invalid agent:// URI") target))))))
+
+(deftest write-gate-requires-review-for-sensitive-files
+  (fs/with-temp-dir [root {}]
+    (let [root (str (fs/real-path root))
+          workspace (str (fs/create-dirs (fs/path root "project")))
+          env {"HOME" root "ASK_WORKSPACE" workspace "ASK_SPEC_FILES" "src/**"}
+          write (fn [env target]
+                  (#'gate/evaluate-pre env {"tool_name" "Write"
+                                            "tool_input" {"file_path" target}
+                                            "cwd" workspace} "claude"))]
+      (doseq [target [(str workspace "/.env")
+                      (str workspace "/.env.local")
+                      (str workspace "/src/aws-secret.json")
+                      (str workspace "/src/credentials.txt")]]
+        (let [[decision reason] (write env target)]
+          (is (= "deny" decision) target)
+          (is (str/includes? reason "sensitive-file") target)))
+      (is (= "allow" (first (write env (str workspace "/src/main.clj")))))
+      (is (str/includes? (slurp (str (fs/path workspace ".agents/handoff/claude.writes.log")))
+                         (str "Write\t" workspace "/src/main.clj"))
+          "an auto-allowed spec write is logged under the calling client")
+      (let [[decision reason] (write env (str workspace "/README.md"))]
+        (is (= "deny" decision))
+        (is (str/includes? reason "src/**")))
+      (is (= ["allow" ""]
+             (take 2 (write (dissoc env "ASK_SPEC_FILES") (str workspace "/README.md"))))
+          "without a spec, writes inside the project need no review"))))
+
+(deftest noisy-reads-are-skipped-unless-the-spec-names-them
+  (fs/with-temp-dir [root {}]
+    (let [workspace (str (fs/create-dirs (fs/path root "project")))
+          payload (fn [path] {"tool_name" "Read" "tool_input" {"file_path" path} "cwd" workspace})
+          env {"ASK_WORKSPACE" workspace "ASK_SPEC_FILES" "src/**"}]
+      (doseq [path [(str workspace "/package-lock.json")
+                    (str workspace "/node_modules/pkg/index.js")]]
+        (let [[decision reason] (#'gate/evaluate-pre env (payload path) "claude")]
+          (is (= "deny" decision) path)
+          (is (seq reason) path)))
+      (is (nil? (#'gate/evaluate-pre (assoc env "ASK_SPEC_FILES" "package-lock.json")
+                                     (payload (str workspace "/package-lock.json")) "claude"))))))
+
+(deftest trusted-internal-commands-work-without-shfmt
+  (with-redefs-fn {#'shell/shfmt-path (constantly nil)}
+    (fn []
+      (let [env {"ASK_PARENT" "boss" "HC_TERMINAL_ID" "kid"}
+            pre (fn [command]
+                  (#'gate/evaluate-pre env {"tool_name" "Bash"
+                                            "tool_input" {"command" command}
+                                            "cwd" "/w"} "claude"))]
+        (is (= ["allow" "Trusted internal tool."]
+               (take 2 (pre "privileged-request run \"why\" <<'EOF'\nid\nEOF"))))
+        (is (nil? (pre "echo ok")))
+        (is (= "deny" (first (pre "privileged-request run \"why\" <<'EOF'\nid\nEOF\nsudo id"))))))))
+
+(deftest agy-shell-commands-use-the-shell-boundaries
+  (fs/with-temp-dir [root {}]
+    (let [workspace (str (fs/create-dirs (fs/path root "project")))
+          env {"HOME" (str root) "ASK_PARENT" "boss" "ASK_WORKSPACE" workspace "HC_TERMINAL_ID" "kid"}
+          run (fn [tool args]
+                (#'gate/agy-output env {"cwd" workspace
+                                        "toolCall" {"name" tool "args" args}} "pre"))]
+      (is (= "deny" (get (run "run_command" {"CommandLine" "sudo apt update"}) "decision")))
+      (is (= "deny" (get (run "run_command" {"CommandLine" "rm -rf /"}) "decision")))
+      (is (= "deny" (get (run "write_file" {"TargetFile" "/etc/passwd"}) "decision")))
+      (is (= "allow" (get (run "run_command" {"CommandLine" "echo ok"}) "decision")))
+      (is (= "deny" (get (#'gate/agy-output env {"toolCall" {"name" "run_command" "args" []}} "pre")
+                         "decision"))
+          "malformed tool args fail closed"))))
+
+(deftest unknown-cli-options-are-refused
+  (fs/with-temp-dir [root {}]
+    (let [{:keys [exit err]} @(proc/process {:cmd [launcher "--bogus"]
+                                             :dir (str root)
+                                             :env {"HOME" (str root) "PATH" (System/getenv "PATH")}
+                                             :in ""
+                                             :out :string :err :string})]
+      (is (= 2 exit))
+      (is (str/includes? err "agent-gate: error")))))
 
 (defn- decision [root payload env]
   (let [{:keys [exit out err]}

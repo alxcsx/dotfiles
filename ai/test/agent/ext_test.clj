@@ -2,10 +2,11 @@
   (:require [babashka.fs :as fs]
             [babashka.process :as proc]
             [cheshire.core :as json]
+            [clj-yaml.core :as yaml]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is testing]]))
 
-(declare new-root write-exec! ext-run list-json enabled-value)
+(declare write-exec! ext-run enabled-values read-yaml)
 
 (def ^:private repo (str (fs/canonicalize ".")))
 (def ^:private launcher (str (fs/path repo "ai/bin/agent-ext")))
@@ -15,74 +16,70 @@
 
 (deftest behavioral-toggle-and-overlay
   (fs/with-temp-dir [base {}]
-    (let [root (new-root base)
-          repo-dir (fs/path root "repo")
-          omp-dir (fs/path root "omp")
-          claude-home (fs/path root "claude-home")]
-      (fs/create-dirs (fs/path repo-dir "omp"))
-      (fs/create-dirs (fs/path repo-dir "claude"))
-      (fs/create-dirs (fs/path omp-dir "extensions"))
-      (fs/create-dirs claude-home)
-      (spit (str (fs/path repo-dir "omp" "config.yml"))
-            "a: 1\ndisabledExtensions:\n  - context-file:user:X.md\n# keep\nb: 2\n")
-      (spit (str (fs/path repo-dir "mcp.json"))
-            "{\"mcpServers\":{\"web\":{\"command\":\"x\"}}}\n")
-      (spit (str (fs/path repo-dir "claude" "settings.json")) "{}\n")
-      (spit (str (fs/path omp-dir "extensions" "agent-gate.ts")) "")
-      (write-exec! (fs/path root "bin" "claude")
-                   (str "#!/bin/sh\n[ \"$2\" = list ] && echo "
-                        "'[{\"id\":\"p@m\",\"enabled\":true},{\"id\":\"bad@m\",\"enabled\":\"false\"}]'\nexit 0\n"))
-      (write-exec! (fs/path root "bin" "agy") "#!/bin/sh\nexit 1\n")
-      (write-exec! (fs/path root "bin" "omp") "#!/bin/sh\nexit 1\n")
-      (let [disable (ext-run root root ["disable" "omp:mcp:web"] "")]
-        (is (zero? (:exit disable)))
-        (is (= "disabled omp:mcp:web; applies to new sessions\n" (:out disable)))
-        (let [items (list-json root root)]
-          (is (false? (enabled-value items "omp:mcp:web")))
-          (is (false? (enabled-value items "claude:plugin:bad@m")))))
-      (let [enable (ext-run root root ["enable" "omp:mcp:web"] "")]
-        (is (zero? (:exit enable)))
-        (is (= "enabled omp:mcp:web; applies to new sessions\n" (:out enable)))
-        (is (true? (enabled-value (list-json root root) "omp:mcp:web"))))
-      (is (str/includes? (:out (ext-run root root ["list"] "")) "omp:mcp:web"))
-      (let [disable (ext-run root root ["disable" "claude:plugin:p@m"] "")]
-        (is (zero? (:exit disable)))
-        (let [settings (json/parse-string (slurp (str (fs/path repo-dir "claude" "settings.json"))))]
-          (is (false? (get-in settings ["enabledPlugins" "p@m"])))))
-      (let [locked (ext-run root root ["disable" "omp:extension-module:agent-gate"] "")]
-        (is (= 1 (:exit locked)))
-        (is (str/includes? (:err locked) "'omp:extension-module:agent-gate' is locked")))
-      (let [overlay-locked (ext-run root root ["overlay" "extension-module:agent-gate"] "")]
-        (is (= 1 (:exit overlay-locked)))
-        (is (str/includes? (:err overlay-locked) "a locked item cannot be switched off")))
-      (let [overlay (ext-run root root ["overlay" "mcp:web"] "")
-            path (str/trim (:out overlay))]
-        (is (zero? (:exit overlay)))
-        (is (fs/exists? (fs/path path)))
-        (is (str/includes? (slurp path) "disabledExtensions:"))
-        (is (str/includes? (slurp path) "\"mcp:web\"")))
-      (spit (str (fs/path repo-dir "omp" "config.yml")) "a: 1\n")
-      (is (zero? (:exit (ext-run root root ["disable" "omp:mcp:web"] ""))))
-      (is (false? (enabled-value (list-json root root) "omp:mcp:web")))
-      (is (zero? (:exit (ext-run root root ["enable" "omp:mcp:web"] ""))))
-      (is (true? (enabled-value (list-json root root) "omp:mcp:web"))))))
-
-(defn- await-process [p]
-  (let [r (deref p 20000 ::timeout)]
-    (if (= r ::timeout)
-      (do
-        (proc/destroy-tree p {:force true})
-        (throw (ex-info "command timed out" {})))
-      (select-keys r [:exit :out :err]))))
-
-(defn- run-proc [cmd {:keys [dir env stdin]}]
-  (await-process
-   (proc/process {:cmd (vec cmd)
-                  :dir (str dir)
-                  :env env
-                  :in (or stdin "")
-                  :out :string
-                  :err :string})))
+    (let [root (str (fs/real-path base))
+          config (str (fs/path root "repo/omp/config.yml"))
+          settings (str (fs/path root "repo/claude/settings.json"))
+          extension (fs/path root "omp/extensions/agent-gate.ts")
+          existing "context-file:user:X.md"
+          initial (str "a: 1\ndisabledExtensions:\n  - " existing "\n# keep\nb: 2\n")]
+      (doseq [path [(fs/parent config) (fs/parent settings) (fs/parent extension) (fs/path root "tmp")]]
+        (fs/create-dirs path))
+      (spit config initial)
+      (spit settings "{\"enabledPlugins\":{\"keep@m\":true}}\n")
+      (spit (str (fs/path root "repo/mcp.json")) "{\"mcpServers\":{\"web\":{\"command\":\"x\"}}}\n")
+      (spit (str extension) "")
+      (write-exec! (fs/path root "bin/claude")
+                   (str "#!/bin/sh\ncase \"$*\" in\n"
+                        "  'plugin list --json') echo '[{\"id\":\"p@m\",\"enabled\":true},"
+                        "{\"id\":\"bad@m\",\"enabled\":\"false\"}]';;\n"
+                        "  'plugin disable p@m') exit 0;;\n"
+                        "  *) exit 1;;\nesac\n"))
+      (doseq [harness ["agy" "omp"]]
+        (write-exec! (fs/path root "bin" harness) "#!/bin/sh\nexit 1\n"))
+      (testing "locked controls do not alter the config or create an overlay"
+        (doseq [args [["disable" "omp:extension-module:agent-gate"]
+                      ["overlay" "extension-module:agent-gate"]]]
+          (let [{:keys [exit err]} (apply ext-run root args)]
+            (is (= 1 exit) (pr-str args))
+            (is (str/includes? err "locked") err)))
+        (is (= initial (slurp config)))
+        (is (not (fs/exists? (fs/path root "state/agents/overlays")))))
+      (testing "toggles preserve other disabled items and unrelated settings"
+        (let [{:keys [exit out]} (ext-run root "disable" "omp:mcp:web")]
+          (is (zero? exit))
+          (is (= "disabled omp:mcp:web; applies to new sessions\n" out)))
+        (is (= {"a" 1 "b" 2 "disabledExtensions" [existing "mcp:web"]} (read-yaml config)))
+        (is (str/includes? (slurp config) "# keep"))
+        (is (= {"omp:mcp:web" false "claude:plugin:bad@m" false}
+               (select-keys (enabled-values root) ["omp:mcp:web" "claude:plugin:bad@m"])))
+        (is (str/includes? (:out (ext-run root "list")) "omp:mcp:web"))
+        (let [{:keys [exit out]} (ext-run root "enable" "omp:mcp:web")]
+          (is (zero? exit))
+          (is (= "enabled omp:mcp:web; applies to new sessions\n" out)))
+        (is (= {"a" 1 "b" 2 "disabledExtensions" [existing]} (read-yaml config))))
+      (testing "an overlay inherits disabled items without editing the source config"
+        (let [before (slurp config)
+              {:keys [exit out]} (ext-run root "overlay" "mcp:web")]
+          (is (zero? exit))
+          (is (= {"disabledExtensions" [existing "mcp:web"]} (read-yaml (str/trim out))))
+          (is (= before (slurp config)))))
+      (testing "toggles can append a missing list and then clear its last entry"
+        (spit config "a: 1\n")
+        (is (zero? (:exit (ext-run root "disable" "omp:mcp:web"))))
+        (is (= {"a" 1 "disabledExtensions" ["mcp:web"]} (read-yaml config)))
+        (is (zero? (:exit (ext-run root "enable" "omp:mcp:web"))))
+        (is (= {"a" 1 "disabledExtensions" []} (read-yaml config))))
+      (testing "an unsafe splice leaves the original file untouched"
+        (let [original (str "a: 1\n\"disabledExtensions\": [\"" existing "\"]\n")]
+          (spit config original)
+          (let [{:keys [exit err]} (ext-run root "disable" "omp:mcp:web")]
+            (is (= 1 exit))
+            (is (str/includes? err "disabledExtensions") err))
+          (is (= original (slurp config)))))
+      (testing "a Claude toggle survives reinstall without dropping other plugins"
+        (is (zero? (:exit (ext-run root "disable" "claude:plugin:p@m"))))
+        (is (= {"enabledPlugins" {"keep@m" true "p@m" false}}
+               (json/parse-string (slurp settings))))))))
 
 (defn- base-env [root]
   (let [inherited (into {} (remove (fn [[k _]]
@@ -96,12 +93,6 @@
             "XDG_CONFIG_HOME" (str (fs/path root "config"))
             "PATH" (str (fs/path root "bin") ":" (get inherited "PATH" ""))})))
 
-(defn- new-root [base]
-  (let [root (str (fs/real-path base))]
-    (fs/create-dirs (fs/path root "tmp"))
-    (fs/create-dirs (fs/path root "bin"))
-    root))
-
 (defn- write-exec! [path content]
   (fs/create-dirs (fs/parent path))
   (spit (str path) content)
@@ -113,17 +104,14 @@
           "OMP_AGENT_DIR" (str (fs/path root "omp"))
           "CLAUDE_CONFIG_DIR" (str (fs/path root "claude-home"))}))
 
-(defn- ext-run [root dir args stdin]
-  (run-proc (into [launcher] args)
-            {:dir dir
-             :env (ext-env root)
-             :stdin stdin}))
+(defn- ext-run [root & args]
+  (apply proc/shell {:dir root :env (ext-env root) :in :closed :out :string :err :string :continue true}
+         launcher args))
 
-(defn- list-json [root dir]
-  (let [res (ext-run root dir ["list" "--json"] "")]
-    (is (zero? (:exit res)))
-    (json/parse-string (:out res))))
+(defn- enabled-values [root]
+  (let [{:keys [exit out]} (ext-run root "list" "--json")]
+    (is (zero? exit))
+    (into {} (map (juxt #(get % "id") #(get % "enabled"))) (json/parse-string out))))
 
-(defn- enabled-value [items ident]
-  (let [item (first (filter #(= ident (get % "id")) items))]
-    (when item (get item "enabled"))))
+(defn- read-yaml [path]
+  (yaml/parse-string (slurp path) :keywords false :allow-duplicate-keys false))

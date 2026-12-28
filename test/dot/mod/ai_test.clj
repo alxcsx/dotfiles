@@ -7,56 +7,39 @@
             [dot.module :as module]
             [dot.os :as os]
             [dot.step :as step]))
-
 (def ^:private repo (str (fs/canonicalize ".")))
-(def ^:private ai-dir (str (fs/path repo "ai")))
-(def ^:private manifest (module/load-module ai-dir))
+(module/load-module (str (fs/path repo "ai")))
 
-(declare make-env cli)
-
-(deftest manifest-satisfies-contract
-  (is (map? manifest))
-  (is (= [{:to "dev" :kind :hard} {:to "zsh" :kind :order-only}] (:depends manifest)))
-  (is (= [] (:os manifest)))
-  (is (fn? (:requires manifest)))
-  (is (fn? (:install manifest))))
+(declare make-env cli refuse-execution)
 
 (deftest plan-matches-expected-order
   (fs/with-temp-dir [root {}]
-    (testing "janga"
-      (let [{:keys [exit out err]} (cli (make-env root {:host "janga"}) "--plan" "install" "ai")]
-        (is (zero? exit) err)
-        (is (= "dev\nai\n" out))))
-    (testing "derby"
-      (let [{:keys [exit out err]} (cli (make-env root {:host "derby"}) "--plan" "install" "ai")]
+    (doseq [host ["janga" "derby"]]
+      (let [{:keys [exit out err]} (cli (make-env root {:host host}) "--plan" "install" "ai")]
         (is (zero? exit) err)
         (is (= "dev\nai\n" out))))))
 
-(deftest dry-run-step-sequences
+(deftest dry-run-covers-ai-steps-without-side-effects
   (doseq [host ["janga" "derby"]]
-    (testing (str "dry-run ai on " host)
+    (testing host
       (fs/with-temp-dir [root {}]
         (let [env (make-env root {:host host})
-              {:keys [exit err]} (cli env "--dry-run" "--no-deps" "install" "ai")
-              ctx (assoc env :module "ai" :module-dir ai-dir :dry-run true)
-              req (step/run-steps! :dry-run ctx ((:requires manifest) ctx))
-              inst (step/run-steps! :dry-run ctx (:next-number req) ((:install manifest) ctx))
-              req-descs (mapv :desc (:results req))
-              inst-descs (mapv :desc (:results inst))]
+              {:keys [exit err]} (cli env "--dry-run" "--no-deps" "install" "ai")]
           (is (zero? exit) err)
           (is (str/includes? err "=== [ Module: ai ] ==="))
-          (is (zero? (:exit req)))
-          (is (zero? (:exit inst)))
-          (is (some #(str/includes? % "claude-code") req-descs))
-          (is (some #(str/includes? % "ast-grep@latest") req-descs))
-          (is (some #(str/includes? % "pgcli") req-descs))
-          (is (some #(str/includes? % "gdtoolkit==4.*") req-descs))
-          (is (some #(= "Install or update omp" %) inst-descs))
-          (is (some #(= "Merge Claude Code settings" %) inst-descs))
-          (is (some #(= "Install Claude Code plugins" %) inst-descs))
-          (is (some #(= "Sync agent kits" %) inst-descs))
-          (is (some #(= "Remove stale links" %) inst-descs))
-          (is (some #(= "Log in to OpenCode Go (omp)" %) inst-descs)))))))
+          (doseq [text ["Install packages: claude-code cc-switch"
+                        "Install ast-grep@latest through mise"
+                        "Install or update pgcli (uv)"
+                        "Install or update gdtoolkit==4.* (uv)"
+                        "Install or update omp"
+                        "Merge Claude Code settings"
+                        "Install Claude Code plugins"
+                        "Sync agent kits"
+                        "Remove stale links"
+                        "Log in to OpenCode Go (omp)"
+                        "Shell module 'ai' (env)"]]
+            (is (str/includes? err text) (str "missing " text)))
+          (is (not (fs/exists? (fs/path root "state")))))))))
 
 (deftest deep-merge-patch-semantics
   (testing "recursive map merge and vector/scalar replacement"
@@ -126,11 +109,18 @@
         base (os/platform vars)]
     (assoc base
            :repo repo
-           :host (or host "janga"))))
+           :host (or host "janga")
+           :env vars)))
 
 (defn- cli [env & args]
   (let [out (java.io.StringWriter.)
         err (java.io.StringWriter.)
-        exit (binding [*out* out *err* err]
-               (main/run-cli! (vec args) (constantly env)))]
+        exit (with-redefs-fn {#'step/execute! refuse-execution}
+               #(binding [*out* out *err* err]
+                  (main/run-cli! (vec args) (constantly env))))]
     {:exit exit :out (str out) :err (str err)}))
+
+(defn- refuse-execution
+  "Stands in for step/execute!, so a broken dry run fails here instead of changing this machine."
+  [_ {:keys [desc]}]
+  (throw (ex-info (str "Dry run executed: " desc) {})))

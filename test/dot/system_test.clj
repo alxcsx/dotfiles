@@ -57,7 +57,13 @@
         (let [for-link (btrfs/ensure-btrfs-subvol ctx link)]
           (is (not ((:skip-if for-link) ctx)))
           (is (not ((:run-if for-link) ctx)))
-          (is (fs/sym-link? link))))
+          (is (nil? ((:fn for-link) ctx)))
+          (is (fs/sym-link? link))
+          (is (fs/directory? target)))
+        (let [plain (fs/path root "plain")
+              ensure-file (do (spit (str plain) "keep") (btrfs/ensure-btrfs-subvol ctx (str plain)))]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Not a directory" ((:fn ensure-file) ctx)))
+          (is (= "keep" (slurp (str plain))))))
       (finally (fs/delete-tree root)))))
 
 (deftest btrfs-migration-preserves-contents-and-restores-on-create-failure
@@ -86,7 +92,13 @@
         (is (= [dir] (fs/list-dir root))))
       (finally (fs/delete-tree root)))))
 
-(deftest host-overrides-and-prompt-defaults
+(deftest prompts-take-their-default-without-a-terminal
+  (doseq [ctx (cond-> [{:dry-run true}] (nil? (System/console)) (conj {}))]
+    (is (true? (ui/ask-yn ctx "Proceed?" :y)))
+    (is (false? (ui/ask-yn ctx "Proceed?" :n)))
+    (is (= "default" (ui/ask-input ctx "Value" "default")))))
+
+(deftest host-overrides
   (let [root (fs/create-temp-dir)]
     (try
       (let [hostdir (fs/create-dirs (fs/path root "hosts" "demo"))
@@ -95,8 +107,4 @@
         (is (= (str file) (system/host-file {:host "demo"} root "settings")))
         (is (nil? (system/host-file {:host "other"} root "settings")))
         (is (nil? (system/host-file {} root "settings"))))
-      (doseq [ctx (cond-> [{:dry-run true}] (nil? (System/console)) (conj {}))]
-        (is (true? (ui/ask-yn ctx "Proceed?" :y)))
-        (is (false? (ui/ask-yn ctx "Proceed?" :n)))
-        (is (= "default" (ui/ask-input ctx "Value" "default"))))
       (finally (fs/delete-tree root)))))
