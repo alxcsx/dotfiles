@@ -41,6 +41,8 @@
        "\n"
        "  ask [options] <role|agent[:model]> <task...>   start a named child for one task\n"
        "  ask [options] <role|agent[:model]> --spec <file.json>\n"
+       "      <role:model> keeps the role's sandbox and limits but runs only that model, with no fallback:\n"
+       "         ask read:local-general ..., ask review:agy:sonnet ...\n"
        "      --effort <level>   --sudo <reason>   --keep (stay open after reporting)\n"
        "      --kit <a,b>        attach kits from agents/kits.json (skills, brief, stop checks; see agent-kit)\n"
        "      --sandbox <level>  overrides the spec's `sandbox`, then the role's; Linux, not agy:\n"

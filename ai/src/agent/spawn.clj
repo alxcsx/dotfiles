@@ -17,7 +17,7 @@
             [clojure.string :as str])
   (:import [java.io IOException]))
 
-(declare start-watcher! launch! record-launch! pick agent-argv partition-colon env-string quota* route-task spawn-parent
+(declare start-watcher! launch! record-launch! pick agent-argv partition-colon role-pin local-model? env-string quota* route-task spawn-parent
          child-task child-context warn! env-argv-strings child-argv launch-child!
          record-start! print-ungraded ungraded-recent local-model? sandbox-level)
 
@@ -60,7 +60,7 @@
         [rows forced expiring] (quota* ctx)
         [target routed] (route-task ctx target args spec roles)
         routed (if (pos? attempt) "respawn" routed)
-        role-cfg (get roles target)
+        role-cfg (get roles (or (first (role-pin roles target)) target))
         kits (kit/resolve-kits ctx (get request "kit") (get spec "kit") (get role-cfg "kit"))
         [role agent model] (pick ctx target rows (if forced #{} expiring) kits)
         effort (if (and spec (not (value/present effort))) (get spec "effort" "") effort)
@@ -120,13 +120,15 @@
       [name (str agent ":" model)])))
 
 (defn pick
-  "Resolve a role or agent[:model] to [role agent model]. The free copy of a paid
+  "Resolve a role, role:model or agent[:model] to [role agent model]. The free copy of a paid
   model goes first; models that failed lately are skipped, with their whole pool when
   it was out of quota. Pools in `expiring` reset soon with quota to spare: they go
   before all, starting with the role's stronger `expiring` models. A role's `kits`
-  map adds candidates per kit, after `expiring` and before its `agents`."
+  map adds candidates per kit, after `expiring` and before its `agents`. role:model
+  keeps the role's settings but runs only that model."
   [ctx target rows & [expiring kits]]
   (let [roles (spec/roles-data ctx)
+        [pinned-role pinned-id] (role-pin roles target)
         off (disabled/entries (:bin-dir ctx))
         cooling (cooldown/active ctx)
         cooling-entry (partial cooldown/entry-for cooling)
@@ -139,7 +141,14 @@
         free-twin (fn [model]
                     (when (str/starts-with? model "opencode-go/")
                       (when-let [twin (models/free-twin @catalog model)] ["opencode" twin])))]
-    (if (contains? roles target)
+    (cond
+      pinned-role
+      (do
+        (when (and (private-roles pinned-role) (not (apply local-model? (partition-colon pinned-id))))
+          (spec/die (str "role '" pinned-role "' only runs this machine's models, not '" pinned-id "'")))
+        (into [pinned-role] (rest (pick ctx pinned-id rows))))
+
+      (contains? roles target)
       (let [pool (fn [[agent model]] (quota/quota-row agent model))
             usable? (fn [[agent model :as candidate]]
                       (and (ready? candidate) (not (models/unknown? ctx agent model))))
@@ -172,6 +181,7 @@
          (spec/die (str "no candidate for role '" target "' has quota (see agent-quota)"
                         (when (seq cooling)
                           (str "; cooling down: " (str/join ", " (map cooldown/describe (vals cooling)))))))))
+      :else
       (let [target (if (= target "agy") "agy:hydrogen" target)
             [agent model] (partition-colon target)
             usable? (fn [m] (and (not (disabled/disabled? off "omp" m))
@@ -279,6 +289,17 @@
 (defn- partition-colon [s]
   (let [[agent model] (str/split s #":" 2)]
     [agent (or model "")]))
+
+(defn- role-pin
+  "[role agent:model] of a role:model target, else nil. The model may be agent:model, an
+  omp provider/model, or the bare name of a llama.cpp alias."
+  [roles target]
+  (let [[role model] (partition-colon target)]
+    (when (and (contains? roles role) (value/present model))
+      [role (cond
+              (some #{(first (partition-colon model))} disabled/agents) model
+              (str/includes? model "/") (str "omp:" model)
+              :else (str "omp:llamacpp/" model))])))
 
 (defn- env-string [env key default]
   (if (contains? env key) (get env key) default))

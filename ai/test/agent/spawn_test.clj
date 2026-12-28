@@ -126,6 +126,30 @@
       (is (some #(str/ends-with? % "omp/local.yml") (argv "llamacpp/local-code")))
       (is (not-any? #{"--offline"} (argv "opencode-go/flash"))))))
 
+(deftest role-with-a-model-keeps-the-role-and-runs-only-that-model
+  (fs/with-temp-dir [root {}]
+    (let [ctx {:bin-dir (str (fs/create-dirs (fs/path root "bin")))
+               :env {"HOME" (str root)}
+               :now-fn (constantly 1000)
+               :which-fn (fn [cmd] (str "/bin/" cmd))}
+          pick (fn [target] (spawn/pick ctx target {"llamacpp" "ok" "omp" "ok" "agy" "ok"}))]
+      (write-text! (fs/path root "agents" "roles.json")
+                   (json/generate-string {"read" {"agents" ["omp:llamacpp/local-read"]}
+                                          "review" {"agents" ["agy:hydrogen"]}}))
+      (is (= ["read" "omp" "llamacpp/local-read"] (pick "read")))
+      (is (= ["read" "omp" "llamacpp/local-general"] (pick "read:local-general")))
+      (is (= ["read" "omp" "llamacpp/local-fast"] (pick "read:omp:llamacpp/local-fast")))
+      (is (= ["review" "agy" "sonnet"] (pick "review:agy:sonnet")))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only runs this machine's models"
+                            (pick "read:agy:hydrogen")))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only runs this machine's models"
+                            (pick "read:opencode-go/flash")))
+      (is (= [["read:local-general" "explicit"] "read"]
+             (let [roles {"read" {}}]
+               [(#'spawn/route-task ctx "read:local-general" [] nil roles)
+                (first (#'spawn/role-pin roles "read:local-general"))]))
+          "the full target is recorded, so a respawn keeps the model"))))
+
 (deftest sandbox-level-comes-from-flag-spec-then-role
   (let [ctx {:platform "linux" :which-fn (fn [cmd] (str "/bin/" cmd))}
         level (fn [ctx agent model sudo & wanted] (#'spawn/sandbox-level ctx agent model sudo wanted))]

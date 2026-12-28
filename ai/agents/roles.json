@@ -74,9 +74,7 @@
   "read": {
     "when": "Private reading on this machine's models, never editing: summarize documents or emails, extract facts, answer from given text. Only by name, never chosen by auto.",
     "agents": [
-      "omp:llamacpp/local-read",
-      "omp:llamacpp/local-general",
-      "omp:llamacpp/local-fast"
+      "omp:llamacpp/local-read"
     ],
     "sandbox": "offline",
     "readonly": true,
