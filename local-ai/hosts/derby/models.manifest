@@ -1,7 +1,9 @@
 # Per-host local-ai model list for derby: an assistant for reading, summaries and email, not coding.
-# One model serves both names. Matches local-ai/hosts/derby/preset.ini
+# One model serves local-read and local-fast. Matches local-ai/hosts/derby/preset.ini
 # alias|hf_repo|remote_filename|local_filename|approx_gb
 local-read|unsloth/gemma-4-E4B-it-GGUF|gemma-4-E4B-it-Q4_K_M.gguf|gemma-4-E4B-it-Q4_K_M.gguf|5
 # Image and audio input for local-read (mmproj= in preset.ini).
 local-read-mmproj|unsloth/gemma-4-E4B-it-GGUF|mmproj-F16.gguf|gemma-4-E4B-it-mmproj-F16.gguf|1
 local-fast|unsloth/gemma-4-E4B-it-GGUF|gemma-4-E4B-it-Q4_K_M.gguf|gemma-4-E4B-it-Q4_K_M.gguf|5
+# General questions (alexshub text runs), never untrusted text.
+local-general|unsloth/Qwen3.5-9B-GGUF|Qwen3.5-9B-Q4_K_M.gguf|Qwen3.5-9B-Q4_K_M.gguf|6

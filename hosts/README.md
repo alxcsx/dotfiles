@@ -39,7 +39,7 @@ Module-specific overrides belong under `<module>/hosts/<host>/`.
 - **Operational profile:** server running `llamacpp-daemon`; thermally constrained under sustained load
 - **Configured modules:** [derby/modules](derby/modules)
 - **Maintenance console (`arch_server/maint_console`):** tty1 tmux session with failed units/uptime/df status + btop, yazi, and a login shell (F1-F3).
-- **Local AI:** [local-ai/hosts/derby/models.manifest](../local-ai/hosts/derby/models.manifest) / [preset.ini](../local-ai/hosts/derby/preset.ini); assistant use (`local-read`), not coding
+- **Local AI:** [local-ai/hosts/derby/models.manifest](../local-ai/hosts/derby/models.manifest) / [preset.ini](../local-ai/hosts/derby/preset.ini); assistant use (`local-read`, `local-general`), not coding
 - **Quick check:**
   ```bash
   ./dot status
