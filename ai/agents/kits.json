@@ -32,7 +32,6 @@
     "skills": [
       "petrkindlmann/qa-skills/skills/unit-testing",
       "trailofbits/skills/plugins/property-based-testing/skills/property-based-testing",
-      "petrkindlmann/qa-skills/skills/ai-qa-review",
       "own/test-value"
     ],
     "checks": ["test-lint", "proof"]
@@ -56,7 +55,7 @@
   },
   "elixir": {
     "auto": {"files": "\\.(ex|exs|eex|heex)$", "when": "any"},
-    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nFollow idiomatic Elixir, OTP, Ecto, and Phoenix patterns with clean formatting and zero compiler warnings.\nChecks that will run when you stop: compile (mix compile --warnings-as-errors), format (mix format --check-formatted).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nFollow idiomatic Elixir, OTP, Ecto, and Phoenix patterns with clean formatting and zero compiler warnings.\nRules that matter most (details in the skills):\n- Check the version in `mix.lock` and the package's `usage-rules.md` or source in `deps/` before using version-dependent APIs.\n- Refactors keep every return value and exception; a failed `with` match returns the unmatched value unless `else` handles it.\n- Ecto: `Repo.transact/1` rolls back on `{:error, _}`; `Repo.transaction/1` commits it unless you call `Repo.rollback/1`. Cast only the fields the operation may change; scope custom queries to the caller.\n- LiveView: `mount/3` and `handle_params/3` run on both the disconnected and connected render; load patch-dependent data in `handle_params/3`. Authorize every event and subscription.\n- OTP: use a process only for concurrency, state or failure isolation; slow work blocks a GenServer, `handle_continue/2` included. Never create atoms from input.\n- Tests that share the SQL Sandbox with another process call `Sandbox.allow/3` and stop that process before the owner exits.\nChecks that will run when you stop: compile (mix compile --warnings-as-errors), format (mix format --check-formatted).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
     "skills": [
       "georgeguimaraes/elixir-agent-tools/plugins/elixir-dev/skills/elixir",
       "georgeguimaraes/elixir-agent-tools/plugins/elixir-dev/skills/phoenix",

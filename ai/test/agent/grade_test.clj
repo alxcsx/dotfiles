@@ -42,6 +42,22 @@
       (refused #"grade must be great\|good\|ok\|poor" "fine")
       (is (empty? (journal ctx))))))
 
+(deftest a-weak-grade-of-a-run-with-a-kit-names-the-part-to-blame
+  (fs/with-temp-dir [root {}]
+    (let [ctx (context root)
+          start! (fn [& kvs] (apply spec/log ctx "start" "kid" "task" kvs))
+          grade! (fn [& args] (ask/run-cli (into ["--grade" "kid"] args) ctx))
+          refused? #(is (thrown-with-msg? clojure.lang.ExceptionInfo #"kit \(elixir, ui\) needs --part"
+                                          (grade! % "--cause" "scope")))]
+      (start! "kit" ["elixir" "ui"])
+      (refused? "ok")
+      (refused? "poor")
+      (is (= 0 (grade! "ok" "--cause" "scope" "--part" "model")))
+      (is (= 0 (grade! "good")))
+      (testing "only the latest run of that name counts"
+        (start!)
+        (is (= 0 (grade! "ok" "--cause" "scope")))))))
+
 (deftest a-review-verdict-takes-either-set-of-words
   (fs/with-temp-dir [root {}]
     (let [ctx (context root)]

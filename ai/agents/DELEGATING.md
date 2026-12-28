@@ -29,7 +29,8 @@ Printed by `ask --guide`. For orchestrators; children cannot start agents.
 - Milestones come from the child's own todo list (omp, agy, opencode); never ask for them in a spec.
   Read them in `ask --ls`, `agent-board` or the next `CHECKIN`; `ask --stats --milestones` shows time, pains and split.
 - Grades: great = nothing to change, good = only nits, ok = usable after fixes or a follow-up, poor = redone or thrown away.
-  `ok`/`poor` need `--cause` (list in `ask --help`); add `--part skill[:id]|check[:id]|model|spec` when one part is to blame.
+  `ok`/`poor` need `--cause` (list in `ask --help`); add `--part skill[:id]|check[:id]|model|spec` for the part to blame
+  (required when the run had a kit).
 - Model ranking (graded runs, 2026-12-27; re-tune from `ask --stats --detail`, and replace
   configured models marked `deprecated` in `~/.cache/opencode/models.json`):
   - Code: `gpt-6.2-sol` first (116 graded, 83% pass, no fails), then `opencode-go/subq-savant-1.5` (6/6 on Elixir

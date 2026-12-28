@@ -21,7 +21,8 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 - Orchestrator (the session the user talks to, also when `opusplan` runs it on `sonnet`): do only easy wins yourself. Split
   everything else into independent parts and delegate them at the same time, then verify and integrate.
 - Easy win (one concern, files known, quicker to edit than to write a spec; at most about 3 files): edit directly.
-  No spec, no child, no handoff. Run only the tests of the area touched, then push.
+  No spec, no child, no handoff. Run only the tests of the area touched and `agent-kit check <kits>`
+  (language kit, plus `ui` for interfaces; `agent-kit list`), then push.
 - Other work: one spec and one child per part, no file in two parts. Run in sequence only
   what depends on an earlier result. One review at the end, for the whole batch.
 - Children, any model: do the assigned task yourself; never delegate.

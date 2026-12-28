@@ -5,7 +5,7 @@
             [agent.text :as text]
             [clojure.string :as str]))
 
-(declare parse-flags)
+(declare parse-flags kits-of)
 
 (def causes
   ["regression" "incomplete" "scope" "stalled" "wrong-assumption" "false-report" "environment"])
@@ -34,7 +34,7 @@
   (str "  ask --grade <child> " words " [--cause <cause>] [--part skill[:id]|check[:id]|model|spec] [why...]\n"
        "                                   judge a child's work: great (nothing to change), good (nits), ok (needed\n"
        "                                   fixes or a follow-up), poor (redone or thrown away); ok and poor need\n"
-       "                                   --cause; pass|partial|fail still work\n"
+       "                                   --cause, and --part when the run had a kit; pass|partial|fail still work\n"
        "      causes: " (str/join ", " causes) "\n"))
 
 (def review-format
@@ -65,6 +65,9 @@
       (spec/die "part must be skill[:id], check[:id], model or spec"))
     (when (and (#{"ok" "poor"} quality) (not cause))
       (spec/die (str "'" word "' needs --cause (" (str/join ", " causes) ")")))
+    (when-let [kits (and (#{"ok" "poor"} quality) (not part) (kits-of ctx child))]
+      (spec/die (str "'" word "' on a run with a kit (" (str/join ", " kits) ") needs --part skill[:id]|check[:id]|model|spec"
+                     " (what is most to blame; `model` when the kit is not)")))
     (apply spec/log ctx "grade" child (str/join " " why)
            "grade" grade "by" "orchestrator"
            (concat (when quality ["quality" quality])
@@ -87,6 +90,13 @@
   (let [rid (get labels "run_id")]
     (apply spec/log ctx "followup" (or name address) (text/slice-code-points message 0 followup-chars)
            (when (state/valid-run-id? rid) ["run_id" rid]))))
+
+(defn- kits-of
+  "Kits of the latest run named `child`, or nil."
+  [ctx child]
+  (let [start (last (filter #(and (= "start" (get % "event")) (= child (get % "name")))
+                            (state/read-journal (state/history-path (:env ctx)))))]
+    (not-empty (get start "kit"))))
 
 (defn- parse-flags [args]
   (loop [found {} [flag value & more :as args] args]
