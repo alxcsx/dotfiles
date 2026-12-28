@@ -135,6 +135,14 @@
             ;; Perhaps newer than the cached list.
             (missing? (listed ctx agent 300)))))))
 
+(defn local-aliases
+  "The llama.cpp aliases this machine offers, without the provider."
+  [ctx]
+  (->> (listed ctx "omp" 86400)
+       (filter #(str/starts-with? % "llamacpp/"))
+       (map #(subs % (count "llamacpp/")))
+       sort))
+
 (defn- without-effort [model]
   (str/replace model #":(?:auto|off|minimal|low|medium|high|xhigh|max)$" ""))
 

@@ -17,7 +17,7 @@
             [clojure.string :as str])
   (:import [java.io IOException]))
 
-(declare start-watcher! launch! record-launch! pick agent-argv partition-colon role-pin local-model? env-string quota* route-task spawn-parent
+(declare start-watcher! launch! record-launch! pick agent-argv partition-colon role-pin env-string quota* route-task spawn-parent
          child-task child-context warn! env-argv-strings child-argv launch-child!
          record-start! print-ungraded ungraded-recent local-model? sandbox-level)
 
@@ -202,7 +202,11 @@
               (spec/die (str "cooling down after an error: " (cooldown/describe entry)
                              "; use a role to pick another, or ask --enable " (get entry "id"))))
             (when (models/unknown? ctx agent model)
-              (spec/die (str "'" agent "' does not offer the model '" model "' (see `" agent " models`)")))
+              (spec/die (str "'" agent "' does not offer the model '" model "' ("
+                             (if (local-model? agent model)
+                               (str "this machine has: " (str/join ", " (models/local-aliases ctx)))
+                               (str "see `" agent " models`"))
+                             ")")))
             (when (and (= (get rows (quota/quota-row agent model)) "out")
                        (not (str/ends-with? model "-free")))
               (spec/die (str "'" target "' is out of quota (see agent-quota); use a role to pick another")))
