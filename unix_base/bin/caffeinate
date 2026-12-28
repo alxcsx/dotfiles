@@ -10,7 +10,7 @@ while (($#)); do
 done
 (($#)) || set -- sleep infinity
 
-# Exit rather than die on an interrupt so the blank timeout is always restored.
+# Exit on INT or TERM so the EXIT trap can re-enable console blanking.
 trap 'exit 130' INT
 trap 'exit 143' TERM
 if [[ -t 1 ]]; then

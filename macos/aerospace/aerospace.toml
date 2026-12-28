@@ -1,4 +1,4 @@
-# ~/.aerospace.toml
+# The installer links this file under the XDG config directory, in aerospace/.
 
 config-version = 2
 start-at-login = true
@@ -14,10 +14,8 @@ default-root-container-orientation = 'auto'
 
 on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
 
-# Truncated to 1-6 to match your exact workspace usage
 persistent-workspaces = ["1", "2", "3", "4", "5", "6"]
 
-# Consolidated Gaps Table
 [gaps]
 inner.horizontal = 10
 inner.vertical =   5
@@ -33,7 +31,7 @@ outer.right =      15
 # Navigation uses Arrows. States use Cmd+Option.
 # ==========================================================
 
-# Move / Swap windows (Option + Shift + Arrows)
+# Move windows (Option + Shift + Arrows)
 alt-shift-left = 'move left'
 alt-shift-down = 'move down'
 alt-shift-up = 'move up'

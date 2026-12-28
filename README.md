@@ -1,33 +1,36 @@
 # Dotfiles
 
-Babashka dotfiles manager for Arch Linux and macOS. Just run `./dot`: the launcher
-installs `mise` (needs `curl`) and Babashka if they are missing. Set
-`DOT_NO_BOOTSTRAP=1` to disable this.
+This repository manages dotfiles for Arch Linux and macOS. Use `./dot` with one
+of the commands below. The launcher uses `curl` to install `mise` if needed. It
+uses `mise` to install Babashka if `bb` cannot run. Set `DOT_NO_BOOTSTRAP=1` to
+skip these installs.
 
 ## Modules
 
-- `dev/` - Core development toolchain (`mise`, `uv`, XDG env)
+- `dev/` - Core development tools (`mise`, `uv`, XDG environment variables)
 - `zsh/` - Zsh configuration and aliases
 - `kitty/` - Kitty terminal configuration
 - `emacs/` - Emacs configuration and launchers
 - `unix_base/` - Shared Unix host setup
 - `arch_desktop/` - Arch Linux desktop environment (Hyprland, Noctalia)
-- `arch_server/` - Arch Linux server helpers (including the tty1 `maint_console`, see [its README](arch_server/maint_console/README.md))
-- `ai/` - Cross-agent orchestration (`ask`, `agent-gate`, `agent-quota`, `omp`, `claude`, `agy`)
-- `local-ai/` - Local `llama.cpp` router (`llamacpp-daemon.service`), hardware/host presets, and on-demand GGUF puller (`local-ai-pull`)
+- `arch_server/` - Arch Linux server helpers, including the tty1 `maint_console` (see [its README](arch_server/maint_console/README.md))
+- `ai/` - Tools for running and coordinating agents (`ask`, `agent-gate`, `agent-quota`, `omp`, `claude`, `agy`)
+- `local-ai/` - Local `llama.cpp` router (`llamacpp-daemon.service`), presets for hosts and hardware, and a GGUF model downloader (`local-ai-pull`)
 - `macos/` - macOS-specific setup
 
-See [hosts/README.md](hosts/README.md) for per-machine hardware profiles, installed modules, and quick health checks.
+See [hosts/README.md](hosts/README.md) for hardware profiles, module lists, and
+quick health checks for each machine.
 
 ## Dependencies
 
 Each `<module>/module.clj` declares requirements, install steps, and dependencies.
-Hard dependencies add missing modules; ordering-only dependencies reorder modules
-already selected. See [Writing a dot module](src/dot/README.md).
+Hard dependencies add modules that aren't installed. Ordering-only dependencies
+set the order of modules already selected. See [Writing a dot module](src/dot/README.md).
 
 ## Host configuration
 
-Global host selection lives in `hosts/<host>/modules`; module-specific host files live under `<module>/hosts/<host>/`.
+List a host's modules in `hosts/<host>/modules`. Put settings for one module and
+host under `<module>/hosts/<host>/`.
 
 ## Usage
 
@@ -37,8 +40,10 @@ Install one or more modules:
 ./dot install dev zsh ai local-ai
 ```
 
-Print the current host's module order (`--plan` needs `bb` already on `PATH`), preview
-install steps without making changes, or check installed modules:
+Print the current host's module order, preview install steps, or check which
+modules the installer recorded as installed. `--plan` needs a working `bb` on
+`PATH` and skips launcher setup. `--dry-run` previews the steps but does not
+skip launcher setup.
 
 ```sh
 ./dot --plan
@@ -46,7 +51,8 @@ install steps without making changes, or check installed modules:
 ./dot status
 ```
 
-Run the tests (only those touching commits ahead of upstream, or all):
+Run the test suites affected by commits you haven't pushed, or run all of them.
+`bb test:changed` ignores uncommitted changes, so commit first.
 
 ```sh
 bb test:changed
@@ -56,7 +62,7 @@ bb test
 The `local-ai` module installs Deno and llama.cpp through `pacman` on Arch or
 Homebrew on macOS. The installed `llamacpp/llama-router.sh` in your XDG config
 directory starts [`llama-proxy.ts`](local-ai/llamacpp/llama-proxy.ts) on
-`127.0.0.1:58000` and supervises `llama-server` on `127.0.0.1:58001`.
+`127.0.0.1:58000`. The proxy runs `llama-server` on `127.0.0.1:58001`.
 On Linux, start it with `systemctl --user start llamacpp-daemon.service`.
 On macOS, run `${XDG_CONFIG_HOME:-$HOME/.config}/llamacpp/llama-router.sh`
 with `deno` and `llama-server` on `PATH`.
@@ -67,7 +73,7 @@ Run the proxy tests without models or `llama-server`:
 deno test --allow-net=127.0.0.1 --allow-run=deno local-ai/test/llama-proxy.test.ts
 ```
 
-Download local GGUF models on demand (for the current host manifest or a hardware profile):
+Download GGUF models for the current host or for a hardware profile:
 
 ```bash
 local-ai-pull --host
