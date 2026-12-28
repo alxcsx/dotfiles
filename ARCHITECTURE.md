@@ -80,14 +80,14 @@ flowchart LR
 
 ## Boundaries and glossary
 
-- **Manifest:** a module's declaration and step builders. `src/dot/README.md` describes the normalized contract; use `src/dot/module.clj` and a current manifest for the declaration syntax used here.
+- **Manifest:** a module's declaration and step builders. `src/dot/README.md` shows how to write one; `src/dot/module.clj` defines the forms.
 - **Step:** one conditional install action. Package, link, and service conventions belong in `src/dot/pkg.clj`, `src/dot/link.clj`, and `src/dot/systemd.clj` rather than being reinvented in each manifest.
 - **Harness / role / kit:** the harness runs the agent; the role helps pick a harness and model; the kit adds task instructions and report checks. Kit instructions live in `ai/skills/`.
 - **Host state vs. run state:** the installer records completed modules; agent tooling records launches, reports, and measurements. Neither record is the source config checked into this repository.
 
 ## Danger zones
 
-- Installer session environment and login-shell environment come from different selections of snippets: compare `src/dot/exec.clj`, `src/dot/link.clj`, and `zsh/.zshenv` before moving an export.
+- Installer session environment and login-shell environment come from different selections of snippets: read "Shell snippets" in `src/dot/README.md` before moving an export.
 - A linked config can change on the next app start without another install. A merged settings file, such as those handled by `ai/module.clj`, is written at install time and can contain local values.
 - Server and macOS manifests can change system settings or restart services. Use the plan to inspect selection before trying the install path.
 

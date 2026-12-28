@@ -44,7 +44,8 @@
         agents-md (here "agents" "AGENTS.md")
         opencode-src (home ".opencode" "bin" "opencode")
         opencode-dest (bin "opencode")]
-    [(pkg/install-or-update
+    [;; --- provisioning: client binaries ---
+     (pkg/install-or-update
       (ctx)
       {:label "omp"
        :installed? omp-installed?
@@ -96,9 +97,11 @@
       {:label "Herdr app (GUI)"
        :remote-script? true
        :install-cmd ["https://releases.herdr.dev/app/install.sh"]})
+     ;; --- wiring: Herdr app ---
      (apply link/link-files (here "herdr-app") herdr-app-dir herdr-app-files)
      (merge-json-step "Merge Herdr app settings"
                       "herdr-app/settings.json" (fs/path herdr-app-dir "settings.json"))
+     ;; --- wiring: omp ---
      (link/link-files (here) omp-home
                       "mcp.json"
                       "omp/config.yml=config.yml"
@@ -110,12 +113,14 @@
      (step "Skip omp's import of Claude config"
        :unless (fs/exists? (fs/path omp-home "foreign-config-reviewed"))
        (spit (str (fs/path omp-home "foreign-config-reviewed")) (str (java.time.Instant/now) "\n")))
+     ;; --- wiring: agy ---
      (mkdir (home ".gemini" "config"))
      (link agents-md :to (home ".gemini" "GEMINI.md") :desc "Link agent rules for agy")
      (merge-json-step "Merge Antigravity permission gate hook"
                       "agy/hooks.json" (home ".gemini" "config" "hooks.json"))
      (merge-json-step "Merge Antigravity CLI settings"
                       "agy/settings.json" (home ".gemini" "antigravity-cli" "settings.json"))
+     ;; --- wiring: Claude Code ---
      (mkdir (fs/path claude-home "agents"))
      (merge-json-step "Merge Claude Code settings"
                       "claude/settings.json" (fs/path claude-home "settings.json"))
@@ -124,6 +129,7 @@
      (link "claude/agents/reviewer.md" :to (fs/path claude-home "agents" "reviewer.md"))
      (step "Install Claude Code plugins"
        (install-claude-plugins! (here "claude" "settings.json")))
+     ;; --- wiring: Herdr integrations for omp, agy and Claude Code ---
      (step "Install Herdr omp integration"
        :unless (fs/regular-file? (fs/path omp-home "extensions" "herdr-omp-agent-state.ts"))
        (sh "env" "-u" "PI_CODING_AGENT_DIR" "herdr" "integration" "install" "omp"))
@@ -133,6 +139,7 @@
      (step "Install Herdr Claude Code integration"
        :unless (fs/regular-file? (fs/path claude-home "hooks" "herdr-agent-state.sh"))
        (sh "env" (str "CLAUDE_CONFIG_DIR=" claude-home) "herdr" "integration" "install" "claude"))
+     ;; --- wiring: OpenCode, with its Herdr integration ---
      (mkdir (fs/path opencode-home "plugins"))
      (link agents-md :to (fs/path opencode-home "AGENTS.md")
            :desc "Link agent rules for OpenCode")
@@ -142,9 +149,11 @@
      (step "Install Herdr OpenCode integration"
        :unless (fs/regular-file? (fs/path opencode-home "plugins" "herdr-agent-state.js"))
        (sh "herdr" "integration" "install" "opencode"))
+     ;; --- wiring: shared scripts and kits ---
      (apply link/link-files (here "bin") (bin) bin-scripts)
      (step "Sync agent kits"
        (sh (bin "agent-kit") "sync"))
+     ;; --- cleanup: links from removed features ---
      (link/remove-stale-links
       (bin "quota")
       (bin "codex-quota.py")
@@ -159,6 +168,7 @@
       (fs/path copilot-dir "hooks" "agent-gate.json"))
      (link/remove-link-if (bin "quota"))
      (link/remove-link-if (bin "dev-orch"))
+     ;; --- login: one interactive step per account ---
      (step "Log in to OpenCode Go (omp)"
        :interactive true
        :when (and (tty?) (not (omp-logged-in?)))

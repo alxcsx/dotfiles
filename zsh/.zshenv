@@ -21,6 +21,7 @@ export WINEPREFIX="$XDG_DATA_HOME/wineprefixes/default"
 export GNUPGHOME="$XDG_DATA_HOME/gnupg"
 [[ -d "$GNUPGHOME" ]] || install -dm700 "$GNUPGHOME"
 
-# ----- Installed modules (per-machine; symlinks created by link_shell_module) -----
+# ----- Installed modules (per-machine; symlinks created by link-shell-module) -----
+# Installs read the checkout's env.zsh files with Bash instead: src/dot/README.md, "Shell snippets".
 for _f in "$ZDOTDIR"/conf.d/env/*.zsh(N); do source "$_f"; done
 unset _f
