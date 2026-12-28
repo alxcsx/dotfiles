@@ -19,10 +19,10 @@
           (is (str/includes? out "Testing a-test"))
           (is (not (str/includes? out "Testing b-test")))))
       (write-suite! root "c" "(is true)")
-      (is (str/includes? (:out (run-in root "--changed")) "Testing c-test") "untracked suites count as changed")
+      (is (str/includes? (:out (run-in root "--changed")) "ok   c-test") "untracked suites count as changed")
       (git! root "add" "-A")
       (git! root "commit" "-qm" "change")
-      (is (str/includes? (:out (run-in root "--changed")) "Testing a-test") "committed changes still count"))))
+      (is (str/includes? (:out (run-in root "--changed")) "ok   a-test") "committed changes still count"))))
 
 (deftest named-suites-and-exit-codes
   (with-repo
@@ -32,7 +32,13 @@
         (is (not (str/includes? out "Testing b-test"))))
       (is (= 2 (:exit (run-in root "missing-test"))) "a misspelled suite is an error, not a pass")
       (write-suite! root "b" "(is (= 1 2))")
-      (is (= 1 (:exit (run-in root "--all"))))
+      (testing "several suites report combined totals and the output of the failing ones only"
+        (let [{:keys [exit out]} (run-in root "--all")]
+          (is (= 1 exit))
+          (is (str/includes? out "FAIL in (works)"))
+          (is (not (str/includes? out "Testing a-test")))
+          (is (str/includes? out "Ran 2 tests containing 2 assertions in 2 suites.\n1 failures, 0 errors."))
+          (is (str/includes? out "run: failed: b-test"))))
       (write-suite! root "b" "(is (no-such-function))")
       (is (= 1 (:exit (run-in root "--all"))) "a suite that cannot load fails the run"))))
 

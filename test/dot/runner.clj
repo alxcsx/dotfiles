@@ -3,9 +3,11 @@
             [babashka.fs :as fs]
             [babashka.process :as proc]
             [clojure.string :as str]
-            [clojure.test :as t]))
+            [clojure.test :as t])
+  (:import (java.util.concurrent Callable Executors)))
 
-(declare committed-files with-timing glob-pattern git base-candidates lines test-roots suite-mappings run-command)
+(declare committed-files run-here run-parallel run-process with-timing print-slow
+         glob-pattern git base-candidates lines test-roots suite-mappings run-command)
 
 (defn -main [& args]
   (let [exit (run-command (vec args))]
@@ -37,25 +39,61 @@
                   suite)))
         (suite-mappings)))
 
-(defn run-suites [suites]
-  (if (empty? suites)
-    (do (println "run: no suite covers the changed files") 0)
+(defn run-suites
+  "One suite runs here. Several run side by side, each in its own bb process, because suites
+  replace shared functions with with-redefs, which every thread would see."
+  [suites]
+  (case (count suites)
+    0 (do (println "run: no suite covers the changed files") 0)
+    1 (run-here (first suites))
+    (run-parallel suites)))
+
+(defn- run-here [suite]
+  (try
+    (doseq [root (test-roots)
+            dir [(fs/path (fs/parent (fs/absolutize root)) "src") root]
+            :when (fs/directory? dir)]
+      (cp/add-classpath (str (fs/absolutize dir))))
+    (require suite)
+    (let [{:keys [fail error]} (with-timing #(t/run-tests suite))]
+      (if (pos? (+ fail error)) 1 0))
+    (catch Exception e
+      (println (str "run: " (ex-message e)))
+      1)))
+
+(defn- run-parallel
+  "Print one line per passing suite and the whole output of a failing one, then the combined totals."
+  [suites]
+  (let [pool (Executors/newFixedThreadPool (.availableProcessors (Runtime/getRuntime)))
+        printing (Object.)
+        run (fn [suite]
+              (let [{:keys [exit out seconds] :as result} (run-process suite)]
+                (locking printing
+                  (println (format "%s %s %.1fs" (if (zero? exit) "ok  " "FAIL") suite seconds))
+                  (when-not (zero? exit) (println out))
+                  (flush))
+                result))]
     (try
-      (doseq [root (test-roots)
-              dir [(fs/path (fs/parent (fs/absolutize root)) "src") root]
-              :when (fs/directory? dir)]
-        (cp/add-classpath (str (fs/absolutize dir))))
-      (doseq [suite suites] (require suite))
-      (let [{:keys [fail error]} (with-timing #(apply t/run-tests suites))]
-        (if (pos? (+ fail error))
-          (do (binding [*out* *err*]
-                (println (str "run: failed: " (str/join " " suites))))
-              1)
-          0))
-      (catch Exception e
-        (binding [*out* *err*]
-          (println (str "run: " (ex-message e))))
-        1))))
+      (let [results (mapv deref (mapv (fn [suite] (.submit pool ^Callable (fn [] (run suite)))) suites))
+            failed (remove (comp zero? :exit) results)
+            sum (fn [pattern] (apply + (map #(parse-long (or (second (re-find pattern (:out %))) "0")) results)))]
+        (print-slow (mapcat (fn [{:keys [out]}]
+                              (map (fn [[_ seconds test]] [(parse-double seconds) test])
+                                   (re-seq #"(?m)^slow: ([\d.]+)s (\S+)$" out)))
+                            results))
+        (println (format "\nRan %d tests containing %d assertions in %d suites.\n%d failures, %d errors."
+                         (sum #"(?m)^Ran (\d+) tests") (sum #"(?m)^Ran \d+ tests containing (\d+)") (count suites)
+                         (sum #"(?m)^(\d+) failures,") (sum #"(?m)^\d+ failures, (\d+) errors")))
+        (when (seq failed)
+          (println (str "run: failed: " (str/join " " (map :suite failed)))))
+        (if (seq failed) 1 0))
+      (finally (.shutdownNow pool)))))
+
+(defn- run-process [suite]
+  (let [started (System/nanoTime)
+        {:keys [exit out]} @(proc/process {:cmd ["bb" "--classpath" (cp/get-classpath) "-m" "dot.runner" (str suite)]
+                                           :in "" :out :string :err :out})]
+    {:suite suite :exit exit :out out :seconds (/ (- (System/nanoTime) started) 1e9)}))
 
 (defn- with-timing
   "Call RUN and print the tests that took a second or more, slowest first."
@@ -69,9 +107,12 @@
                            (swap! times conj [(/ (- (System/nanoTime) @started) 1e9) (str (symbol (:var event)))]))
                          (report event))]
       (let [result (run)]
-        (doseq [[seconds test] (take 10 (sort-by (comp - first) (filter #(>= (first %) 1.0) @times)))]
-          (println (format "slow: %.1fs %s" seconds test)))
+        (print-slow @times)
         result))))
+
+(defn- print-slow [times]
+  (doseq [[seconds test] (take 10 (sort-by (comp - first) (filter #(>= (first %) 1.0) times)))]
+    (println (format "slow: %.1fs %s" seconds test))))
 
 (def ^:private extra-globs
   {'dot.runner-test ["test/dot/runner.clj" "bb.edn"]
