@@ -323,7 +323,7 @@
       (throw (ex-info "npx is not installed" {})))
     ;; The sandbox can write the cache folder but not ~/.npm.
     (let [env (assoc (:env ctx) "npm_config_cache" (state/join-path (state/cache-home (:env ctx)) "npm"))
-          {:keys [exit]} (spec/run ctx ["npx" "-y" "jscpd@4" "." "--gitignore" "--silent"
+          {:keys [exit]} (spec/run ctx [((:which-fn ctx) "npx") "-y" "jscpd@4" "." "--gitignore" "--silent"
                                         "--reporters" "json" "--output" out]
                                    {:dir root :env env :timeout tool-seconds})
           report (state/read-json (str (fs/path out "jscpd-report.json")))
@@ -412,6 +412,6 @@
   (when-not ((:which-fn ctx) tool)
     (throw (ex-info (str tool " is not installed") {})))
   ;; Linters exit non-zero when they find something, so only the output counts.
-  (let [{:keys [exit out]} (spec/run ctx (into [tool] args) {:dir root :timeout tool-seconds})]
+  (let [{:keys [exit out]} (spec/run ctx (into [((:which-fn ctx) tool)] args) {:dir root :timeout tool-seconds})]
     (or (state/parse-json out)
         (throw (ex-info (str tool " gave no data, exit " exit) {})))))

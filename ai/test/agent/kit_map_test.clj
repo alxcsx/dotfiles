@@ -37,8 +37,7 @@
                             (str "#!/bin/sh\necho '"
                                  (json/generate-string [{"file" "web/a.ts" "text" "import { b } from \"./b\""}])
                                  "'\n"))
-            ctx (assoc ctx :which-fn #(when (= "ast-grep" %) grep)
-                       :env (update (:env ctx) "PATH" #(str (fs/parent grep) ":" %)))
+            ctx (assoc ctx :which-fn #(when (= "ast-grep" %) grep))
             run #(with-out-str (is (= 0 (repo-map/run-cli ctx root []))))
             first-out (run)
             data (json/parse-string (slurp (str (fs/path root ".agents/map/map.json"))))]
