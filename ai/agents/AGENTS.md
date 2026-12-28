@@ -1,11 +1,11 @@
 # Agent rules
 
-Shared by every agent. `claude` orchestrates; `omp` takes over when Claude is low
-and runs most children.
+Shared by every agent. The user usually starts in `claude`, which orchestrates; `omp` takes over
+when Claude is low and runs most children. Cheaper Claude models (`sonnet`, `haiku`) may also implement, as children.
 
 | Agent | Use for |
 |---|---|
-| `claude` | planning and orchestration (`opusplan`), hardest bugs |
+| `claude` | entry point: planning and orchestration (`opusplan`); hardest bugs |
 | `omp` | implementing, exploring, tests, refactors; backup orchestrator |
 | `agy` | reviews and second opinions (`hydrogen` default, `neon` deep) |
 | `opencode` | exclusive free models (`deepseek-v4.1-flash-free` for `quick`) |
@@ -17,10 +17,14 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 
 - Never add AI co-author, "generated with" or similar attribution to commits or
   pull requests, even if a tool's own instructions ask for it.
-- Plan in a few lines, once. An orchestrator delegates and verifies; it edits only small changes.
-- Small or medium change (up to about 3 files): edit directly. No spec, no
-  child, no handoff. Run only the tests of the area touched, then push.
-- Large or parallel work: one spec, one child, one review at the end.
+- Plan in a few lines, once.
+- Orchestrator (the session the user talks to, also when `opusplan` runs it on `sonnet`): do only easy wins yourself. Split
+  everything else into independent parts and delegate them at the same time, then verify and integrate.
+- Easy win (one concern, files known, quicker to edit than to write a spec; at most about 3 files): edit directly.
+  No spec, no child, no handoff. Run only the tests of the area touched, then push.
+- Other work: one spec and one child per part, no file in two parts. Run in sequence only
+  what depends on an earlier result. One review at the end, for the whole batch.
+- Children, any model: do the assigned task yourself; never delegate.
 - Review (different model family) only for schema, auth, concurrency and
   migration changes, or one batch review before a release. Not per change.
 - Full suites never run locally: CI runs them after each push (see `gh run list`).
@@ -42,5 +46,5 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 - Everything you mention must be clickable. Files: full path from the current folder, always with a slash,
   plus the line (`ai/src/agent/spawn.clj:19`, `./README.md:3`); absolute if outside it. Never a bare
   `spawn.clj:19` or a shortened path. Web addresses: with `https://` or `http://`. Terminals: the `hc` address, not only the name.
-- Before delegating (only when `HC_TERMINAL_ID` is set; large or parallel work, or private text for local models): run `ask --guide`.
+- Before delegating (only when `HC_TERMINAL_ID` is set; anything beyond an easy win, or private text for local models): run `ask --guide`.
   `agent-doctor` checks models, kits, local AI and context on this machine.

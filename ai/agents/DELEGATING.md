@@ -2,9 +2,11 @@
 
 Printed by `ask --guide`. For orchestrators; children cannot start agents.
 
-- The user states the goal; you decide how. Up to about 3 files: do it yourself.
-  Otherwise write a spec in `.agents/specs/` and run `ask <role> --spec <file>`
-  (`ask auto` only when unsure; the role is yours to pick).
+- The user states the goal; you decide how. Easy win (one concern, files known, at most about 3 files): do it yourself.
+  Otherwise split it into independent parts, write one spec per part in `.agents/specs/` and start them all at once,
+  each with `ask <role> --spec <file>` (`ask auto` only when unsure; the role is yours to pick).
+- Parallel parts never share a file. Hold back only a part that needs another's result; meanwhile plan the
+  integration or verify finished reports, and leave the delegated work to the children.
 - Spec: `context`, `files` are arrays of paths; `accept[]` is shell commands only
   (exit 0, `ask` rejects prose); human-checked items go in `criteria[]`.
 - Looking things up, comparing options or mapping code without edits: `ask explore`. Start with a role, not a fixed
