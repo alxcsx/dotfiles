@@ -5,7 +5,7 @@
             [babashka.process :as proc]
             [cheshire.core :as json]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is testing]]))
 
 (def ^:private repo (str (fs/canonicalize ".")))
 (def ^:private launcher (str (fs/path repo "ai/bin/agent-context")))
@@ -150,6 +150,8 @@
         (is (not= ui-rel api-rel))
         (is (= "# Login screen\nFix focus trap\n\nFolder: frontend\n" (slurp (str ui-path))))
         (is (= "# Login API\nRefresh cookie\n\nFolder: backend\n" (slurp (str api-path))))
+        (testing "a save refreshes the index"
+          (is (str/includes? (slurp (str (fs/path root ".agents" "INDEX.md"))) "— Login ")))
         (let [both (prompt root root "both" 1)
               near (prompt root (fs/path frontend "src") "near" 1)
               search (run-context root frontend ["handoff" "LOGIN" "cookie"] "" {})

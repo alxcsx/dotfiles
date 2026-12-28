@@ -12,7 +12,10 @@
 
 (declare lower sanitize-printable normalize-abs path-label folder-scope relative-to relpath
          stem path-name random-hex mkdirs! note-status-fields-equal? parse-note parent-bases
-         first-line-bytes format-marked-date note-eligible? tty? project-lock note-equal?)
+         first-line-bytes format-marked-date note-eligible? tty? project-lock note-equal?
+         refresh-index!)
+
+(def ^:private source-file *file*)
 
 (def ^:private retention (* 7 24 3600))
 
@@ -126,6 +129,7 @@
           (fs/set-posix-file-permissions tmp "rw-------")
           (fs/write-bytes tmp (.getBytes content StandardCharsets/UTF_8))
           (fs/create-link path tmp)
+          (refresh-index! root)
           (println (relpath path cwd))
           (finally
             (fs/delete-if-exists tmp)))))))
@@ -166,7 +170,8 @@
                   (.write os (.getBytes marker StandardCharsets/UTF_8)))))
             (fs/move tmp path {:replace-existing true :atomic-move true})
             (finally
-              (fs/delete-if-exists tmp)))))
+              (fs/delete-if-exists tmp))))
+        (refresh-index! root))
       (println (str status ": " (relpath path cwd))))))
 
 (defn review [cwd root cleanup]
@@ -257,6 +262,15 @@
 
 (defn- mkdirs! [dir]
   (fs/create-dirs (str dir)))
+
+(defn- refresh-index!
+  "Best effort: a stale index must never fail a save or a mark."
+  [root]
+  (try
+    (proc/run-capture {:cmd [(str (fs/path (fs/parent (fs/parent (fs/parent (fs/real-path source-file))))
+                                           "bin" "agents-index"))
+                             (str root)]} 5000)
+    (catch Exception _ nil)))
 
 (defn- note-status-fields-equal? [n status reason]
   (and (= (:status n) status) (= (:reason n) reason)))
