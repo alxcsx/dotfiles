@@ -21,6 +21,10 @@
 (declare analyze rank load-events sync-remote parse-float cli-error record-event most-common model-pool
          aggregate-runs summarize-models summarize-gates summarize-verifies attributed-burn build-suggestions)
 
+(def ^:private default-days "Older runs say little about today's models; --days 0 reads everything." 30.0)
+;; Models that launch tests ask for because they do not exist.
+(def ^:private fake-model-re #"smoke-missing|does-not-exist")
+
 ;; ---------------------------------------------------------------------------
 ;; CLI
 
@@ -46,7 +50,7 @@
       (not (zero? rc)) rc
       (= "missing" days) (cli-error "--days requires a number")
       :else
-      (let [days (when (some? days) (parse-float (subs days 1)))
+      (let [days (if (some? days) (parse-float (subs days 1)) default-days)
             events (load-events env days)
             report (cond
                      (:milestones opts) (milestones/analyze events)
@@ -71,7 +75,7 @@
   (state/analytics-history-path env))
 
 (defn load-events
-  "Read history.jsonl lines, skipping malformed JSON lines and old events."
+  "Read history.jsonl lines, skipping malformed JSON lines, old events and launches of fake models."
   ([env] (load-events env nil))
   ([env days]
    (let [path (history-path env)
@@ -85,6 +89,7 @@
         (let [e (state/parse-json line ::invalid)
               at (get e "at")]
           (if (or (= e ::invalid)
+                  (and (= "start" (get e "event")) (re-find fake-model-re (str (get e "model"))))
                   (and (some? cutoff) (or (not (number? at)) (< at cutoff))))
             events
             (conj events e))))
@@ -93,7 +98,8 @@
 
 (defn quota-history
   "Quota burn per pool and window from agent-quota's time series
-  (rises are resets and ignored)."
+  (rises are resets and ignored). Accounts (codex:<account>) add up in their pool's row;
+  the plain row, a copy of the account with most left, counts only in samples without accounts."
   ([env] (quota-history env nil))
   ([env days]
    (let [path (fs/path (fs/parent (history-path env)) "quota-history.jsonl")
@@ -115,8 +121,9 @@
                             (if (some? cutoff)
                               (and (number? at) (>= at cutoff))
                               (not (and (number? at) (neg? at)))))
+                 :let [with-accounts (set (keep #(second (re-matches #"([^:]+):.+" (str %))) (keys pools)))]
                  [pool windows] pools
-                 :when (sequential? windows)
+                 :when (and (sequential? windows) (not (contains? with-accounts pool)))
                  w windows
                  :when (sequential? w)
                  :let [left (nth w 1 nil)]
@@ -124,7 +131,7 @@
            (let [key [pool (nth w 0)]
                  previous (get @last-seen key)]
              (when (and (some? previous) (< left previous))
-               (swap! burn update key (fnil + 0.0) (* (- previous left) 100.0)))
+               (swap! burn update [(first (str/split (str pool) #":")) (nth w 0)] (fnil + 0.0) (* (- previous left) 100.0)))
              (swap! last-seen assoc key left)))
          (reduce
           (fn [out [[pool win] v]]

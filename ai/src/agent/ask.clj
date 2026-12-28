@@ -65,6 +65,7 @@
        grade/help
        "  ask --why <child>                one run: grade, task, checks, cost, what was kept, likely cause\n"
        "  ask --stats [--detail] [--days N] reports, duration and accept[] results per model\n"
+       "                                   (last 30 days; --days 0 for all, also with --milestones)\n"
        "  ask --stats --milestones [--days N] time, errors and pains per milestone kind; split of the work\n"
        "  ask --disable|--enable <id>      switch an agent, provider (copilot), provider/model or agent:model off or on\n"
        "  ask --disabled                   list what is switched off\n"

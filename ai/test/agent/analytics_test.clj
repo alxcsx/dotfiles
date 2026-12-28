@@ -42,6 +42,33 @@
       (write-lines! history (conj samples "{malformed"))
       (is (= {} (analytics/quota-history env)) "a corrupt series cannot be presented as complete burn"))))
 
+(deftest quota-burn-adds-accounts-and-skips-the-copy-of-the-best-one
+  (fs/with-temp-dir [root {}]
+    (let [env {"HOME" (str root) "XDG_STATE_HOME" (str root)}
+          file (fs/path (fs/parent (analytics/history-path env)) "quota-history.jsonl")
+          sample (fn [at pools] (json/generate-string {"at" at "windows" (update-vals pools (fn [left] [["5h" left 0]]))}))]
+      (fs/create-dirs (fs/parent file))
+      (spit (str file) (str/join "\n" [(sample 1 {"codex" 1.0 "agy" 1.0})
+                                       (sample 2 {"codex" 0.9 "agy" 0.8})
+                                       (sample 3 {"codex" 0.9 "codex:a" 0.9 "codex:b" 0.5})
+                                       (sample 4 {"codex" 0.6 "codex:a" 0.6 "codex:b" 0.3})]))
+      (is (= {"agy" {"5h" 20.0} "codex" {"5h" 60.0}} (analytics/quota-history env))))))
+
+(deftest events-skip-fake-models-and-old-runs
+  (fs/with-temp-dir [root {}]
+    (let [env {"HOME" (str root) "XDG_STATE_HOME" (str root)}
+          now (quot (System/currentTimeMillis) 1000)
+          start (fn [name model at] (json/generate-string {"event" "start" "name" name "model" model "at" at}))
+          names (fn [& args]
+                  (let [out (with-out-str (analytics/run-cli (into ["--json"] args) env))]
+                    (map #(get % "model") (get (json/parse-string out) "models"))))]
+      (fs/create-dirs (fs/parent (analytics/history-path env)))
+      (spit (analytics/history-path env) (str/join "\n" [(start "a" "omp:new" now)
+                                                         (start "b" "omp:zzz-smoke-missing" now)
+                                                         (start "c" "omp:old" (- now (* 40 86400)))]))
+      (is (= ["omp:new"] (names)))
+      (is (= #{"omp:new" "omp:old"} (set (names "--days" "0")))))))
+
 (deftest cli-refuses-missing-sync-and-days-values
   (let [err (java.io.StringWriter.)
         run (fn [args] (binding [*err* err] (analytics/run-cli args {"HOME" "/nonexistent"})))]
