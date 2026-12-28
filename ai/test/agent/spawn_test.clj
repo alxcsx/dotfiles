@@ -249,6 +249,8 @@
         (is (= {"debunk" (kit/kit-version ctx "debunk")}
                (get (first (filter #(= "start" (get % "event")) (spawn/read-history ctx)))
                     "kit_version")))
+        (is (= #{"prompt" "routing" "harness" "gate"}
+               (set (keys (get (first (filter #(= "start" (get % "event")) (spawn/read-history ctx))) "config")))))
         (is (str/includes? (str err-buf) "acme/pack/missing") "missing skill warns instead of stopping")
         (is (= 240 (nth (first @watcher-cmds) 3)))
         (let [launch-file (first (fs/glob (fs/path root "state/agents/launches") "*.json"))

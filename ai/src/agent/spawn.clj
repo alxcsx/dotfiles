@@ -1,6 +1,7 @@
 (ns agent.spawn
   "Child agent routing, argv construction and launch."
   (:require [agent.change :as change]
+            [agent.config-version :as config-version]
             [agent.cooldown :as cooldown]
             [agent.disabled :as disabled]
             [agent.grade :as grade]
@@ -552,7 +553,8 @@
         pool (quota/quota-row agent model)
         quota (quota/quota-snapshot ctx pool)
         kit-versions (when (seq kits) (kit/kit-versions ctx kits))
-        kit-skills (when (seq kits) (kit/skill-sizes ctx kits))]
+        kit-skills (when (seq kits) (kit/skill-sizes ctx kits))
+        config (config-version/snapshot ctx role agent)]
     (apply spec/log ctx "start" name (str agent ":" model "\n\n" text)
            "role" role "model" (str agent ":" model)
            "pool" pool "routed" routed "effort" effort "run_id" run_id
@@ -561,7 +563,8 @@
            "spec_files" (count (get spec "files" [])) "files" (get spec "files" []) "accept_n" (count (get spec "accept" []))
            "quota_age_s" (quota/quota-age ctx)
            (concat (when (seq kits) ["kit" (vec kits) "kit_version" kit-versions "kit_skills" kit-skills])
-                   (when (seq quota) ["quota" quota])))))
+                   (when (seq quota) ["quota" quota])
+                   (when config ["config" config])))))
 
 (defn- env-argv-strings [env ask-context]
   (let [skip-re #"^(?:HC_|HERDR_|ASK_|TERM|TMUX|ZELLIJ|KITTY_|ANTIGRAVITY_|SHLVL$|PWD$|OLDPWD$|_$)|TOKEN|SECRET|PASSWORD|API_KEY"
