@@ -7,9 +7,11 @@
 (deftest launchers-load-outside-the-repo
   (fs/with-temp-dir [dir {}]
     (let [tools ["agent-quota" "agent-analytics" "agent-board" "agent-kit" "ask"]
-          launches (mapv #(proc/process {:dir (str dir) :out :string :err :string :in ""
-                                         :cmd [(str (fs/absolutize (fs/path "ai/bin" %))) "--help"]})
-                         tools)]
+          launch #(proc/process {:dir (str dir) :out :string :err :string :in ""
+                                 :cmd [(str (fs/absolutize (fs/path "ai/bin" %))) "--help"]})
+          ;; The first one alone fills the dependency cache; several filling it at once break each other.
+          warm (doto (launch (first tools)) deref)
+          launches (into [warm] (map launch) (rest tools))]
       (doseq [[tool launched] (map vector tools launches)]
         (testing tool
           (let [{:keys [err]} @launched]

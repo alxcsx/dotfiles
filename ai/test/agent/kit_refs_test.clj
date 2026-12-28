@@ -78,7 +78,7 @@
           (let [html (fs/path root "local.html")
                 _ (spit (str html) (str "<!doctype html><html><head><title>Local Fixture</title></head>"
                                         "<body style='background:#123456'><h1>Local</h1></body></html>"))
-                card (capture/add! ctx {:target (str html) :by "Local Team, 2024" :wait 0})
+                card (add-local! ctx {:target (str html) :by "Local Team, 2024" :wait 0})
                 dir (library/ref-dir (:env ctx) (get card "id"))]
             (is (= "Local Fixture" (get card "title")))
             (is (every? #(fs/regular-file? (fs/path dir %)) ["desktop.png" "phone.png"]))))
