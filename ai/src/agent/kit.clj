@@ -22,7 +22,7 @@
 (declare parse-skill-id file-stamp git-out parse-unified-diff binary-file?
          sync-repo! move-dir! check-cli list-kits sync-kits! usage
          accept-failed? relayed-result skill-index skill-name kit-skill-entries normalize-pair normalize-ids
-         write-bounce! digest-string! digest-file!)
+         write-bounce! digest-string! digest-file! auto-kits tracked-under)
 
 (def max-bounces 2)
 (def check-seconds 180)
@@ -69,6 +69,20 @@
           (spec/die (str "unknown kit " (str/join ", " (map #(str "'" % "'") unknown))
                          " (known: " (str/join ", " (sort (keys known))) ")")))))
     chosen))
+
+(defn choose-kits
+  "[kits chosen-by] for a launch. A flag or spec wins and \"none\" there means no kit;
+  otherwise the role's kits plus those whose `auto` rule fits the files the task may write."
+  [ctx {:keys [flag spec role files auto?]}]
+  (let [[asked by] (some (fn [[raw by]] (when-let [names (not-empty (parse-kit-names raw))] [names by]))
+                         [[flag "flag"] [spec "spec"]])]
+    (cond
+      (= ["none"] asked) [[] "off"]
+      asked [(resolve-kits ctx asked nil nil) by]
+      :else (let [role-kits (resolve-kits ctx nil nil role)
+                  found (when (and auto? (seq files)) (remove (set role-kits) (auto-kits ctx files)))]
+              [(into role-kits found)
+               (cond (seq found) "auto" (seq role-kits) "role" :else "none")]))))
 
 (defn skill-path
   "Resolve a skill id ('own/<name>' or 'owner/repo/path/in/repo') to its local directory."
@@ -457,6 +471,27 @@
        (repo-map/usage) "\n"
        (mutate/usage) "\n"
        (design/usage)))
+
+(defn- auto-kits
+  "Kits whose `auto` rule fits `files` (spec paths). `when`: any = one file, also inside listed
+  directories; named = one file listed itself; all = every listed path."
+  [ctx files]
+  (let [inside (delay (mapcat #(tracked-under ctx %) (remove fs/extension files)))]
+    (vec (for [[kit {:strs [auto]}] (kits-data ctx)
+               :when auto
+               :let [fits? #(re-find (re-pattern (get auto "files")) %)]
+               :when (case (get auto "when")
+                       "any" (or (some fits? files) (some fits? @inside))
+                       "named" (some fits? files)
+                       "all" (every? fits? files))]
+           kit))))
+
+(defn- tracked-under
+  "Tracked files under a directory or glob of the project."
+  [ctx path]
+  (let [root (spec/project-root ctx)
+        pathspec (if (re-find #"[*?\[]" path) (str ":(glob)" path) path)]
+    (str/split-lines (or (git-out ctx root "ls-files" "--" pathspec) ""))))
 
 (defn- accept-failed? [{:strs [passed total]}]
   (and (integer? passed) (integer? total) (< passed total)))

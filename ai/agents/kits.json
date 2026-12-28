@@ -18,6 +18,7 @@
     "checks": ["refs", "unused", "deps", "compile"]
   },
   "ui": {
+    "auto": {"files": "\\.(css|scss|html|heex|svelte|vue|jsx|tsx)$", "when": "named"},
     "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nDesign with deliberate visual hierarchy, typography, and layout tailored to the brief rather than generic defaults.\nFor new work: read `agent-kit design refs --catalog`, open your picks with `agent-kit design ref show <id>`, take one part from each of 3-5 different cards and record it with `agent-kit design use <id> <part taken>` (mix, never copy one; never text, images or branding), then run `agent-kit design draw` before building and `agent-kit design shot` before checking.\nChecks that will run when you stop: design (fresh screenshot, likeness limit, refs used and not copied, before/after redesign, draw), tells (generic AI-look patterns in added lines).\nRun `agent-kit check` before finishing, or justify any exception with `WAIVE <id> <reason>`.",
     "skills": [
       "anthropics/skills/skills/frontend-design",
@@ -26,6 +27,7 @@
     "checks": ["design", "tells"]
   },
   "testing": {
+    "auto": {"files": "(^|/)(test|tests|__tests__)(/|$)|(_test|\\.test|\\.spec)\\.[a-z]+$", "when": "all"},
     "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nPrioritize high-risk behavior and real boundaries; every new test must fail when the behavior under test breaks.\nChecks that will run when you stop: test-lint (missing assertions, always-true assertions, sleeps, .only/skip), proof (accept[] must fail when non-test changes are reverted; tests-only changes need a recorded `agent-kit mutate` run with 60% or more killed).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
     "skills": [
       "petrkindlmann/qa-skills/skills/unit-testing",
@@ -36,6 +38,7 @@
     "checks": ["test-lint", "proof"]
   },
   "unity": {
+    "auto": {"files": "(^|/)Assets/.*\\.(cs|uxml|uss|unity|prefab)$", "when": "any"},
     "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nNever run Unity skill installers or skill sync commands.\nChecks that will run when you stop: meta (missing .meta, orphan .meta, duplicate guids under Assets/).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
     "skills": [
       "Unity-Technologies/skills/skills/unity-cli",
@@ -52,6 +55,7 @@
     "checks": ["blender"]
   },
   "elixir": {
+    "auto": {"files": "\\.(ex|exs|eex|heex)$", "when": "any"},
     "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nFollow idiomatic Elixir, OTP, Ecto, and Phoenix patterns with clean formatting and zero compiler warnings.\nChecks that will run when you stop: compile (mix compile --warnings-as-errors), format (mix format --check-formatted).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
     "skills": [
       "georgeguimaraes/elixir-agent-tools/plugins/elixir-dev/skills/elixir",
@@ -62,6 +66,7 @@
     "checks": ["compile", "format"]
   },
   "clojure": {
+    "auto": {"files": "\\.(clj|cljs|cljc|bb)$", "when": "any"},
     "brief": "You are non-interactive.\nWrite plain Clojure or Babashka: small functions, `declare` instead of reordering, no speculative options.\nChecks that will run when you stop: compile (clj-kondo), format (cljfmt check).\nRun `cljfmt fix <changed files>` and `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
     "skills": [],
     "checks": ["compile", "format"]

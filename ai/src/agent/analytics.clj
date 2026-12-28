@@ -174,6 +174,7 @@
       "pool_burn_pct" (quota-history env days)
       "models" models
       "kits" (:kits kit-analysis)
+      "kit_by" (into (sorted-map) (frequencies (keep :kit-by (vals runs))))
       "uncredited_grades" (:uncredited-grades kit-analysis)
       "model_kits" (:model-kits kit-analysis)
       "kit_versions" (:kit-versions kit-analysis)
@@ -559,7 +560,8 @@
                        :kit-skills (when (map? (get e "kit_skills"))
                                      (usage/normalize-skills (get e "kit_skills")))
                        :pool (or (value/present (get e "pool")) (model-pool (get e "model")))
-                       :routed (get e "routed")}))
+                       :routed (get e "routed")
+                       :kit-by (value/present (get e "kit_by"))}))
         acc)
 
       ("report" "exit" "done")

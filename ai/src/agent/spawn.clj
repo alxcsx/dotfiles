@@ -27,6 +27,8 @@
 (def ^:private launch-days 7)
 ;; Roles that promise to stay on this machine: llama.cpp models only, never picked by auto.
 (def ^:private private-roles #{"local" "read"})
+;; Reviews, lookups and small local models get a kit only when asked for one.
+(def ^:private kitless-roles #{"review" "review-deep" "explore" "quick" "local" "read"})
 (def ^:private blocked-models ["beam-free" "mimo-v2.6-flash" "glm-5.3-flash"])
 
 (defn spawn
@@ -61,8 +63,13 @@
         [rows forced expiring] (quota* ctx)
         [target routed] (route-task ctx target args spec roles)
         routed (if (pos? attempt) "respawn" routed)
-        role-cfg (get roles (or (first (role-pin roles target)) target))
-        kits (kit/resolve-kits ctx (get request "kit") (get spec "kit") (get role-cfg "kit"))
+        role-name (or (first (role-pin roles target)) target)
+        role-cfg (get roles role-name)
+        [kits kit-by] (kit/choose-kits ctx {:flag (get request "kit") :spec (get spec "kit") :role (get role-cfg "kit")
+                                            :files (get spec "files")
+                                            :auto? (and (not (contains? kitless-roles role-name)) (not (value/present review_of)))})
+        ;; A respawn passes the first launch's kits, and keeps who chose them.
+        kit-by (get request "kit_by" kit-by)
         [role agent model] (pick ctx target rows (if forced #{} expiring) kits)
         effort (if (and spec (not (value/present effort))) (get spec "effort" "") effort)
         effort (if (value/present effort)
@@ -110,13 +117,14 @@
                              "keep" (if keep "1" "0") "where" (str project " / " role)
                              "kit" (str/join "," kits))
           recorded (cond-> (assoc request "target" target)
-                     (seq kits) (assoc "kit" kits)
+                     (seq kits) (assoc "kit" kits "kit_by" kit-by)
                      (some? diff-base) (assoc "diff_base" diff-base))]
       ;; Before the launch: the child may fail at once.
       (record-launch! ctx run-id recorded)
       (launch-child! ctx name own keep labels child-env argv (some? (seq (get spec "accept"))) (boolean (seq kits)))
-      (record-start! ctx name own labels project routed spec text kits)
-      (println (str "started " name " (" agent (if (value/present model) (str ":" model) "") "), sandbox " sandbox "; "
+      (record-start! ctx name own labels project routed spec text kits kit-by)
+      (println (str "started " name " (" agent (if (value/present model) (str ":" model) "") "), sandbox " sandbox
+                    (when (seq kits) (str ", kit " (str/join "," kits) " (" kit-by ")")) "; "
                     "its reply arrives as REPORT(" name ")"))
       [name (str agent ":" model)])))
 
@@ -548,7 +556,7 @@
           (fs/delete-if-exists old))
         (catch IOException _ nil)))))
 
-(defn- record-start! [ctx name own labels project routed spec text kits]
+(defn- record-start! [ctx name own labels project routed spec text kits kit-by]
   (let [{:strs [role agent model effort project_id run_id worktree task]} labels
         pool (quota/quota-row agent model)
         quota (quota/quota-snapshot ctx pool)
@@ -561,7 +569,7 @@
            "project_id" project_id "project" project "worktree" worktree
            "cwd" (state/resolve-path* (:cwd ctx)) "parent" own "task" task
            "spec_files" (count (get spec "files" [])) "files" (get spec "files" []) "accept_n" (count (get spec "accept" []))
-           "quota_age_s" (quota/quota-age ctx)
+           "quota_age_s" (quota/quota-age ctx) "kit_by" kit-by
            (concat (when (seq kits) ["kit" (vec kits) "kit_version" kit-versions "kit_skills" kit-skills])
                    (when (seq quota) ["quota" quota])
                    (when config ["config" config])))))

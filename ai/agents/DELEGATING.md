@@ -11,7 +11,9 @@ Printed by `ask --guide`. For orchestrators; children cannot start agents.
   (exit 0, `ask` rejects prose); human-checked items go in `criteria[]`.
 - Looking things up, comparing options or mapping code without edits: `ask explore`. Start with a role, not a fixed
   model: roles bring the sandbox, effort, kits, fallbacks and quota routing (half of all runs skipped them).
-- Kits: pass `--kit a,b` (or `"kit"` in a spec) when a task fits a pack in `ai/agents/kits.json` (`agent-kit list`).
+- Kits: `ask` attaches the language, `ui` and `testing` kits that fit a spec's `files[]` and prints them. Name them yourself with
+  `--kit a,b` (or `"kit"` in a spec; replaces the automatic ones, so list them all) for `security`, `debunk`, `writer`,
+  `research`, `docs`, `architect`, `blender`, or for a task without files; `--kit none` turns them off (`agent-kit list`).
   Reports then carry `KIT <kits> <passed>/<total> (...)`; open problems bounce the child twice unless cleared in the
   report with `WAIVE <id> <reason>`.
 - `ask --disable|--enable <id>` switches a provider (`copilot`), agent or model off or on; `ask --disabled` lists.

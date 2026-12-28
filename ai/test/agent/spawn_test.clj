@@ -10,7 +10,7 @@
             [cheshire.core :as json]
             [clj-yaml.core :as yaml]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is testing]]))
 
 (declare write-text!)
 
@@ -257,6 +257,7 @@
               launch1 (state/read-json launch-file)
               base1 (get launch1 "diff_base")]
           (is (= ["debunk"] (get launch1 "kit")))
+          (is (= "flag" (get launch1 "kit_by")))
           (is (some? (get base1 "commit")))
           (write-text! (fs/path repo "a.txt") "v2 partial work\n")
           (with-redefs [spawn/quota* (constantly [{"codex" "ok" "claude" "ok"} false #{}])
@@ -270,6 +271,33 @@
                 launch2 (state/read-json (first (remove #{launch-file} launch-files)))]
             (is (= ["debunk"] (get launch2 "kit")))
             (is (= base1 (get launch2 "diff_base")) "respawn reuses first diff_base")))))))
+
+(deftest kits-are-chosen-from-the-files-a-spec-may-write
+  (fs/with-temp-dir [root {}]
+    (let [git #(apply bp/shell {:dir (str root) :out :discard :err :discard} "git" %&)
+          ctx {:bin-dir (str (fs/create-dirs (fs/path root "bin"))) :cwd (str root)
+               :env {"HOME" (str root) "PATH" (System/getenv "PATH")}}
+          choose (fn [files & {:as more}] (kit/choose-kits ctx (merge {:files files :auto? true} more)))]
+      (fs/create-dirs (fs/path root "agents"))
+      (fs/copy (fs/path (state/module-dir) "agents" "kits.json") (fs/path root "agents" "kits.json"))
+      (write-text! (fs/path root "hub/lib/page.ex") "")
+      (write-text! (fs/path root "hub/assets/app.css") "")
+      (git "init" "-q")
+      (git "add" ".")
+      (testing "listed files, directories and globs"
+        (is (= [["elixir"] "auto"] (choose ["hub/lib/new.ex" "hub/test/new_test.exs"])))
+        (is (= [["elixir"] "auto"] (choose ["hub"])) "css inside a directory is not enough for ui")
+        (is (= [["elixir"] "auto"] (choose ["hub/**"])))
+        (is (= #{"elixir" "ui"} (set (first (choose ["hub/lib/new.ex" "hub/assets/app.css"])))))
+        (is (= #{"clojure" "testing"} (set (first (choose ["test/a_test.clj"])))) "only tests may change")
+        (is (= [[] "none"] (choose ["README.md"]) (choose []) (choose nil))))
+      (testing "an explicit choice wins, and none turns kits off"
+        (is (= [["writer"] "flag"] (choose ["a.ex"] :flag "writer" :spec ["ui"])))
+        (is (= [["writer"] "spec"] (choose ["a.ex"] :spec ["writer"] :role ["ui"])))
+        (is (= [[] "off"] (choose ["a.ex"] :flag "none" :role ["ui"]) (choose ["a.ex"] :spec ["none"]))))
+      (testing "role kits stay, with the automatic ones added"
+        (is (= [["ui" "elixir"] "auto"] (choose ["a.ex" "a.css"] :role ["ui"])))
+        (is (= [["ui"] "role"] (choose ["a.ex"] :role ["ui"] :auto? false)))))))
 
 (defn- write-text! [path content]
   (fs/create-dirs (fs/parent path))

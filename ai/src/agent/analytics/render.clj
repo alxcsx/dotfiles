@@ -103,7 +103,8 @@
             (emit! (str "Exited without report / abandoned: "
                         (str/join ", "
                                   (for [m bad]
-                                    (str (state/value-text (get m "model")) " "
+                                    (str (state/value-text (get m "role")) " "
+                                         (state/value-text (get m "model")) " "
                                          (state/value-text (get m "exited")) "/"
                                          (state/value-text (get m "abandoned")))))))))
 
@@ -129,6 +130,10 @@
             (emit! (str "  burst: " (state/value-text (get item "name")) " ran "
                         (state/value-text (get item "count")) "x "
                         (state/value-text (get item "tool"))))))
+
+        (when-let [by (seq (get report "kit_by"))]
+          (emit! "")
+          (emit! (str "Kits chosen by (runs): " (str/join ", " (for [[who n] by] (str who " " n))))))
 
         (when (seq kits)
           (emit! "")
