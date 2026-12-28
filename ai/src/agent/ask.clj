@@ -44,7 +44,7 @@
        "      --effort <level>   --sudo <reason>   --keep (stay open after reporting)\n"
        "      --kit <a,b>        attach kits from agents/kits.json (skills, brief, stop checks; see agent-kit)\n"
        "      --sandbox <level>  overrides the spec's `sandbox`, then the role's; Linux, not agy:\n"
-       "         offline  as `on`, without network except this machine's llama.cpp (default for `local`)\n"
+       "         offline  as `on`, without network except this machine's llama.cpp (default for `local`, `read`)\n"
        "         on       writes only to the project, secrets hidden, network open (default)\n"
        "         off      no sandbox (also --no-sandbox, and what --sudo implies)\n"
        "  ask auto <task...>               let the judge model choose the role\n"

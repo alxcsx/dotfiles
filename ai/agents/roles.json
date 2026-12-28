@@ -71,6 +71,19 @@
       "mcp:chrome-devtools"
     ]
   },
+  "read": {
+    "when": "Private reading on this machine's models, never editing: summarize documents or emails, extract facts, answer from given text. Only by name, never chosen by auto.",
+    "agents": [
+      "omp:llamacpp/local-read",
+      "omp:llamacpp/local-general",
+      "omp:llamacpp/local-fast"
+    ],
+    "sandbox": "offline",
+    "readonly": true,
+    "disable": [
+      "mcp:chrome-devtools"
+    ]
+  },
   "quick": {
     "when": "Trivial single-file work: list files, look something up, rename, fix a typo, summarize a short text. Never features or multi-file changes.",
     "agents": [

@@ -24,6 +24,8 @@
 (def ^:private max-children 3)
 (def ^:private max-respawns 3)
 (def ^:private launch-days 7)
+;; Roles that promise to stay on this machine: llama.cpp models only, never picked by auto.
+(def ^:private private-roles #{"local" "read"})
 (def ^:private blocked-models ["beam-free" "mimo-v2.6-flash" "glm-5.3-flash"])
 
 (defn spawn
@@ -95,8 +97,9 @@
       (warn! (str "ask: SUDO NOTICE: this task may request elevation (" sudo ")")))
     (doseq [missing (:missing kit-bundle)]
       (warn! (str "ask: warning: kit skill '" missing "' is missing (run `agent-kit sync`)")))
-    (let [ask-ctx (merge (child-context ctx root own name run-id spec-path spec review_of)
-                         (:env kit-additions))
+    (let [ask-ctx (cond-> (merge (child-context ctx root own name run-id spec-path spec review_of)
+                                 (:env kit-additions))
+                    (get role-cfg "readonly") (assoc "ASK_READONLY" "1"))
           child-env (env-argv-strings (:env ctx) ask-ctx)
           argv (child-argv ctx agent model effort task role-cfg sandbox sudo ask-ctx (:argv kit-additions))
           project-id (spec/project-key ctx)
@@ -147,7 +150,7 @@
                                 (filter string?))
             candidates (for [id (concat kit-candidates (get-in roles [target "agents"]))
                              :let [[agent model :as listed] (partition-colon id)]
-                             :when (or (not= target "local") (local-model? agent model))
+                             :when (or (not (private-roles target)) (local-model? agent model))
                              :let [twin (free-twin model)]
                              candidate (if twin [twin listed] [listed])]
                          [candidate (or (= candidate twin) (str/ends-with? model "-free"))])]
@@ -329,8 +332,8 @@
         routed (cond auto? "auto" (contains? roles target) "role" :else "explicit")
         target (if auto?
                  (classify ctx (if spec (get spec "goal") (str/join " " args))
-                           ;; The judge is a cloud model, so `local` is only ever asked for by name.
-                           (dissoc roles "local"))
+                           ;; The judge is a cloud model, so private roles are only ever asked for by name.
+                           (apply dissoc roles private-roles))
                  target)
         upgrade? (and (#{"quick" "free"} target) spec
                       (or (> (count (get spec "files" [])) 1)

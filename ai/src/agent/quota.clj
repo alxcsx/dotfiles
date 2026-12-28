@@ -233,7 +233,7 @@
                      :as :stream :decompress-body false})]
       (with-open [_ body]
         (if (< status 400)
-          ["ok" "local" "local-code, local-general, local-fast ready"]
+          ["ok" "local" "llama.cpp models ready"]
           ["out" "local" "daemon not responding"])))
     (catch Exception _
       ["out" "local" "daemon not responding"])))

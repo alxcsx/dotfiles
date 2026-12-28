@@ -116,6 +116,11 @@
       (is (= ["local" "omp" "llamacpp/local-fast"] (spawn/pick ctx "local" {"llamacpp" "ok" "omp" "ok"})))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no candidate"
                             (spawn/pick ctx "local" {"llamacpp" "out" "omp" "ok"})))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no candidate"
+                            (do (write-text! (fs/path root "agents" "roles.json")
+                                             (json/generate-string {"read" {"agents" ["omp:opencode-go/flash"]}}))
+                                (spawn/pick ctx "read" {"opencode-go" "ok" "omp" "ok"})))
+          "read is as private as local")
       (is (= ["local" "implement"] (map route ["local" "free"])) "a big spec upgrades free, not local")
       (is (some #{"--offline"} (argv "local-code")))
       (is (some #(str/ends-with? % "omp/local.yml") (argv "llamacpp/local-code")))
