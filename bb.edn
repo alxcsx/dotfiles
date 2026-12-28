@@ -6,8 +6,8 @@
   :init (do (def clj-dirs (mapv str (filter fs/directory? (map fs/path ["src" "test" "ai/src" "ai/test" "arch_server/test"
                                                                         "local-ai/src" "local-ai/test" "unix_base/src" "unix_base/test" "zsh/test"]))))
             (def clj-roots (into clj-dirs (map str (fs/glob "." "*/module.clj")))))
-  test {:doc "Run all clojure.test suites"
-        :task (runner/-main "--all")}
+  test {:doc "Run the named clojure.test suites, or all of them"
+        :task (apply runner/-main (or (seq *command-line-args*) ["--all"]))}
   test:changed {:doc "Run suites whose mapped paths changed"
                 :task (runner/-main "--changed")}
   test:list {:doc "List suites and their mapped path globs"

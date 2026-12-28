@@ -5,16 +5,22 @@
             [clojure.string :as str]
             [clojure.test :as t]))
 
-(declare glob-pattern git base-candidates lines test-roots suite-mappings run-command)
+(declare committed-files with-timing glob-pattern git base-candidates lines test-roots suite-mappings run-command)
 
 (defn -main [& args]
   (let [exit (run-command (vec args))]
     (when-not (zero? exit) (System/exit exit))))
 
 (defn changed-files
-  "Repo-relative files changed relative to the merge base with the base ref.
+  "Repo-relative files changed since the merge base with the base ref, plus uncommitted and untracked ones.
   Base falls back through @{u}, origin/main, HEAD~1, then HEAD's own commit."
   []
+  (into (committed-files)
+        (mapcat lines)
+        [(git "diff" "--name-only" "--no-renames" "HEAD")
+         (git "ls-files" "--others" "--exclude-standard")]))
+
+(defn- committed-files []
   (if-let [base (first (filter #(git "rev-parse" "--verify" "--quiet" %) base-candidates))]
     (if (git "merge-base" base "HEAD")
       (lines (git "diff" "--name-only" "--no-renames" (str base "...HEAD")))
@@ -33,14 +39,14 @@
 
 (defn run-suites [suites]
   (if (empty? suites)
-    0
+    (do (println "run: no suite covers the changed files") 0)
     (try
       (doseq [root (test-roots)
               dir [(fs/path (fs/parent (fs/absolutize root)) "src") root]
               :when (fs/directory? dir)]
         (cp/add-classpath (str (fs/absolutize dir))))
       (doseq [suite suites] (require suite))
-      (let [{:keys [fail error]} (apply t/run-tests suites)]
+      (let [{:keys [fail error]} (with-timing #(apply t/run-tests suites))]
         (if (pos? (+ fail error))
           (do (binding [*out* *err*]
                 (println (str "run: failed: " (str/join " " suites))))
@@ -51,8 +57,26 @@
           (println (str "run: " (ex-message e))))
         1))))
 
+(defn- with-timing
+  "Call RUN and print the tests that took a second or more, slowest first."
+  [run]
+  (let [started (atom nil)
+        times (atom [])
+        report t/report]
+    (binding [t/report (fn [{:keys [type] :as event}]
+                         (when (= :begin-test-var type) (reset! started (System/nanoTime)))
+                         (when (= :end-test-var type)
+                           (swap! times conj [(/ (- (System/nanoTime) @started) 1e9) (str (symbol (:var event)))]))
+                         (report event))]
+      (let [result (run)]
+        (doseq [[seconds test] (take 10 (sort-by (comp - first) (filter #(>= (first %) 1.0) @times)))]
+          (println (format "slow: %.1fs %s" seconds test)))
+        result))))
+
 (def ^:private extra-globs
-  {'dot.dot-test ["dot" "src/dot/**" "hosts/**" "*/module.clj" "*/shell/**"]
+  {'dot.runner-test ["test/dot/runner.clj" "bb.edn"]
+   'dot.mod.arch-server-test ["arch_server/**" "hosts/**" "src/dot/**"]
+   'dot.dot-test ["dot" "src/dot/**" "hosts/**" "*/module.clj" "*/shell/**"]
    'dot.ensure-dir-test ["src/dot/link.clj" "src/dot/step.clj"]
    'dot.isolation-test ["src/dot/main.clj" "src/dot/step.clj" "src/dot/state.clj"]
    'dot.foundation-test ["src/dot/**" "dot" "bb.edn" "hosts/**" "test/dot/fixtures/**"]
