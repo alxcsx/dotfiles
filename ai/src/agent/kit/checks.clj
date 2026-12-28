@@ -1,12 +1,12 @@
 (ns agent.kit.checks
   "Deterministic kit checks over changed files, added lines and report text."
   (:require [agent.kit.design :as design]
+            [agent.kit.findings :as findings]
             [agent.kit.proof :as proof]
             [agent.kit.support :as support]
             [agent.kit.tells :as tells]
             [agent.spec :as spec]
             [agent.text :as text]
-            [agent.value :as value]
             [babashka.fs :as fs]
             [clojure.string :as str])
   (:import [java.net URI UnknownHostException]
@@ -16,7 +16,7 @@
 
 (declare check-refs check-unused check-deps check-compile check-format unformatted check-test-lint
          check-prose check-blender check-meta check-cites check-render
-         strip-report-meta slug-id file-lines test-file? extract-defs skip-symbol?
+         strip-report-meta slug-id file-lines test-file? skip-symbol?
          symbol-referenced? repo-text-files dep-section-lines extract-dep dep-locked?
          run-checker checker-problems test-block-body has-assertion? prose-non-code-lines
          network-available? default-http-check extract-citations last-nonblank-line)
@@ -39,6 +39,7 @@
    "render" #'check-render
    "proof" #'proof/check
    "design" #'design/check
+   "map" #'findings/check
    "tells" #'tells/check})
 
 (defn parse-waivers
@@ -170,7 +171,7 @@
             :when (and (contains? unused-exts ext)
                        (not (test-file? rel))
                        (fs/regular-file? (fs/path root rel)))]
-      (let [defs (extract-defs ext (get added rel []))]
+      (let [defs (support/definitions ext (get added rel []))]
         (doseq [{:keys [sym line]} defs
                 :when (and (not (skip-symbol? sym))
                            (not (symbol-referenced? ctx root rel line ext sym)))]
@@ -597,35 +598,6 @@
 
 (defn- test-file? [rel]
   (support/test-file? rel))
-
-(defn- extract-defs [ext added-lines]
-  (let [pat (case ext
-              ("clj" "cljs" "cljc")
-              #"^\((?:defn-?|defmacro|defmulti|defonce|def)\s+(?:\^[^\s]+\s+)*([A-Za-z][A-Za-z0-9_*!?<>+-]*)"
-              ("js" "jsx" "ts" "tsx" "mjs" "cjs")
-              #"^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function\*?|class|const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
-              "py"
-              #"^(?:(?:async\s+)?(?:def|class)\s+([A-Za-z_][A-Za-z0-9_]*)|([A-Z][A-Z0-9_]{2,})\s*=)"
-              ("ex" "exs")
-              #"^\s{0,2}(?:def|defp|defmacro|defmacrop|defmodule)\s+([A-Za-z_][A-Za-z0-9_!?]*)"
-              "gd"
-              #"^(?:static\s+)?(?:func|class|const)\s+([A-Za-z_][A-Za-z0-9_]*)"
-              "cs"
-              (re-pattern
-               (str "^\\s{0,4}(?:(?:public|private|protected|internal|static|async|virtual|"
-                    "override|abstract|sealed|readonly|const)\\s+)+"
-                    "(?:(?:class|struct|interface|record|enum)\\s+|[\\w<>\\[\\]?]+\\s+)"
-                    "([A-Za-z_][A-Za-z0-9_]*)\\s*(?:\\(|[{;=<])"))
-              ("sh" "bash")
-              #"^(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)"
-              nil)]
-    (if (nil? pat)
-      []
-      (vec (keep (fn [{:keys [line text]}]
-                   (when-let [m (re-find pat text)]
-                     (when-let [sym (some value/present (rest m))]
-                       {:sym sym :line line})))
-                 added-lines)))))
 
 (defn- skip-symbol? [sym]
   (or (< (count sym) 2)

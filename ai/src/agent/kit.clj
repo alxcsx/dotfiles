@@ -2,6 +2,7 @@
   "Agent kits: skill sync, spawn resolution, diff base and deterministic stop checks."
   (:require [agent.kit.checks :as checks]
             [agent.kit.design :as design]
+            [agent.kit.map :as repo-map]
             [agent.kit.mutate :as mutate]
             [agent.kit.support :as support]
             [agent.proc :as proc]
@@ -418,6 +419,7 @@
       "list" (list-kits ctx)
       "sync" (sync-kits! ctx)
       "check" (check-cli ctx rest-args)
+      "map" (repo-map/run-cli ctx (spec/project-root ctx) rest-args)
       "mutate" (mutate/run-cli ctx rest-args)
       "design" (design/run-cli ctx (spec/project-root ctx) rest-args)
       ("-h" "--help" nil) (do (println usage) 0)
@@ -452,6 +454,7 @@
        "  agent-kit list            list kits, skills and checks from ai/agents/kits.json\n"
        "  agent-kit sync            sparse shallow clone upstream skills into <data home>/agent-kits\n"
        "  agent-kit check [kit...]  run kit checks against current changes (uses ASK_KIT if omitted)\n"
+       (repo-map/usage) "\n"
        (mutate/usage) "\n"
        (design/usage)))
 

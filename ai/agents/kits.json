@@ -66,6 +66,13 @@
     "skills": [],
     "checks": ["compile", "format"]
   },
+  "architect": {
+    "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nMap the whole repository, draft ARCHITECTURE.md and report what makes the code hard to read. Report only: never refactor. Not performance, security or visual layout.\nChecks that will run when you stop: map (fresh `agent-kit map`, findings in .agents/map/findings.md with real file:line places, names in ARCHITECTURE.md that exist in the code).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
+    "skills": [
+      "own/architect"
+    ],
+    "checks": ["map"]
+  },
   "research": {
     "brief": "You are non-interactive: skip any skill step that asks the user questions and choose sensible defaults.\nGround every factual claim in verifiable primary sources and report exact citations without using API keys.\nChecks that will run when you stop: refs (file:line citations), cites (DOIs, arXiv ids, and URLs resolve).\nRun `agent-kit check` before finishing, or justify any intentional exception with `WAIVE <id> <reason>`.",
     "skills": [
