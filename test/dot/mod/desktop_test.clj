@@ -44,6 +44,7 @@
                "Link mpv.conf" "Build Hyprland config" "Reload Hyprland config"
                "Seed Noctalia settings for janga" "Remove stale links"
                "Disable the old noctalia-sync.path watcher" "Link locale.conf" "Link XCompose"
+               "Link Discord launcher"
                "Set mpv as default video player"
                "Set Nemo as default directory handler" "Reload systemd user units"]]
              ["derby" "arch_server"

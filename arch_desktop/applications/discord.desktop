@@ -1,0 +1,13 @@
+# Overrides /usr/share/applications/discord.desktop. On native Wayland, Discord uses
+# Chromium's built-in Compose table (' + c -> ć); X11 is meant to honour ~/.XCompose (ç).
+[Desktop Entry]
+Name=Discord
+StartupWMClass=discord
+GenericName=Internet Messenger
+TryExec=/usr/bin/discord
+Exec=/usr/bin/discord --ozone-platform=x11 --url -- %u
+Icon=discord
+Type=Application
+Categories=Network;InstantMessaging;
+MimeType=x-scheme-handler/discord;
+Path=/usr/bin

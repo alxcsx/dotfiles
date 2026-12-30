@@ -54,6 +54,7 @@
      (link/remove-link-if (units "noctalia-sync.service"))
      (link-tree "environment.d" (config "environment.d"))
      (link "XCompose" :to (home ".XCompose") :desc "Link XCompose")
+     (link "applications/discord.desktop" :into (data "applications") :desc "Link Discord launcher")
      (step "Set mpv as default video player"
        :when (and (which "xdg-mime") (fs/regular-file? "/usr/share/applications/mpv.desktop"))
        :unless (every? #(= "mpv.desktop" (out "xdg-mime" "query" "default" %)) video-mimes)

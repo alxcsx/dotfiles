@@ -11,7 +11,6 @@
 (hl.config
   {:input {:kb_layout kb.layout
            :kb_variant kb.variant
-           :kb_options "grp:alt_shift_toggle"
            :follow_mouse 1
            :touchpad {:natural_scroll true}}})
 
@@ -24,8 +23,13 @@
 (main-bind "V" (hl.dsp.window.float {:action "toggle"}))
 (main-bind "J" (hl.dsp.layout "togglesplit")) ; dwindle only
 (main-bind "P" (hl.dsp.window.pseudo))
-;; Cycle xkb layouts (us-intl / pt-abnt2); keep in sync with the bar widget
-(main-bind "SHIFT + P" (hl.dsp.exec_cmd (.. c.ipc "keyboard-layout-cycle")))
+;; Cycle xkb layouts (us-intl / pt-abnt2) on all keyboards at once. Not xkb's
+;; grp:alt_shift_toggle: it switches only the pressed device, so they drift apart
+(local cycle-layout (hl.dsp.exec_cmd (.. c.ipc "keyboard-layout-cycle")))
+(main-bind "SHIFT + P" cycle-layout)
+;; One bind per press order
+(each [_ keys (ipairs ["ALT + SHIFT_L" "SHIFT + ALT_L"])]
+  (hl.bind keys cycle-layout {:locked true :non_consuming true}))
 (main-bind "F" (hl.dsp.window.fullscreen))
 (main-bind "SHIFT + M" (hl.dsp.exec_cmd "command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch exit"))
 
