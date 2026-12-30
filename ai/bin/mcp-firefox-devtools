@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Cross-platform launcher for Mozilla's firefox-devtools-mcp.
+# Runs stock Firefox (never a fork such as Zen), headless. Without --profile-path
+# the server gets a throwaway profile, never the user's.
+set -euo pipefail
+
+exec_path="/Applications/Firefox.app/Contents/MacOS/firefox"
+[ -x "$exec_path" ] || exec_path=$(command -v firefox) || {
+  echo "mcp-firefox-devtools: firefox not found" >&2
+  exit 1
+}
+
+# The developer preset adds the console, network, debugger and profiler tools.
+args=(-y "@mozilla/firefox-devtools-mcp@latest" --headless --tool-preset developer --firefox-path "$exec_path")
+# `ask` sandboxes make ~/.npm read-only; the cache folder stays writable.
+export npm_config_cache="${npm_config_cache:-${XDG_CACHE_HOME:-$HOME/.cache}/npm}"
+exec npx "${args[@]}" "$@"

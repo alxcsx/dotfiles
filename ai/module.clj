@@ -26,7 +26,7 @@
   (mise "github:duckdb/duckdb")
   (mise "github:boyter/scc")
   (uv "pgcli" "sqlfluff" "check-jsonschema")
-  (packages "jq" "arch:bubblewrap" "arch:socat" "arch:chromium" "arch:imagemagick" "arch:poppler")
+  (packages "jq" "arch:bubblewrap" "arch:socat" "arch:chromium" "arch:firefox" "arch:imagemagick" "arch:poppler")
   (uv "gdtoolkit==4.*"))
 
 (install
@@ -279,7 +279,7 @@
 (def ^:private bin-scripts
   ["omp" "omp-ui" "ask" "agent-gate" "agent-kit" "agent-context" "agent-ext"
    "agent-board" "agent-quota" "agent-analytics" "privileged-request"
-   "mcp-chrome-devtools" "agents-index" "agent-doctor"])
+   "mcp-firefox-devtools" "agents-index" "agent-doctor"])
 
 (defn- omp-installed? [ctx]
   (fs/executable? (fs/path (get-in ctx [:dirs :data]) "omp" "bin" "omp")))

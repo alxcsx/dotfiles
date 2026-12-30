@@ -283,7 +283,7 @@
                 [(assoc common/desktop-size :png (str (fs/path tmp-dir "desktop.png")))
                  (assoc common/phone-size :png (str (fs/path tmp-dir "phone.png")))])
         {:keys [status measured]} (browser/browse! ctx url shots
-                                                   {:sandbox? true
+                                                   {:engine "firefox" ; third-party pages, whatever the project lists
                                                     :check-status? true
                                                     :settle (cond wait (* 1000 wait) http? web-settle-ms :else browser/settle-ms)
                                                     :declutter-js (when http? (declutter-script))

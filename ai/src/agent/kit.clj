@@ -306,7 +306,7 @@
         lines (mapv (fn [{:keys [id where message]}]
                       (str "- [" id "] " where ": " message))
                     shown)
-        lines (cond-> (into ["Kit check failed; fix these problems or justify each with `WAIVE <id> <reason>` in your report:"]
+        lines (cond-> (into ["Kit check failed; fix these problems. A child may justify one with `WAIVE <id> <reason>` in its report; in a reply to the user, say plainly what was not verified:"]
                             lines)
                 (> n max-printed-problems)
                 (conj (str "... and " (- n max-printed-problems) " more (" n " total)")))]

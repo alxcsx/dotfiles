@@ -562,6 +562,20 @@
         (is (every? zero? (design/grayscale-grid ctx (get shot "phone")))
             "the page itself is laid out at phone width")))))
 
+(deftest design-shot-captures-the-state-a-setup-script-makes
+  (fs/with-temp-dir [root {}]
+    (let [ctx (test-ctx root)
+          _ (spit (str (fs/path root "index.html")) "<body style='background:#fff'></body>")
+          _ (spit (str (fs/path root "open.js"))
+                  "await new Promise(r => setTimeout(r, 10));\ndocument.body.style.background = '#000';")]
+      (with-out-str (design/run-cli ctx (str root) ["shot" "--setup" "open.js" "index.html"]))
+      (is (every? zero? (design/grayscale-grid ctx (get (first (design/read-log (:env ctx))) "desktop"))))
+      (spit (str (fs/path root "bad.js")) "await Promise.reject(new Error('no button'));")
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"page setup failed"
+                            (design/run-cli ctx (str root) ["shot" "--setup" "bad.js" "index.html"])))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no such setup script"
+                            (design/run-cli ctx (str root) ["shot" "--setup" "nope.js" "index.html"]))))))
+
 (defn- make-png!
   "Write a non-constant greyscale PNG with magick."
   [ctx path draw]
@@ -665,7 +679,17 @@
                                      (java.time.Instant/ofEpochSecond (- (long (proc/now-seconds)) 20)))
           (add-log-shot! ctx (str r-root) diff-png diff-png)
           (let [res (design/check-design ctx {:root (str r-root) :changed ["index.html"]})]
-            (is (empty? res) (str res))))))))
+            (is (empty? res) (str res))))
+        (testing "a page without tells may stay without them"
+          (let [z-root (fs/create-dirs (fs/path root "z"))
+                _ (design-project! z-root "<html><body>clean page</body></html>")]
+            (design/append! (:env ctx)
+                            {"at" (- (proc/now-seconds) 10) "kind" "shot" "id" "before-0" "before" true
+                             "project" (str z-root) "desktop" before-png "phone" before-png
+                             "tells" 0})
+            (add-log-shot! ctx (str z-root) diff-png diff-png)
+            (is (not-any? #{"design:tells"}
+                          (map :id (design/check-design ctx {:root (str z-root) :changed ["index.html"]}))))))))))
 
 (defn- commit-all! [root]
   (bp/shell {:dir (str root) :out :discard :err :discard} "git" "add" ".")

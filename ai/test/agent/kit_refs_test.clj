@@ -16,7 +16,7 @@
             [org.httpkit.server :as srv]))
 
 (declare test-ctx make-png! seed-card! design-project! fixture-server add-local!
-         real-browse! with-out-str-code)
+         png-size with-out-str-code)
 
 (deftest capture-local-fixture-page-measures-fonts-colours-grid-and-refreshes
   (fs/with-temp-dir [root {}]
@@ -150,6 +150,24 @@
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"invalid URL"
                                 (capture/add! ctx {:target "https:///no-host" :by "Team, 2021"}))))
 
+        (testing "ref add runs a throwaway headless Firefox with its sandbox untouched"
+          (let [argv-log (fs/path root "firefox-argv.txt")
+                env-log (fs/path root "firefox-env.txt")
+                fake (fs/path root "fake-firefox")]
+            (spit (str fake) (str "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" argv-log "'\n"
+                                  "env > '" env-log "'\necho 'no display' >&2\nexit 1\n"))
+            (fs/set-posix-file-permissions fake "rwx------")
+            (let [c (-> ctx
+                        (assoc :which-fn (fn [cmd] (when (= cmd "firefox") (str fake))))
+                        (assoc-in [:env "MOZ_DISABLE_CONTENT_SANDBOX"] "1"))]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Firefox exited before starting: no display"
+                                    (capture/add! c {:target (str base-url "/app") :type nil :by "Team, 2021" :why nil})))
+              (let [argv (str/split-lines (slurp (str argv-log)))
+                    profile (second (drop-while #(not= "--profile" %) argv))]
+                (is (every? (set argv) ["--headless" "--no-remote" "--remote-debugging-port=0"]))
+                (is (not (fs/exists? profile)) "the throwaway profile is removed")
+                (is (not (str/includes? (slurp (str env-log)) "MOZ_DISABLE")))))))
+
         (testing "sandboxed Chromium is invoked without --no-sandbox and dies with guidance when blocked"
           (let [argv-log (fs/path root "chromium-argv.txt")
                 fake-chrome (fs/path root "fake-chromium")]
@@ -159,7 +177,7 @@
             (fs/set-posix-file-permissions fake-chrome "rwx------")
             (let [c (assoc ctx :which-fn (fn [cmd] (when (= cmd "chromium") (str fake-chrome))))]
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"outside it"
-                                    (capture/add! c {:target (str base-url "/app") :type nil :by "Team, 2021" :why nil})))
+                                    (browser/browse! c (str base-url "/app") [] {:engine "chromium"})))
               (is (not (str/includes? (slurp (str argv-log)) "--no-sandbox"))))))
 
         (testing "HTTP >= 400, visible password field, and robots.txt disallow fail with screenshot hint and leave no folder"
@@ -451,22 +469,10 @@
 ;; ---------------------------------------------------------------------------
 ;; Helpers
 
-(def ^:private real-browse! browser/browse!)
-
 (defn- add-local!
-  "Run `capture/add!` normally first (with Chromium's sandbox ON). Only if this
-  test environment itself is a nested sandbox that blocks Chromium's sandbox,
-  fall back to running Chromium without sandbox on the test's own fixture (127.0.0.1 or a local file)."
+  "`capture/add!` without the wait for intro animations."
   [ctx opts]
-  (let [opts (assoc opts :wait 0)]
-    (try
-      (capture/add! ctx opts)
-      (catch clojure.lang.ExceptionInfo e
-        (if (and (str/includes? (or (::spec/message (ex-data e)) (ex-message e) "") "outside it")
-                 (re-find #"^(?:http://127\.0\.0\.1:|/)" (str (:target opts))))
-          (with-redefs [browser/browse! (fn [c u s o] (real-browse! c u s (assoc o :sandbox? false)))]
-            (capture/add! ctx opts))
-          (throw e))))))
+  (capture/add! ctx (assoc opts :wait 0)))
 
 (def ^:private app-fixture-html
   (str "<!doctype html><html><head><title>Ops Console Fixture</title><style>"
@@ -566,6 +572,9 @@
                 "XDG_DATA_HOME" (str (fs/path root "data"))
                 "TMPDIR" (str (fs/create-dirs (fs/path root "tmp")))}
     {:cwd (str root)}))
+
+(defn- png-size [ctx path]
+  (str/trim (:out (spec/run ctx ["magick" "identify" "-format" "%wx%h" (str path)]))))
 
 (defn- make-png! [ctx path draw]
   (let [res (spec/run ctx ["magick" "-size" "64x64" "xc:white" "-fill" "black" "-draw" draw (str path)])]
@@ -806,6 +815,48 @@
                                "project" (str (state/resolve-path* proj))
                                "desktop" own-png "phone" own-png})
           (is (= [] (design/check-design ctx {:root (str proj) :changed ["index.html"]}))))))))
+
+(deftest engines-take-exact-viewports-and-follow-the-project-file
+  (fs/with-temp-dir [root {}]
+    (let [ctx (test-ctx root)
+          server (fixture-server)
+          url (str "http://127.0.0.1:" (srv/server-port server) "/app")
+          project (fs/create-dirs (fs/path root "project"))
+          browsers (fs/path (fs/create-dirs (fs/path project ".agents")) "browsers")
+          shot! (fn []
+                  (let [out (atom nil)]
+                    (is (= 0 (with-out-str-code #(design/run-cli ctx (str project) ["shot" url]) out)))
+                    (into {}
+                          (keep #(let [[k v] (str/split % #": " 2)]
+                                   (when (str/ends-with? (str v) ".png") [k v])))
+                          (str/split-lines @out))))]
+      (try
+        (testing "without the file only Firefox runs, at exactly the desktop and phone size"
+          (let [files (shot!)]
+            (is (= #{"desktop" "phone"} (set (keys files))))
+            (is (= "1440x900" (png-size ctx (get files "desktop"))))
+            (is (= "390x844" (png-size ctx (get files "phone"))))))
+        (testing "Firefox scripts see the whole phone width as layout width, plus the server status"
+          (let [png (str (fs/path root "narrow.png"))
+                result (browser/browse! ctx url [{:png png :width 390 :height 844}]
+                                        {:check-status? true :settle 0
+                                         :measure-js "(() => ({w: document.documentElement.clientWidth}))();"})]
+            (is (= {:status 200 :measured {"w" 390}} result))))
+        (testing "every listed engine writes its own files; the first keeps the plain names"
+          (spit (str browsers) "firefox\n  chromium\n")
+          (let [files (shot!)]
+            (is (= #{"desktop" "phone" "chromium desktop" "chromium phone"} (set (keys files))))
+            (is (str/ends-with? (get files "chromium phone") "-chromium-phone.png"))
+            (is (= "390x844" (png-size ctx (get files "chromium phone"))))))
+        (testing "unknown names and an empty list are refused"
+          (spit (str browsers) "firefox zen")
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unknown browser 'zen'.*chromium or firefox"
+                                (design/run-cli ctx (str project) ["shot" url])))
+          (spit (str browsers) "\n")
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no browser listed"
+                                (design/run-cli ctx (str project) ["shot" url]))))
+        (finally
+          (srv/server-stop! server))))))
 
 (deftest long-decks-are-sampled-from-start-to-end
   (is (= [1 2 3] (capture/sample-pages 3)))

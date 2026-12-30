@@ -1,7 +1,7 @@
 {
   "mcpServers": {
-    "chrome-devtools": {
-      "command": "mcp-chrome-devtools",
+    "firefox-devtools": {
+      "command": "mcp-firefox-devtools",
       "args": []
     }
   }

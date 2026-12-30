@@ -51,7 +51,9 @@ For image or PDF captures, pass `--source <url>` when it came from the web and s
 
 ## Both modes
 
-Run `agent-kit design shot <url|file.html>` and inspect the desktop and phone PNGs in greyscale. Ask:
+Run `agent-kit design shot <url|file.html>` and inspect the desktop and phone PNGs in greyscale.
+For a state behind a click (popup, open row, filled form), add `--setup <script.js>` instead of
+writing your own screenshot script; it runs in the loaded page and may `await`. Ask:
 **If I swapped in a competitor’s logo, would the page still make just as much sense?** If yes, give the
 interface a structural decision that follows from this particular product, audience, or task.
 

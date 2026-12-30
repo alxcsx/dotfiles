@@ -13,7 +13,8 @@
     ],
     "expiring": [
       "omp:openai-codex/gpt-6.3-astra",
-      "agy:neon"
+      "agy:neon",
+      "claude:sonnet"
     ]
   },
   "hard": {
@@ -42,10 +43,11 @@
       "omp:openai-codex/gpt-6.2-sol"
     ],
     "expiring": [
-      "agy:neon"
+      "agy:neon",
+      "claude:sonnet"
     ],
     "disable": [
-      "mcp:chrome-devtools"
+      "mcp:firefox-devtools"
     ]
   },
   "local": {
@@ -57,7 +59,7 @@
     ],
     "sandbox": "offline",
     "disable": [
-      "mcp:chrome-devtools"
+      "mcp:firefox-devtools"
     ]
   },
   "read": {
@@ -68,7 +70,7 @@
     "sandbox": "offline",
     "readonly": true,
     "disable": [
-      "mcp:chrome-devtools"
+      "mcp:firefox-devtools"
     ],
     "context": false,
     "tools": [
@@ -88,7 +90,7 @@
       "omp:opencode-go/deepseek-v4.1-flash"
     ],
     "disable": [
-      "mcp:chrome-devtools"
+      "mcp:firefox-devtools"
     ]
   },
   "review-deep": {
@@ -99,9 +101,12 @@
       "claude:sonnet",
       "omp:openai-codex/gpt-6.2-sol"
     ],
+    "expiring": [
+      "claude:sonnet"
+    ],
     "effort": "high",
     "disable": [
-      "mcp:chrome-devtools"
+      "mcp:firefox-devtools"
     ]
   },
   "ui": {
@@ -113,12 +118,13 @@
       "agy:hydrogen"
     ],
     "expiring": [
-      "agy:neon"
+      "agy:neon",
+      "claude:sonnet"
     ],
     "kit": [
       "ui"
     ],
-    "only_mcp": "chrome-devtools"
+    "only_mcp": "firefox-devtools"
   },
   "explore": {
     "when": "Find out without editing: map code, research a topic on the web, compare options, check facts or a watch, and report with sources.",
@@ -126,6 +132,9 @@
       "omp:opencode-go/deepseek-v4.1-flash",
       "agy:hydrogen",
       "omp:openai-codex/gpt-6.2-sol"
+    ],
+    "expiring": [
+      "claude:sonnet"
     ],
     "readonly": true
   }

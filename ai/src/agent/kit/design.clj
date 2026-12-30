@@ -125,18 +125,33 @@
         (spec/die (str "design shot: no such file or URL: " target)))
       (.toString (.toURI (fs/file p))))))
 
+(defn- shot-files
+  "The {:engine :desktop :phone} files of each engine; only the first goes unnamed."
+  [dir suffix engines]
+  (map-indexed (fn [i engine]
+                 (let [stem (str suffix (when (pos? i) (str "-" engine)))]
+                   {:engine engine
+                    :desktop (str (fs/path dir (str stem "-desktop.png")))
+                    :phone (str (fs/path dir (str stem "-phone.png")))}))
+               engines))
+
 (defn shot!
-  "Take desktop and phone screenshots of target, log the shot and print paths plus
-  the closest logged design."
-  [ctx root {:keys [before target]}]
+  "Take desktop and phone screenshots of target in every engine of the project, log
+  the shot of the first and print paths plus the closest logged design."
+  [ctx root {:keys [before target setup]}]
   (let [url (target-url ctx target)
+        setup-file (when setup (fs/absolutize (spec/resolve-dir ctx setup)))
+        _ (when (and setup-file (not (fs/regular-file? setup-file)))
+            (spec/die (str "design shot: no such setup script: " setup)))
+        setup-js (some-> setup-file str slurp)
+        engines (browser/project-engines (project-root ctx root))
         dir (directory (:env ctx))
         _ (fs/create-dirs dir)
         stamp (long (* 1000 (common/now ctx)))
         suffix (str stamp "-" (common/token ctx 6) (when before "-before"))
-        desktop (str (fs/path dir (str suffix "-desktop.png")))
-        phone (str (fs/path dir (str suffix "-phone.png")))]
-    (browser/screenshots! ctx url [(assoc desktop-size :png desktop) (assoc phone-size :png phone)])
+        [{:keys [desktop phone]} & others :as files] (shot-files dir suffix engines)]
+    (doseq [{:keys [engine desktop phone]} files]
+      (browser/screenshots! ctx engine url [(assoc desktop-size :png desktop) (assoc phone-size :png phone)] setup-js))
     (let [root (project-root ctx root)
           shot-entry (cond-> (state/omap "at" (common/now ctx)
                                          "kind" "shot"
@@ -147,12 +162,16 @@
                                          "url" url
                                          "desktop" desktop
                                          "phone" phone)
+                       setup-file (assoc "setup" (str setup-file))
                        before (assoc "tells" (tells/count-tells ctx root)))
           entries (read-log (:env ctx))
           closest (closest-design ctx shot-entry entries)]
       (append! (:env ctx) shot-entry)
       (println (str "desktop: " desktop))
       (println (str "phone: " phone))
+      (doseq [{:keys [engine desktop phone]} others]
+        (println (str engine " desktop: " desktop))
+        (println (str engine " phone: " phone)))
       (println (closest-line closest))
       (when before
         (println (str "tells before: " (get shot-entry "tells"))))
@@ -211,7 +230,7 @@
         before-tells (long (or (get before "tells") 0))
         current-tells (tells/count-tells ctx root)
         problems (cond-> problems
-                   (>= current-tells before-tells)
+                   (and (>= current-tells before-tells) (pos? current-tells))
                    (conj {:id "design:tells"
                           :where "design"
                           :message (str "redesign must have fewer tells than before (before "
@@ -274,7 +293,7 @@
             :where "design"
             :message (str "no screenshot newer than the last UI edit ("
                           (str/join ", " ui-changed)
-                          "); run `agent-kit design shot <url|file.html>`")}]
+                          "); run `agent-kit design shot [--setup script.js] <url|file.html>`")}]
           (let [{:keys [before closest problems]} (problems-for ctx root entries shot)]
             (if (seq problems)
               problems
@@ -308,7 +327,21 @@
 (defn usage []
   (str "  agent-kit design draw                    draw layout, type, colour, density and image constraints\n"
        "  agent-kit design shot [--before] <url|file.html>  screenshot at desktop and phone width, compare to the log\n"
+       "                                           --setup <script.js> runs in the loaded page first (may await):\n"
+       "                                           open popups, expand rows, fill forms\n"
+       "                                           (browsers from .agents/browsers: firefox, chromium)\n"
        (refs/usage)))
+
+(defn- shot-options [args]
+  (loop [[arg & more] args
+         opts {}]
+    (case arg
+      nil opts
+      "--before" (recur more (assoc opts :before true))
+      "--setup" (if-let [file (first more)]
+                  (recur (rest more) (assoc opts :setup file))
+                  (spec/die (str "design shot: --setup needs a script\n" (usage)) 2))
+      (recur more (assoc opts :target arg)))))
 
 (defn run-cli
   "Run `agent-kit design <draw|shot|ref|refs|use ...>`; returns an exit code."
@@ -318,11 +351,10 @@
       "draw" (do (draw! (assoc ctx :design-root root)) 0)
 
       "shot"
-      (let [before? (= "--before" (first rest-args))
-            target (first (if before? (rest rest-args) rest-args))]
+      (let [{:keys [target] :as opts} (shot-options rest-args)]
         (when-not target
           (spec/die (str "design shot needs a URL or HTML file\n" (usage)) 2))
-        (shot! ctx root {:before before? :target target})
+        (shot! ctx root opts)
         0)
 
       "ref" (refs/run-ref ctx rest-args)
