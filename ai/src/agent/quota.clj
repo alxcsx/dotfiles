@@ -7,7 +7,8 @@
             [babashka.fs :as fs]
             [babashka.http-client :as http]
             [clojure.string :as str]
-            [flatland.ordered.map :as ordered]))
+            [flatland.ordered.map :as ordered])
+  (:import [java.time LocalDate ZoneId]))
 
 (declare run-probe account-label identity-of report-windows iso-to-epoch claude-reset)
 
@@ -192,7 +193,20 @@
               "note" note
               "windows" windows))
 
-(defn row [name windows now]
+(defn- boost-left
+  "Seconds left of a usage boost (agents/boosts.json), once inside its last `days`."
+  [{:strs [until days]} now]
+  (when until
+    (let [end (-> (LocalDate/parse until) (.plusDays 1) (.atStartOfDay (ZoneId/systemDefault)) .toEpochSecond)
+          left (- end now)]
+      (when (< 0 left (inc (* days 24 3600)))
+        left))))
+
+(defn- boosts []
+  (let [path (fs/path (fs/parent (state/tool-bin-dir)) "agents" "boosts.json")]
+    (if (fs/exists? path) (state/parse-json! (slurp (str path))) {})))
+
+(defn row [name windows now & [boost]]
   (if-let [windows (seq (filter #(number? (second %)) windows))]
     (let [worst (apply min (map second windows))
           state (cond (<= worst 0) "out"
@@ -215,14 +229,19 @@
           long-windows (filter (fn [[label _ reset]]
                                  (and (not= "5h" label) (number? reset) (not (zero? reset))))
                                windows)
+          boosted (boost-left boost now)
           route (cond
                   (= state "out") "wait"
+                  ;; Boosted capacity is lost when the boost ends: use it even when low.
+                  boosted "prefer-now"
                   ;; A week that ends soon, unless the month it draws on is short.
                   (and (= state "ok")
                        (every? #(>= (second %) spare) long-windows)
                        (some #(<= 0 (- (nth % 2) now) prefer-now) long-windows)) "prefer-now"
                   :else "normal")]
-      (pool-row name state route (str "used: " (str/join ", " notes)) usage))
+      (pool-row name state route (str "used: " (str/join ", " notes)
+                                      (when boosted (str "; boost ends in " (duration boosted))))
+                usage))
     (pool-row name "unknown" "unknown" "no usage data; check login" [])))
 
 (defn llamacpp-note
@@ -332,12 +351,13 @@
                         agents))
             off (disabled/entries (state/tool-bin-dir))
             accounts (read-accounts env)
+            boosted (boosts)
             rows (mapv (fn [name]
                          (let [pool (first (str/split name #":" 2))]
                            (merge
                             (if (disabled/pool-disabled? off pool)
                               (pool-row name "disabled" "off" (str "switched off; ask --enable " pool) [])
-                              (row name (get found name) now))
+                              (row name (get found name) now (get boosted name)))
                             (get accounts name))))
                        pool-keys)
             base-rows (filterv #(not (str/includes? (get % "name") ":")) rows)

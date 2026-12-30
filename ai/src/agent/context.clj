@@ -11,7 +11,7 @@
            [java.nio.charset StandardCharsets]
            [java.util Locale]))
 
-(declare read-tail-bytes usable-token-total session-name round-size
+(declare read-tail-bytes usable-token-total entry-model session-name round-size
          abs-cwd-for-event mkdirs! lower)
 
 (def ^:private doc-text
@@ -59,6 +59,12 @@
         (let [lines (text/split-lines-or-empty (String. ^bytes bs StandardCharsets/UTF_8))]
           (some usable-token-total (rseq lines))))
       0))
+
+(defn transcript-model
+  "Model of the last main-thread answer in a Claude transcript, or nil."
+  [path]
+  (when-let [bs (when (some? path) (read-tail-bytes path))]
+    (some entry-model (rseq (text/split-lines-or-empty (String. ^bytes bs StandardCharsets/UTF_8))))))
 
 (defn level-of [env tokens]
   (if (>= tokens (threshold env "AGENT_CONTEXT_URGENT" 150000))
@@ -179,6 +185,14 @@
       (when (and (map? usage) (not (true? (get entry "isSidechain"))))
         (let [total (value/sum (map usage token-keys))]
           (when-not (zero? total) total))))
+    (catch Exception _ nil)))
+
+(defn- entry-model [line]
+  (try
+    (let [entry (json/parse-string line)
+          model (get-in entry ["message" "model"])]
+      (when-not (or (true? (get entry "isSidechain")) (= "<synthetic>" model))
+        model))
     (catch Exception _ nil)))
 
 (defn- session-name [event]

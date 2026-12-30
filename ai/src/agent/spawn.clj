@@ -2,6 +2,7 @@
   "Child agent routing, argv construction and launch."
   (:require [agent.change :as change]
             [agent.config-version :as config-version]
+            [agent.context :as context]
             [agent.cooldown :as cooldown]
             [agent.disabled :as disabled]
             [agent.grade :as grade]
@@ -20,7 +21,7 @@
 
 (declare start-watcher! launch! record-launch! pick agent-argv partition-colon role-pin env-string quota* route-task spawn-parent
          child-task child-context warn! env-argv-strings child-argv launch-child!
-         record-start! print-ungraded ungraded-recent local-model? sandbox-level)
+         record-start! parent-session print-ungraded ungraded-recent local-model? sandbox-level)
 
 (def ^:private max-children 3)
 (def ^:private max-respawns 3)
@@ -562,7 +563,8 @@
         quota (quota/quota-snapshot ctx pool)
         kit-versions (when (seq kits) (kit/kit-versions ctx kits))
         kit-skills (when (seq kits) (kit/skill-sizes ctx kits))
-        config (config-version/snapshot ctx role agent)]
+        config (config-version/snapshot ctx role agent)
+        [session parent-model] (parent-session (:env ctx))]
     (apply spec/log ctx "start" name (str agent ":" model "\n\n" text)
            "role" role "model" (str agent ":" model)
            "pool" pool "routed" routed "effort" effort "run_id" run_id
@@ -572,7 +574,19 @@
            "quota_age_s" (quota/quota-age ctx) "kit_by" kit-by
            (concat (when (seq kits) ["kit" (vec kits) "kit_version" kit-versions "kit_skills" kit-skills])
                    (when (seq quota) ["quota" quota])
-                   (when config ["config" config])))))
+                   (when config ["config" config])
+                   (when session ["parent_session" session])
+                   (when parent-model ["parent_model" parent-model])))))
+
+(defn- parent-session
+  "[session-id model] of the Claude session that starts a child, to judge orchestrator models."
+  [env]
+  (when-let [session (value/present (get env "CLAUDE_CODE_SESSION_ID"))]
+    (let [home (or (value/present (get env "CLAUDE_CONFIG_DIR")) (str (fs/path (str (get env "HOME")) ".claude")))
+          projects (fs/path home "projects")
+          transcript (when (fs/directory? projects)
+                       (first (fs/glob projects (str "*/" session ".jsonl"))))]
+      [session (context/transcript-model (some-> transcript str))])))
 
 (defn- env-argv-strings [env ask-context]
   (let [skip-re #"^(?:HC_|HERDR_|ASK_|TERM|TMUX|ZELLIJ|KITTY_|ANTIGRAVITY_|SHLVL$|PWD$|OLDPWD$|_$)|TOKEN|SECRET|PASSWORD|API_KEY"

@@ -33,6 +33,17 @@
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"blocked"
                           (spawn/agent-argv ctx "omp" "beam-free" "" "task")))))
 
+(deftest parent-session-reads-the-orchestrators-model
+  (fs/with-temp-dir [root {}]
+    (let [line (fn [model sidechain] (json/generate-string {"isSidechain" sidechain "message" {"model" model}}))
+          env {"CLAUDE_CONFIG_DIR" (str root) "CLAUDE_CODE_SESSION_ID" "s1"}]
+      (is (nil? (#'spawn/parent-session {})))
+      (is (= ["s1" nil] (#'spawn/parent-session env)) "no transcript")
+      (write-text! (fs/path root "projects" "p" "s1.jsonl")
+                   (str/join "\n" [(line "claude-sonnet-x" false) (line "claude-haiku-x" true)
+                                   (line "<synthetic>" false) "not json"]))
+      (is (= ["s1" "claude-sonnet-x"] (#'spawn/parent-session env))))))
+
 (deftest pick-role-and-explicit-target
   (fs/with-temp-dir [root {}]
     (let [bin (fs/create-dirs (fs/path root "bin"))
@@ -194,7 +205,7 @@
                            "writer" {"brief" "Writer brief." "skills" ["own/debunk"] "checks" ["prose"]}}))
           _ (write-text! (fs/path root "agents" "roles.json")
                          (json/generate-string
-                          {"ui" {"agents" ["omp:openai-codex/sol" "claude:sonnet"] "kit" ["writer"] "only_mcp" "chrome-devtools"}
+                          {"ui" {"agents" ["omp:openai-codex/sol" "claude:sonnet"] "kit" ["writer"] "only_mcp" "firefox-devtools"}
                            "plain" {"agents" ["omp:openai-codex/sol"]}}))
           _ (bp/shell {:dir (str repo) :out :discard :err :discard} "git" "init" "-q")
           _ (bp/shell {:dir (str repo) :out :discard :err :discard} "git" "config" "user.email" "t@e.com")

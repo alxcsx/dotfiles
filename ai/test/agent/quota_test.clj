@@ -33,6 +33,14 @@
     (is (= [state route] (mapv (quota/row "omp" windows 100000) ["state" "route"])) why))
   (is (= [{"label" "7d" "used_percent" 75 "reset_epoch" 280000 "resets_in" "2d2h"}]
          (get (quota/row "omp" [["7d" 0.25 280000] ["daily" true 110000]] 100000) "windows"))))
+(deftest a-usage-boost-is-preferred-only-near-its-end
+  (let [boost {"until" "2027-01-03" "days" 7}
+        at #(.toEpochSecond (.atStartOfDay (java.time.LocalDate/parse %) (java.time.ZoneId/systemDefault)))
+        route (fn [day left] (get (quota/row "claude" [["5h" left nil]] (at day) boost) "route"))]
+    (is (= ["normal" "prefer-now" "prefer-now" "normal"]
+           (mapv #(route % 0.5) ["2026-12-20" "2026-12-30" "2027-01-03" "2027-01-04"])))
+    (is (= "prefer-now" (route "2027-01-02" 0.1)))
+    (is (= "wait" (route "2027-01-02" 0)))))
 (deftest omp-pool-chooses-by-the-account-bottleneck-and-keeps-logins-distinct
   (let [burst-limited [["7d" 0.9 210000000] ["5h" 0.1 0]]
         sustained [["7d" 0.5 210000000] ["5h" 0.6 0] ["bad" "0.2" 0]]
