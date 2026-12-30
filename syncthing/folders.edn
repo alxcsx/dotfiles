@@ -1,0 +1,4 @@
+;; Synced folders. :path is relative to the home directory; :ignore uses .stignore syntax.
+[{:id "notes"
+  :path "Notes"
+  :ignore ["(?d).DS_Store" ".obsidian/workspace*.json" ".trash"]}]

@@ -16,9 +16,9 @@
   (fs/with-temp-dir [root {}]
     (doseq [[host module deps expected]
             [["janga" "arch_desktop" [{:to "unix_base" :kind :hard} {:to "kitty" :kind :hard}]
-              ["zsh" "dev" "kitty" "emacs" "unix_base" "arch_desktop" "ai" "local-ai"]]
+              ["zsh" "dev" "kitty" "emacs" "unix_base" "arch_desktop" "syncthing" "ai" "local-ai"]]
              ["derby" "arch_server" [{:to "unix_base" :kind :hard} {:to "zsh" :kind :order-only}]
-              ["zsh" "dev" "ai" "local-ai" "unix_base" "arch_server"]]]]
+              ["zsh" "dev" "syncthing" "ai" "local-ai" "unix_base" "arch_server"]]]]
       (testing host
         (with-redefs [proc/process unexpected pkg/require-pkgs unexpected ui/ask-yn unexpected]
           (let [m (manifest module)

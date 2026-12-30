@@ -17,7 +17,6 @@
     (when (fboundp 'dashboard-insert-shortcut)
       (dashboard-insert-shortcut 'notes "n" "Notes:"))
     (insert "\n")
-    (my/dashboard--insert-sync-status)
     (if notes
       (dolist (file notes)
         (insert "    ")
@@ -77,25 +76,6 @@
           (format "%s  [%s]" title (replace-regexp-in-string "_" ", " tags))
           title))
       (file-name-nondirectory file))))
-
-(defun my/dashboard--insert-sync-status ()
-  "Insert the Notes sync indicator and actions."
-  (when (bound-and-true-p my/notes-sync-status)
-    (insert "    "
-            (propertize my/notes-sync-status
-                        'face (if (bound-and-true-p my/notes-sync-needed) 'warning 'shadow)))
-    (dolist (action '(("[Sync now]" . my/notes-sync)
-                      ("[Force sync…]" . my/notes-sync-force)))
-      (let ((command (cdr action)))
-        (insert "  ")
-        (widget-create 'item
-          :tag (car action)
-          :action (lambda (&rest _) (call-interactively command))
-          :mouse-face 'highlight
-          :button-prefix ""
-          :button-suffix ""
-          :format "%[%t%]")))
-    (insert "\n")))
 
 (use-package dashboard
   :init

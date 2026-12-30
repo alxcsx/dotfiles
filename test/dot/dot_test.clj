@@ -26,10 +26,10 @@
   (fs/with-temp-dir [root {}]
     (testing "derby via normalized DOT_HOST"
       (expected-plan (make-env root {:host "DERBY.example"}) []
-                     "zsh\ndev\nai\nlocal-ai\nunix_base\narch_server\n"))
+                     "zsh\ndev\nsyncthing\nai\nlocal-ai\nunix_base\narch_server\n"))
     (testing "janga"
       (expected-plan (make-env root {:host "janga"}) ["install"]
-                     "zsh\ndev\nkitty\nemacs\nunix_base\narch_desktop\nai\nlocal-ai\n"))
+                     "zsh\ndev\nkitty\nemacs\nunix_base\narch_desktop\nsyncthing\nai\nlocal-ai\n"))
     (testing "macos host"
       (expected-plan (make-env root {:host "mac" :os "darwin" :distro "macos"}) ["install" "macos"]
                      "unix_base\nmacos\n"))
@@ -115,7 +115,7 @@
 (deftest plan-leaves-state-file-absent
   (fs/with-temp-dir [root {}]
     (let [env (make-env root {:host "derby"})]
-      (expected-plan env ["install"] "zsh\ndev\nai\nlocal-ai\nunix_base\narch_server\n")
+      (expected-plan env ["install"] "zsh\ndev\nsyncthing\nai\nlocal-ai\nunix_base\narch_server\n")
       (is (not (fs/exists? (:state-dir env))))
       (fs/create-dirs (:state-dir env))
       (spit (:state-file env) "dev|installed\n")
@@ -136,7 +136,7 @@
                                              "DOT_DISTRO" "arch"
                                              "DOT_NO_BOOTSTRAP" "1"}})]
       (is (zero? (:exit result)) (:err result))
-      (is (= "zsh\ndev\nai\nlocal-ai\nunix_base\narch_server\n" (:out result)))
+      (is (= "zsh\ndev\nsyncthing\nai\nlocal-ai\nunix_base\narch_server\n" (:out result)))
       (is (not (fs/exists? state))))))
 
 (def ^:private repo (str (fs/canonicalize ".")))

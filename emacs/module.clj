@@ -4,10 +4,10 @@
    :require [[babashka.fs :as fs]
              [clojure.string :as str]
              [dot.compat :as compat]
-             [dot.pkg :as pkg]
-             [dot.ui :as ui]]})
+             [dot.link :as link]
+             [dot.pkg :as pkg]]})
 
-(declare brew gdrive-configured? setup-gdrive! emacs-app-path)
+(declare brew emacs-app-path)
 
 (requires
   (on :macos
@@ -17,7 +17,7 @@
     (step "Trust d12frosted/emacs-plus"
       (sh (brew) "trust" "d12frosted/emacs-plus")))
   (packages "arch:emacs-wayland" "ubuntu:emacs" "debian:emacs"
-            "pinentry" "rclone"
+            "pinentry"
             "jetbrains-mono" "victor-mono" "symbols-nerd-font")
   (on :macos
     (step "Install emacs-plus"
@@ -48,14 +48,8 @@
   (link-tree "config" (config "emacs") :backup true)
   (mkdir (bin))
   (link "bin/unity-emacs" :into (bin))
-  (link "bin/notes-sync" :into (bin))
+  (link/remove-stale-links (str (bin "notes-sync")))
   (link "bin/shellcheck-capped" :into (bin))
-  (step "Configure Google Drive OAuth for ~/Notes sync (rclone gdrive:)"
-    :interactive true
-    :when (and (which "rclone") (not (gdrive-configured?)))
-    (if (ui/ask-yn (ctx) "Configure Google Drive OAuth for ~/Notes sync (rclone gdrive:)?" :y)
-      (setup-gdrive! (bin "notes-sync"))
-      0))
   (on :linux
     (link "bin/emacs-dired" :into (bin))
     (mkdir (data "applications"))
@@ -77,35 +71,6 @@
 
 (defn- brew []
   (or (pkg/brew-executable) "brew"))
-
-(defn- gdrive-configured? []
-  (boolean
-   (and (which "rclone")
-        (some #(= "gdrive:" (str/trim %))
-              (str/split-lines (or (out "rclone" "listremotes") ""))))))
-
-(defn- setup-gdrive! [notes-sync]
-  (let [cid (or (not-empty (System/getenv "RCLONE_GDRIVE_CLIENT_ID"))
-                (do (binding [*out* *err*]
-                      (println "[i] Create a Desktop OAuth client_id & client_secret in Google Cloud:")
-                      (println "    Credentials: https://console.cloud.google.com/apis/credentials")
-                      (println "    Guide:       https://rclone.org/drive/#making-your-own-client-id")
-                      (print "Google OAuth client_id: ")
-                      (flush))
-                    (some-> (read-line) str/trim not-empty)))
-        csec (or (not-empty (System/getenv "RCLONE_GDRIVE_CLIENT_SECRET"))
-                 (when-let [console (System/console)]
-                   (binding [*out* *err*]
-                     (print "Google OAuth client_secret: ")
-                     (flush))
-                   (not-empty (String. (.readPassword console)))))
-        args (cond-> ["rclone" "config" "create" "gdrive" "drive" "scope=drive"]
-               cid (conj (str "client_id=" cid))
-               csec (conj (str "client_secret=" csec)))
-        exit (apply sh-interactive args)]
-    (if (and (zero? exit) (gdrive-configured?))
-      (sh-interactive (str notes-sync) "--resync")
-      exit)))
 
 (defn- emacs-app-path []
   (when-let [prefix (compat/brew-prefix)]

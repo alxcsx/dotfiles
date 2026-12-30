@@ -1,91 +1,10 @@
 ;;; notes.el --- Note-taking with Denote (Markdown + Obsidian-friendly) -*- lexical-binding: t; -*-
 ;;; Commentary:
 ;;; Plain-text Markdown notes with YAML front matter so the same ~/Notes
-;;; folder works seamlessly in Emacs (Denote) and Obsidian, synced via rclone.
+;;; folder works seamlessly in Emacs (Denote) and Obsidian, synced by Syncthing.
 ;;; Code:
 
 (require 'extra/notes-paths)
-
-;; The dashboard is loaded before this file and only reads this variable.
-(defvar my/notes-sync-status nil
-  "Result of the last Notes sync or check, shown on the dashboard.")
-
-;; The dashboard is loaded before this file and only reads these variables.
-(defvar my/notes-sync-needed nil
-  "Non-nil when the last check or sync says `notes-sync' should be run.")
-
-(defvar my/notes-check-interval 600
-  "Seconds between automatic Notes checks.")
-
-(defvar my/notes-check-timer nil)
-
-(defun my/notes-check ()
-  "Compare `my/notes-directory' with Google Drive and update the indicator."
-  (interactive)
-  (unless (get-buffer-process "*notes-sync*")
-    (my/notes-sync--run
-     "notes-check" '("--check")
-     (lambda (code output)
-       (let ((count (lambda (mark)
-                      (seq-count (lambda (line) (string-prefix-p mark line))
-                                 (split-string output "\n")))))
-         (let ((local (funcall count "+ "))
-               (remote (funcall count "- "))
-               (differ (funcall count "* ")))
-           (cond
-            ((get-buffer-process "*notes-sync*"))
-            ((zerop code) (my/notes-sync--set-status "in sync"))
-            ((zerop (+ local remote differ))
-             (my/notes-sync--set-status "check failed, see *notes-check*"))
-            (t (my/notes-sync--set-status
-                (format "sync needed: %d only local, %d only on Drive, %d differ"
-                        local remote differ)
-                t)))))))))
-
-(defun my/notes-check-after-save ()
-  "Update the indicator shortly after a note is saved."
-  (when (my/notes-file-p buffer-file-name)
-    (run-with-idle-timer 2 nil #'my/notes-check)))
-
-(defun my/notes-sync--set-status (status &optional needed)
-  "Store STATUS and NEEDED; redraw the dashboard if either changed."
-  (unless (and (equal status my/notes-sync-status)
-               (eq needed my/notes-sync-needed))
-    (setq my/notes-sync-status status
-          my/notes-sync-needed needed)
-    (when-let* ((buf (and (fboundp 'dashboard-refresh-buffer)
-                          (get-buffer "*dashboard*"))))
-      (let ((pos (with-current-buffer buf (point))))
-        (save-window-excursion (dashboard-refresh-buffer))
-        (dolist (win (get-buffer-window-list "*dashboard*" nil t))
-          (set-window-point win pos))))))
-
-(defun my/notes-sync--run (name args on-exit)
-  "Run `notes-sync' with ARGS in buffer *NAME*, unless already running.
-Call ON-EXIT with the exit code and output when it finishes."
-  (let ((bin (or (executable-find "notes-sync")
-                 (let ((local (expand-file-name "~/.local/bin/notes-sync")))
-                   (and (file-executable-p local) local))))
-        (buf (get-buffer-create (format "*%s*" name))))
-    (unless (or (not bin) (get-buffer-process buf))
-      (with-current-buffer buf (erase-buffer))
-      (make-process
-       :name name
-       :buffer buf
-       :noquery t
-       :command (cons bin args)
-       :sentinel (lambda (proc _event)
-                   (when (memq (process-status proc) '(exit signal))
-                     (funcall on-exit (process-exit-status proc)
-                              (with-current-buffer buf (buffer-string)))))))))
-
-(add-hook 'after-save-hook #'my/notes-check-after-save)
-
-(when (timerp my/notes-check-timer)
-  (cancel-timer my/notes-check-timer))
-(unless noninteractive
-  (setq my/notes-check-timer
-        (run-with-timer 15 my/notes-check-interval #'my/notes-check)))
 
 ;; Open Markdown files inside ~/Notes in writable `gfm-mode' (not read-only
 ;; `gfm-view-mode') regardless of how they are opened (Denote, Dashboard,
@@ -119,19 +38,6 @@ Call ON-EXIT with the exit code and output when it finishes."
   (make-directory my/notes-directory t)
   (dired my/notes-directory))
 
-(defun my/notes-sync ()
-  "Sync `my/notes-directory' with Google Drive asynchronously.
-If rclone aborts because all files changed, review the changes before
-using `my/notes-sync-force'."
-  (interactive)
-  (my/notes-sync--start nil))
-
-(defun my/notes-sync-force ()
-  "Sync notes once with rclone's all-files-changed safety check disabled."
-  (interactive)
-  (when (yes-or-no-p "Force Notes sync and bypass rclone's all-files-changed safety check? ")
-    (my/notes-sync--start '("--force"))))
-
 (defun my/notes-from-buffer (title keywords)
   "Create a Denote note with TITLE and KEYWORDS from the current buffer.
 Use the active region instead of the whole buffer, if there is one."
@@ -164,18 +70,6 @@ Use the active region instead of the whole buffer, if there is one."
               (insert "\n# " title "\n\n"))))
         (goto-char (point-max))))))
 
-(defun my/notes-sync--start (args)
-  "Start a Notes sync with command-line ARGS and report its result."
-  (message "Syncing notes...")
-  (my/notes-sync--run
-   "notes-sync" args
-   (lambda (code _output)
-     (if (zerop code)
-         (progn (my/notes-sync--set-status "in sync")
-                (message "Notes synced."))
-       (my/notes-sync--set-status "sync failed, see *notes-sync*" t)
-       (message "notes-sync failed (exit %d); see *notes-sync*" code)))))
-
 (use-package denote
   :hook
   ((dired-mode . denote-dired-mode)
@@ -190,9 +84,7 @@ Use the active region instead of the whole buffer, if there is one."
    ("C-c n r" . denote-rename-file)
    ("C-c n R" . denote-rename-file-using-front-matter)
    ("C-c n d" . my/notes-dired)
-   ("C-c n s" . my/notes-search)
-   ("C-c n S" . my/notes-sync)
-   ("C-c n F" . my/notes-sync-force))
+   ("C-c n s" . my/notes-search))
   :custom
   (denote-directory my/notes-directory)
   (denote-file-type 'markdown-yaml)
