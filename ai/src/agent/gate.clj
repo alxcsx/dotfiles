@@ -273,6 +273,8 @@
         parent (get env "ASK_PARENT" "")
         workspace (get env "ASK_WORKSPACE" "")]
     (or (when (and shell? (seq cmd)) (shell/hard-boundary env cmd parent))
+        (when (and shell? (seq cmd))
+          (shell/commit-boundary env cmd (or (path-text (get payload "cwd")) (str (fs/cwd)))))
         (when (or (seq parent) (seq workspace))
           (let [cwd (path-text (get payload "cwd"))
                 cwd (shell/real-path (if (and cwd (fs/directory? cwd)) cwd (fs/cwd)))

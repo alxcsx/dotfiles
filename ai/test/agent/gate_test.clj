@@ -221,6 +221,47 @@
            (take 2 (pre {"HC_TERMINAL_ID" "kid"} "privileged-request check"))))
     (is (nil? (pre {} "echo ok")) "ordinary shell commands are left to the client")))
 
+(deftest commits-need-the-persons-grant
+  (fs/with-temp-dir [root {}]
+    (let [repo (str (fs/real-path root))
+          git #(apply proc/shell {:dir repo :out :string} "git" %&)
+          pre (fn [command]
+                (first (#'gate/evaluate-pre {"HOME" repo "PATH" (System/getenv "PATH")}
+                                            {"tool_name" "Bash" "tool_input" {"command" command} "cwd" repo}
+                                            "claude")))]
+      (git "init" "-q")
+      (is (= "deny" (pre "git commit -m x")))
+      (is (= "deny" (pre "git add . && git commit -m x")))
+      (is (= "deny" (pre "git config agent.commits always")))
+      (is (nil? (pre "git log --grep 'git commit'")))
+      (git "config" "agent.commits" "once")
+      (is (nil? (pre "git commit -m x")))
+      (is (nil? (pre "git commit -m x")) "a failed commit can retry")
+      (git "-c" "user.name=t" "-c" "user.email=t@t" "commit" "-q" "--allow-empty" "-m" "x")
+      (is (= "deny" (pre "git commit -m y")) "the one-time grant is used up")
+      (git "config" "agent.commits" "always")
+      (is (nil? (pre (str "cd " repo " && git commit -m y"))))
+      (git "config" "--unset" "agent.commits")
+      (doseq [command ["env git commit -m x" "A=1 git commit -m x" "/usr/bin/git commit -m x"
+                       "if true; then git commit -m x; fi" "bash -c 'git commit -m x'"
+                       "git --git-dir .git commit -m x" "git merge --no-ff topic"
+                       "git -c a=b config agent.commits always" "git -C \"a b\" config \"agent.commits\" once"
+                       "echo 'commits = always' >> .git/config"]]
+        (is (= "deny" (pre command)) command))
+      (doseq [command ["git config --get agent.commits" "grep 'git config agent.commits' README.md"
+                       "cat > doc.md <<EOF\ngit commit -m x\nEOF"]]
+        (is (nil? (pre command)) command))
+      (git "config" "agent.commits" "always")
+      (let [other (str (fs/create-dirs (fs/path root "my commit other")))]
+        (proc/shell {:dir other} "git" "init" "-q")
+        (doseq [command [(str "git add commit.clj && cd '" other "' && git commit -m x")
+                         (str "git -c a=b -C '" other "' commit -m x")
+                         (str "git commit -m a && cd -- '" other "' && git commit -m b")]]
+          (is (= "deny" (pre command)) command))
+        (proc/shell {:dir other} "git" "config" "agent.commits" "once")
+        (is (= "deny" (pre (str "cd '" other "' && git commit -m a && git commit -m b"))))
+        (is (nil? (pre (str "cd '" other "' && git commit -m a"))))))))
+
 (deftest delegated-workers-cannot-control-other-agents-or-gate-state
   (fs/with-temp-dir [root {}]
     (let [workspace (str (fs/create-dirs (fs/path root "project")))

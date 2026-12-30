@@ -9,7 +9,7 @@
             [clojure.string :as str])
   (:import [java.io IOException]))
 
-(declare pathlib-text expand-home dirname join-raw other-project strip-safe-quotes
+(declare mask-data matches unquoted grants-commit? commit-dirs pathlib-text expand-home dirname join-raw other-project strip-safe-quotes
          trusted-call? ast-lit has-cmd-subst? run-timed trusted-ast? safe-internal-command? shfmt-path)
 
 (def ^:private heredoc-re #"(?U)<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*$")
@@ -22,6 +22,23 @@
                    "(send|keys|interrupt|kill|rm|label)(\\s|$)"
                    "|run\\s.*--(outlive-parent|no-parent))")))
 (def ^:private git-hook-bypass-re #"(?U)(^|[;&|(`{\s])git\s[^;&|]*((commit|push)[^;&|]*--no-verify|core\.hooksPath)")
+(def ^:private shell-word "(?:\"[^\"]*\"|'[^']*'|[^\\s;&|)]+)")
+(def ^:private command-start "(?:^|[;&|(`{\\n]|(?<=\\s)(?:then|do|else)(?=\\s))\\s*")
+(def ^:private git-call
+  "A git command in command position, up to its subcommand."
+  (str command-start
+       "(?:(?:env|command|exec|nohup|time|xargs|if|!|timeout\\s+\\S+|[A-Za-z_]\\w*=" shell-word "?)\\s+)*"
+       "(?:[^\\s;&|]*/)?git"
+       "(?:\\s+(?:-[Cc]|--git-dir|--work-tree|--namespace)\\s+" shell-word "|\\s+-[^\\s;&|]+)*\\s+"))
+(def ^:private git-commit-re (re-pattern (str git-call "(?:commit(?![-\\w])|merge\\b[^;&|\\n]*--no-ff)")))
+(def ^:private git-config-re (re-pattern (str git-call "config(?![-\\w])[^;&|\\n]*")))
+(def ^:private config-read-re #"\s(--get(-all|-regexp)?|get|--list|-l)(\s|$)")
+(def ^:private config-file-write-re #"(>>?|\btee\b|\bsed\b[^;&|\n]*\s-i)[^;&|\n]*\.git/config")
+(def ^:private commit-dir-re
+  (re-pattern (str command-start "(?:cd|pushd)(?:\\s+(?:-[LPe]+|--))*\\s+(" shell-word ")")))
+(def ^:private git-dir-option-re (re-pattern (str "\\s(?:-C|--git-dir)(?:\\s+|=)(" shell-word ")")))
+(def ^:private nested-shell-re
+  (re-pattern (str command-start "(?:[^\\s;&|]*/)?(?:(?:ba|z|da)?sh\\s+(?:-\\w+\\s+)*-\\w*c|eval)\\s+(" shell-word ")")))
 (def ^:private ext-toggle-re
   (re-pattern (str "(?U)(^|[;&|(`{\\s])([^\\s;&|]*/)?("
                    "agent-ext\\s+(enable|disable)"
@@ -97,8 +114,34 @@
           (and (seq (env "HC_TERMINAL_ID")) (re-find hc-control-re stripped))
           (deny "Use ask: --to <child>, --reply, --done <child>. Direct terminal control is blocked.")
           (re-find git-hook-bypass-re stripped) (deny "Agents do not skip or redirect git hooks.")
+          (grants-commit? cmd) (deny "Only the person grants commit permission.")
           (re-find ext-toggle-re stripped)
           (deny "Only the person toggles skills, plugins and MCP servers (Herdr: Extensions)."))))))
+
+(defn- git-local [env dir & args]
+  (try (proc/run-capture {:env env :err :discard :cmd (into ["git" "-C" dir] args)} 5000)
+       (catch Exception _ {:exit 1 :out ""})))
+
+(defn commit-boundary
+  "Agents commit in a repository only with the person's grant in its local git config:
+  agent.commits=always, or once (kept until HEAD moves, so a failed commit can retry).
+  A guard against habit, not a sandbox: scripts and aliases are not followed."
+  [env cmd cwd]
+  (some (fn [[dir n]]
+          (let [read (fn [& args] (str/trim (str (:out (apply git-local env dir args)))))
+                grant (read "config" "--local" "--get" "agent.commits")
+                head (str "once:" (or (not-empty (read "rev-parse" "--verify" "-q" "HEAD")) "unborn"))
+                target (if (re-find #"\s" dir) (str "'" dir "'") dir)]
+            (cond
+              (= "always" grant) nil
+              (and (#{"once" head} grant) (< 1 n)) (deny (str "The one-time grant in '" dir "' covers one commit."))
+              (= head grant) nil
+              (= "once" grant) (when-not (zero? (:exit (git-local env dir "config" "--local" "agent.commits" head)))
+                                 (deny (str "Could not record the one-time commit grant in '" dir "'.")))
+              :else (deny (str "No permission to commit in '" dir "'. Ask the user: only this commit, or always in this "
+                               "repository? They type `! git -C " target " config agent.commits once` (or `always`); "
+                               "never set it yourself. Delegated workers: report this and do not commit.")))))
+        (frequencies (commit-dirs env cmd cwd))))
 
 (defn worker-boundary [env cmd]
   (cond
@@ -237,3 +280,78 @@
                (not (str/starts-with? (subs path (min (count path) (inc (count home)))) ".")))
       (proc/git-root env (loop [p path]
                            (if (or (empty? p) (= "/" p) (fs/directory? p)) p (recur (dirname p))))))))
+
+(defn- commit-dirs
+  "The directory of every commit `cmd` would make, `sh -c` and `eval` strings included."
+  [env cmd cwd]
+  (let [masked (mask-data cmd)
+        resolve-dir (fn [dir word] (canon env (unquoted word) dir))
+        cds (matches commit-dir-re masked)
+        dir-at (fn [at]
+                 (reduce (fn [dir {:keys [from to]}] (resolve-dir dir (subs cmd from to)))
+                         cwd
+                         (filter #(< (:start %) at) cds)))]
+    (concat
+     (for [{:keys [start end]} (matches git-commit-re masked)]
+       (reduce (fn [dir [_ word]] (resolve-dir dir word))
+               (dir-at start)
+               (re-seq git-dir-option-re (subs cmd start end))))
+     (mapcat (fn [{:keys [start from to]}]
+               (commit-dirs env (unquoted (subs cmd from to)) (dir-at start)))
+             (matches nested-shell-re masked)))))
+
+(defn- grants-commit?
+  "True when `cmd` writes the agent.commits grant."
+  [cmd]
+  (let [masked (mask-data cmd)]
+    (or (some (fn [{:keys [start end]}]
+                (let [call (str/replace (subs cmd start end) #"[\"']" "")]
+                  (and (str/includes? call "agent.commits") (not (re-find config-read-re call)))))
+              (matches git-config-re masked))
+        (and (re-find config-file-write-re masked) (str/includes? cmd "commits"))
+        (some (fn [{:keys [from to]}] (grants-commit? (unquoted (subs cmd from to))))
+              (matches nested-shell-re masked)))))
+
+(defn- matches
+  "Every match of `re` in `s`: its bounds, and those of group 1 as :from and :to."
+  [re s]
+  (let [m (re-matcher re s)]
+    (loop [out []]
+      (if (.find m)
+        (recur (conj out (cond-> {:start (.start m) :end (.end m)}
+                           (pos? (.groupCount m)) (assoc :from (.start m 1) :to (.end m 1)))))
+        out))))
+
+(defn- unquoted [word] (str/replace word #"^[\"']|[\"']$" ""))
+
+(defn- mask-data
+  "`cmd` at the same length with quoted text and heredoc bodies blanked, so matches
+  found in it are commands and their positions hold in `cmd`."
+  [^String cmd]
+  (let [out (StringBuilder. cmd)
+        blank! (fn [i] (when-not (= \newline (.charAt cmd i)) (.setCharAt out i \_)))]
+    (loop [lines (str/split cmd #"\n" -1), at 0, end-word nil]
+      (when-let [[line & more] (seq lines)]
+        (let [close? (= end-word (str/trim line))]
+          (when (and end-word (not close?))
+            (doseq [i (range at (+ at (count line)))] (blank! i)))
+          (recur more
+                 (+ at (count line) 1)
+                 (cond
+                   close? nil
+                   end-word end-word
+                   ;; A heredoc fed to a shell is code, not data.
+                   (not (re-find #"\b(ba|z|da)?sh\b" line)) (second (re-find heredoc-re line)))))))
+    (let [text (str out)]
+      (loop [i 0, quote nil]
+        (when (< i (count text))
+          (let [c (.charAt text i)]
+            (cond
+              (and (= c \\) (not= quote \')) (do (when (and quote (< (inc i) (count text))) (blank! i)) (recur (+ i 2) quote))
+              (= c quote) (recur (inc i) nil)
+              ;; Substitutions inside double quotes still run.
+              (and (= quote \") (or (= c \`) (= c \$) (= c \())) (recur (inc i) quote)
+              quote (do (blank! i) (recur (inc i) quote))
+              (or (= c \') (= c \")) (recur (inc i) c)
+              :else (recur (inc i) quote))))))
+    (str out)))
