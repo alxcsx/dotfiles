@@ -12,8 +12,9 @@ Module-specific overrides belong under `<module>/hosts/<host>/`.
 - **Host overrides:** [arch_desktop/hosts/janga/](../arch_desktop/hosts/janga/)
 - **Local AI (`local-ai`):** `gpu-16gb` profile / [local-ai/hosts/janga/models.manifest](../local-ai/hosts/janga/models.manifest) / [preset.ini](../local-ai/hosts/janga/preset.ini)
   - `local-code`: `qwen4-35b-a3b.gguf` (~35 GiB, `Q4_K_M`, MoE offloaded via `n-cpu-moe=34`)
-  - `local-general`: `gpt-oss-20b.gguf` (~12.9 GiB, `MXFP4`)
-  - `local-fast`: `qwen3-8b.gguf` (~4.9 GiB, `Q4_K_M`)
+  - `local-read`: `gemma-4-26B-A4B-it-MXFP4_MOE.gguf` (~15.4 GiB, `MXFP4`)
+  - `local-general`: `gpt-oss-20b.gguf` (~11.3 GiB, `MXFP4`)
+  - `local-fast`: `qwen3-8b.gguf` (~4.7 GiB, `Q4_K_M`)
 - **Quick check:**
   ```bash
   ./dot status
