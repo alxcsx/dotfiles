@@ -79,3 +79,7 @@ Download GGUF models for the current host or for a hardware profile:
 local-ai-pull --host
 local-ai-pull --profile gpu-16gb
 ```
+
+On Linux, `gpu-mode.service` stops the local AI while a Steam game, Blender or Unity runs, and starts it again 30 seconds after.
+`gpu-mode gaming` holds the GPU free by hand, `gpu-mode halt` also stops the alexshub runner and its jobs, `gpu-mode auto` returns to
+detection and `gpu-mode status` shows the state. Set `GPU_MODE_APPS` (comma-separated program names) in the service to watch others.

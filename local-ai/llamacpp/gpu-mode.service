@@ -1,0 +1,11 @@
+[Unit]
+Description=Stop local AI while games or renders use the GPU
+
+[Service]
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/bin/gpu-mode watch
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

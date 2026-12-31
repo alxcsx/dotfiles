@@ -13,7 +13,7 @@
              [dot.ui :as ui]
              [ops.local-ai-pull :as pull]]})
 
-(declare detect-local-ai-profile configure-preset! pull-models! enable-daemon-step)
+(declare detect-local-ai-profile configure-preset! pull-models! enable-daemon-step enable-gpu-mode-step)
 
 (requires
   (uv "huggingface-hub"))
@@ -39,11 +39,12 @@
                               (str (config "llamacpp" "llamacpp-daemon.service"))
                               (str (config "llamacpp" ".gitignore")))
      (link "bin/local-ai-pull" :into (bin))
+     (on :linux (link "bin/gpu-mode" :into (bin)))
      (on :linux (link/link-units (ctx) {:user? true} (here "llamacpp")))
      (step "Download local AI models"
        :interactive true
        (pull-models! (ctx) @profile models-dir))
-     (on :linux (enable-daemon-step))]))
+     (on :linux [(enable-daemon-step) (enable-gpu-mode-step)])]))
 
 (defn- detect-local-ai-profile []
   (let [text (out "nvidia-smi" "--query-gpu=memory.total" "--format=csv,noheader,nounits")
@@ -115,3 +116,11 @@
       :interactive true
       (when (ui/ask-yn (ctx) "Enable and start llamacpp-daemon.service now?" :n)
         (sh {:out :inherit} cmd)))))
+
+(defn- enable-gpu-mode-step []
+  (let [{:keys [desc skip-if run-if cmd]}
+        (systemd/systemd-enable (ctx) {:user? true} "gpu-mode.service")]
+    (step desc
+      :when (run-if (ctx))
+      :unless (skip-if (ctx))
+      (sh {:out :inherit} cmd))))
