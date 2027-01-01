@@ -115,7 +115,8 @@
 
 (deftest zsh-migrations-respect-zdotdir-and-back-up-config
   (fs/with-temp-dir [root {}]
-    (let [zdot (str (fs/path root "custom zsh"))
+    (let [root (fs/real-path root) ; backups use real paths
+          zdot (str (fs/path root "custom zsh"))
           e (assoc (env root) :env {"ZDOTDIR" zdot})
           rc (fs/file zdot ".zshrc.local")
           snippet (fs/file zdot ".dotsh" "old.sh")

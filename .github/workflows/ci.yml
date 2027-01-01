@@ -90,7 +90,15 @@ jobs:
         task: ["test", "test:deno"]
     steps:
       - name: Install packages
-        run: brew install mise deno shfmt socat
+        run: brew install mise deno shfmt socat ${{ matrix.task == 'test' && 'imagemagick poppler' || '' }}
+      # The design kit tests drive Chromium; the runner ships Google Chrome, off PATH.
+      - name: Put Chrome on PATH as chromium
+        if: matrix.task == 'test'
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "$@"\n' > "$RUNNER_TEMP/bin/chromium"
+          chmod +x "$RUNNER_TEMP/bin/chromium"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:

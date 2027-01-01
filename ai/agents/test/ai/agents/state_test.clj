@@ -71,7 +71,7 @@
              (state/resolve-path* (str (fs/path link "missing")))))
       (fs/delete link)
       (fs/create-sym-link link (fs/path root "nowhere"))
-      (is (= (str (fs/path root "nowhere"))
+      (is (= (str (fs/path (fs/real-path root) "nowhere"))
              (state/resolve-path* (str link)))))))
 
 (deftest digests-and-text-helpers

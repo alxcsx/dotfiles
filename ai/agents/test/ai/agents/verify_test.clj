@@ -11,7 +11,8 @@
 
 (deftest scope-reports-only-new-outside-changes
   (fs/with-temp-dir [root {}]
-    (let [workspace (fs/create-dirs (fs/path root "workspace [test]"))
+    (let [root (fs/real-path root) ; macOS: /var links to /private/var
+          workspace (fs/create-dirs (fs/path root "workspace [test]"))
           base (fs/create-dirs (fs/path workspace "subdir"))
           ctx (ask/context (isolated-env root) {:cwd (str workspace)})
           write! #(write-text! (fs/path workspace %1) %2)

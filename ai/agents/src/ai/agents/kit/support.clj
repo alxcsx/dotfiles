@@ -89,12 +89,14 @@
     nil))
 
 (defn copy-tree!
-  "Copy the worktree at `root` to `dest` without .git (cp -a --reflink=auto)."
+  "Copy the worktree at `root` to `dest` without .git (cp -a, with reflinks on Linux)."
   [ctx root dest]
   (fs/create-dirs dest)
   (let [entries (vec (remove #(= ".git" (str (fs/file-name %))) (fs/list-dir root)))]
     (when (seq entries)
-      (run-or-throw! ctx (into ["cp" "-a" "--reflink=auto" "--"] (concat (map str entries) [dest])) {})))
+      ;; BSD cp (macOS) rejects --reflink.
+      (let [reflink (when (= "Linux" (System/getProperty "os.name")) ["--reflink=auto"])]
+        (run-or-throw! ctx (concat ["cp" "-a"] reflink ["--"] (map str entries) [dest]) {}))))
   dest)
 
 (defn problem [check kind path line message]

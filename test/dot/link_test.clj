@@ -7,7 +7,7 @@
 (declare run-link-steps!)
 
 (deftest link-files-back-up-and-skip
-  (let [root (fs/create-temp-dir)]
+  (let [root (fs/real-path (fs/create-temp-dir))] ; backups use real paths
     (try
       (let [src (fs/create-dirs (fs/path root "src"))
             dest (fs/create-dirs (fs/path root "dest"))
@@ -33,7 +33,7 @@
       (finally (fs/delete-tree root)))))
 
 (deftest sync-prunes-only-owned-dangling-links
-  (let [root (fs/create-temp-dir)]
+  (let [root (fs/real-path (fs/create-temp-dir))] ; backups use real paths
     (try
       (let [repo (fs/create-dirs (fs/path root "repo"))
             src (fs/create-dirs (fs/path repo "src"))

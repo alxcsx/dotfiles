@@ -67,7 +67,8 @@
 
 (deftest desktop-directory-links-preserve-existing-config
   (fs/with-temp-dir [root {}]
-    (let [module-dir (fs/create-dirs (fs/path root "module"))
+    (let [root (fs/real-path root) ; backups use real paths
+          module-dir (fs/create-dirs (fs/path root "module"))
           ctx (assoc (context root "janga" "arch/desktop") :module-dir (str module-dir))
           config (get-in ctx [:dirs :config])
           files ["noctalia/palettes/test.json" "satty/config.toml" "fontconfig/fonts.conf"
@@ -87,7 +88,8 @@
 
 (deftest hypr-build-stages-and-publishes
   (fs/with-temp-dir [root {}]
-    (let [module "arch/desktop"
+    (let [root (fs/real-path root) ; the fake tools compare against $PWD
+          module "arch/desktop"
           module-dir (fs/path root "module")
           config (fs/path root "config")
           live (write! config "hypr/host.lua" "last good\n")

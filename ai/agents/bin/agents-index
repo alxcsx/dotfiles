@@ -17,6 +17,7 @@ max_specs=15
 
 pending="" closed="" n_closed=0
 while IFS= read -r f; do
+  [ -f "$f" ] && [ ! -L "$f" ] || continue
   first=$(awk 'NF{print; exit}' "$f")
   case "$first" in ""|"# Report from "*) continue ;; esac
   title=${first#\# }
@@ -28,8 +29,7 @@ while IFS= read -r f; do
   elif [ "$n_closed" -lt "$max_closed" ]; then
     closed+=$row n_closed=$((n_closed + 1))
   fi
-done < <(find "$dir/handoff" -maxdepth 1 -type f -name '*.md' -printf '%T@ %p\n' 2>/dev/null |
-  sort -rn | cut -d' ' -f2-)
+done < <(ls -t "$dir"/handoff/*.md 2>/dev/null) # BSD find has no -printf
 
 tmp=$(mktemp "$dir/.INDEX.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
@@ -49,8 +49,7 @@ trap 'rm -f "$tmp"' EXIT
     goal=$(jq -r '.goal // "no goal" | split("\n")[0] | .[:120]' "$f" 2>/dev/null || echo "invalid json")
     name=$(basename "$f")
     printf -- '- [%s](specs/%s) — %s\n' "${name%.json}" "$name" "$goal"
-  done < <(find "$dir/specs" -maxdepth 1 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null |
-    sort -rn | head -n "$max_specs" | cut -d' ' -f2-)
+  done < <(ls -t "$dir"/specs/*.json 2>/dev/null | head -n "$max_specs")
 } >"$tmp"
 mv "$tmp" "$dir/INDEX.md"
 trap - EXIT
