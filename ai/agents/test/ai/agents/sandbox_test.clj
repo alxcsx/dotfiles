@@ -109,7 +109,7 @@
   (fs/with-temp-dir [root {}]
     (let [fifo (str (fs/path root "fifo"))]
       (proc/shell "mkfifo" fifo)
-      (let [p (proc/process {:cmd [(str (fs/which "bb")) "-cp" "ai/agents/src" "-e"
+      (let [p (proc/process {:cmd [(str (fs/which "bb")) "-cp" "ai/agents/src:lib/src" "-e"
                                    "(require '[ai.agents.sandbox :as s]) (prn (apply s/read-message *command-line-args*))" fifo]
                              :out :string :err :string})
             result (deref p 5000 ::timeout)]

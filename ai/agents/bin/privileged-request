@@ -1,5 +1,7 @@
 #!/usr/bin/env bb
 (ns ai.agents.launcher.privileged-request (:require [babashka.classpath :as cp] [babashka.fs :as fs]))
-(cp/add-classpath (str (fs/path (fs/parent (fs/parent (fs/real-path *file*))) "src")))
+(let [module (fs/parent (fs/parent (fs/real-path *file*)))]
+  (cp/add-classpath (str (fs/path module "src") java.io.File/pathSeparator
+                         (fs/path (fs/parent (fs/parent module)) "lib" "src"))))
 (require 'ai.agents.privileged-request)
 (apply ai.agents.privileged-request/-main *command-line-args*)

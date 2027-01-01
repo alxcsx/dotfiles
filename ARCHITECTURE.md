@@ -45,6 +45,8 @@ flowchart LR
 12. **Local AI.** Read `ai/local/module.clj` for installation, then `ai/local/src/ai/local/local_ai_pull.clj` for model downloads.
     The launcher `ai/local/llamacpp/llama-router.sh` starts `ai/local/llamacpp/llama-proxy.ts`. The proxy runs the inference server and forwards client requests to it.
 
+`lib/src/lib/` holds code the installer and the modules' tools share; it is not a module.
+
 ## Installer flow
 
 ```mermaid

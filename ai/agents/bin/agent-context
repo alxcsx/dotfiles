@@ -1,5 +1,7 @@
 #!/usr/bin/env bb
 (ns ai.agents.launcher.context (:require [babashka.classpath :as cp] [babashka.fs :as fs]))
-(cp/add-classpath (str (fs/path (fs/parent (fs/parent (fs/real-path *file*))) "src")))
+(let [module (fs/parent (fs/parent (fs/real-path *file*)))]
+  (cp/add-classpath (str (fs/path module "src") java.io.File/pathSeparator
+                         (fs/path (fs/parent (fs/parent module)) "lib" "src"))))
 (require 'ai.agents.context)
 (apply ai.agents.context/-main *command-line-args*)

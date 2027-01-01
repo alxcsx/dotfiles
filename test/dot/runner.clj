@@ -116,11 +116,11 @@
 
 (def ^:private extra-globs
   {'dot.runner-test ["test/dot/runner.clj" "bb.edn"]
-   'dot.mod.arch-server-test ["arch/server/**" "hosts/**" "src/dot/**"]
-   'dot.dot-test ["dot" "src/dot/**" "hosts/**" "**/module.clj" "**/shell/**"]
+   'dot.mod.arch-server-test ["arch/server/**" "hosts/**" "src/dot/**" "lib/**"]
+   'dot.dot-test ["dot" "src/dot/**" "lib/**" "hosts/**" "**/module.clj" "**/shell/**"]
    'dot.ensure-dir-test ["src/dot/link.clj" "src/dot/step.clj"]
    'dot.isolation-test ["src/dot/main.clj" "src/dot/step.clj" "src/dot/state.clj"]
-   'dot.foundation-test ["src/dot/**" "dot" "bb.edn" "hosts/**" "test/dot/fixtures/**"]
+   'dot.foundation-test ["src/dot/**" "lib/**" "dot" "bb.edn" "hosts/**" "test/dot/fixtures/**"]
    'dot.exec-test ["src/dot/exec.clj" "src/dot/main.clj" "src/dot/step.clj" "**/shell/env.zsh"]
    'dot.step-test ["src/dot/step.clj" "src/dot/ui.clj"]
    'dot.link-test ["src/dot/link.clj"]
@@ -128,10 +128,10 @@
    'dot.system-test ["src/dot/system.clj"]
    'dot.systemd-test ["src/dot/systemd.clj"]
    'dot.compat-test ["src/dot/compat.clj" "src/dot/pkg.clj"]
-   'dot.mod.ai-test ["ai/agents/**" "src/dot/**"]
-   'dot.mod.base-test ["core/unix/**" "core/zsh/**" "extra/kitty/**" "dev/emacs/**" "macos/**" "hosts/**" "src/dot/**"]
-   'dot.mod.desktop-test ["arch/desktop/**" "arch/server/**" "hosts/**" "src/dot/**"]
-   'dot.mod.dev-test ["dev/runtimes/**" "ai/local/**" "src/dot/**"]})
+   'dot.mod.ai-test ["ai/agents/**" "src/dot/**" "lib/**"]
+   'dot.mod.base-test ["core/unix/**" "core/zsh/**" "extra/kitty/**" "dev/emacs/**" "macos/**" "hosts/**" "src/dot/**" "lib/**"]
+   'dot.mod.desktop-test ["arch/desktop/**" "arch/server/**" "hosts/**" "src/dot/**" "lib/**"]
+   'dot.mod.dev-test ["dev/runtimes/**" "ai/local/**" "src/dot/**" "lib/**"]})
 
 (defn- glob-pattern [glob]
   (let [sb (StringBuilder. "^")]
@@ -177,7 +177,7 @@
                  :when (fs/regular-file? file)
                  :let [suite (suite-name root file)
                        globs (cond-> (into [(str (fs/relativize "." file))] (extra-globs suite))
-                               module (conj (str module "/**") "src/dot/**"))]]
+                               module (conj (str module "/**") "src/dot/**" "lib/**"))]]
              [suite globs])))
 
 (defn- list-suites []

@@ -99,8 +99,8 @@
 
 (defn- paths [env]
   (let [home (or (value/present (get env "HOME")) (System/getProperty "user.home"))
-        config (or (value/present (get env "XDG_CONFIG_HOME")) (str (fs/path home ".config")))
-        st (or (value/present (get env "XDG_STATE_HOME")) (str (fs/path home ".local" "state")))
+        config (state/config-home env)
+        st (state/state-home env)
         repo (repo-dir env)
         omp-home (or (value/present (get env "OMP_AGENT_DIR")) (str (fs/path home ".omp" "agent")))
         claude (or (value/present (get env "CLAUDE_CONFIG_DIR")) (str (fs/path config "claude")))]

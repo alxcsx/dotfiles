@@ -1,7 +1,8 @@
 (ns dot.os
   (:require [babashka.fs :as fs]
             [babashka.process :as proc]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [lib.xdg :as xdg]))
 
 (declare probe)
 
@@ -37,12 +38,13 @@
 
 (defn dirs [vars]
   (let [home (or (not-empty (get vars "HOME")) (System/getProperty "user.home" ""))
-        state-home (or (not-empty (get vars "XDG_STATE_HOME")) (str home "/.local/state"))]
+        under (fn [kind] (xdg/dir kind vars home not-empty #(str %1 "/" %2)))
+        state-home (under :state-home)]
     {:home home
-     :bin (or (not-empty (get vars "XDG_BIN_HOME")) (str home "/.local/bin"))
-     :config (or (not-empty (get vars "XDG_CONFIG_HOME")) (str home "/.config"))
-     :cache (or (not-empty (get vars "XDG_CACHE_HOME")) (str home "/.cache"))
-     :data (or (not-empty (get vars "XDG_DATA_HOME")) (str home "/.local/share"))
+     :bin (under :bin)
+     :config (under :config)
+     :cache (under :cache)
+     :data (under :data)
      :units (str home "/.config/systemd/user")
      :state-home state-home
      :state (str state-home "/dotfiles")}))

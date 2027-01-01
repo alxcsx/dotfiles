@@ -5,12 +5,13 @@
             [cheshire.core :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [flatland.ordered.map :as ordered])
+            [flatland.ordered.map :as ordered]
+            [lib.xdg :as xdg])
   (:import [java.nio.charset StandardCharsets]
            [java.security MessageDigest]
            [java.util HexFormat]))
 
-(declare read-jsonl-with)
+(declare read-jsonl-with xdg-dir)
 
 (defn join-path
   "Join path segments with the platform separator."
@@ -27,20 +28,18 @@
 (defn home [env]
   (or (value/present (get env "HOME")) (System/getProperty "user.home")))
 
-(defn state-home [env]
-  (or (value/present (get env "XDG_STATE_HOME")) (join-path (home env) ".local" "state")))
+(defn- xdg-dir [kind env]
+  (xdg/dir kind env (home env) value/present join-path))
 
-(defn config-home [env]
-  (or (value/present (get env "XDG_CONFIG_HOME")) (join-path (home env) ".config")))
+(defn state-home [env] (xdg-dir :state-home env))
 
-(defn data-home [env]
-  (or (value/present (get env "XDG_DATA_HOME")) (join-path (home env) ".local" "share")))
+(defn config-home [env] (xdg-dir :config env))
 
-(defn cache-home [env]
-  (or (value/present (get env "XDG_CACHE_HOME")) (join-path (home env) ".cache")))
+(defn data-home [env] (xdg-dir :data env))
 
-(defn bin-home [env]
-  (or (value/present (get env "XDG_BIN_HOME")) (join-path (home env) ".local" "bin")))
+(defn cache-home [env] (xdg-dir :cache env))
+
+(defn bin-home [env] (xdg-dir :bin env))
 
 (defn agents-dir [env]
   (join-path (state-home env) "agents"))

@@ -72,7 +72,8 @@
    (pjoin (state/home env) ".gemini/config/hooks")
    (str bin)
    (pjoin (str (fs/parent bin)) "src")
-   (pjoin (str (fs/parent bin)) "omp")])
+   (pjoin (str (fs/parent bin)) "omp")
+   (pjoin (str (fs/parent (fs/parent (fs/parent bin)))) "lib")])
 
 (defn path-exists? [path]
   (fs/exists? (str path)))
