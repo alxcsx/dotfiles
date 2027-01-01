@@ -5,7 +5,7 @@
              [dot.runner :as runner])
   :init (do (def clj-dirs (mapv str (filter fs/directory? (map fs/path ["src" "test" "ai/src" "ai/test" "arch_server/test"
                                                                         "local-ai/src" "local-ai/test" "unix_base/src" "unix_base/test" "zsh/test"]))))
-            (def clj-roots (into clj-dirs (map str (fs/glob "." "*/module.clj")))))
+            (def clj-roots (into clj-dirs (map str (fs/glob "." "**/module.clj")))))
   test {:doc "Run the named clojure.test suites, or all of them, side by side"
         :task (apply runner/-main (or (seq *command-line-args*) ["--all"]))}
   test:changed {:doc "Run suites whose mapped paths changed"
@@ -14,7 +14,7 @@
              :task (runner/-main "--list")}
   test:deno {:doc "Run Deno tests in modules that have them; skip if Deno is unavailable"
              :task (when-let [deno (fs/which "deno")]
-                     (doseq [manifest (sort (fs/glob "." "*/module.clj"))
+                     (doseq [manifest (sort (fs/glob "." "**/module.clj"))
                              :let [dir (fs/parent manifest)
                                    tests (sort (fs/glob dir "**.test.ts"))]
                              :when (seq tests)]
@@ -42,7 +42,7 @@
   fmt:check {:doc "Check formatting with cljfmt"
              :task (apply shell "cljfmt" "check" clj-roots)}
   fmt:width {:doc "Fail when a Clojure line exceeds 140 columns"
-             :task (let [files (concat (mapcat (fn [d] (fs/glob d "**.clj")) clj-dirs) (fs/glob "." "*/module.clj"))
+             :task (let [files (concat (mapcat (fn [d] (fs/glob d "**.clj")) clj-dirs) (fs/glob "." "**/module.clj"))
                          long (for [f files
                                     [n line] (map-indexed vector (fs/read-all-lines f))
                                     :when (> (count line) 140)]

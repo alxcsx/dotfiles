@@ -32,7 +32,7 @@
                      "zsh\ndev\nkitty\nemacs\nunix_base\narch_desktop\nsyncthing\nai\nlocal-ai\n"))
     (testing "macos host"
       (expected-plan (make-env root {:host "mac" :os "darwin" :distro "macos"}) ["install" "macos"]
-                     "unix_base\nmacos\n"))
+                     "unix_base\nmacos/emacs-client\nmacos\n"))
     (testing "unlisted host"
       (expect-failure (make-env root {:host "unlisted"}) ["install"] "hosts/unlisted/modules"))))
 
@@ -111,6 +111,26 @@
             steps ((:install manifest) {:repo tree :dirs {}})]
         (is (= (str (fs/path tree "here-mod" "dest"))
                (nth (:cmd (first steps)) 3)))))))
+
+(deftest nested-modules
+  (fs/with-temp-dir [root {}]
+    (let [tree (str (fs/path root "tree"))
+          env (make-env root {:repo-dir tree :host "testhost"})]
+      (put! (fs/file tree "core" "unix" "module.clj")
+            "(dot.module/defmodule core.unix {})\n(install)")
+      (put! (fs/file tree "core" "unix" "shell" "rc.zsh") "")
+      (put! (fs/file tree "deep" "er" "still" "module.clj")
+            "(dot.module/defmodule deep.er.still {:needs [core/unix]})\n(install)")
+      (testing "the folder path is the module name"
+        (expected-plan env ["install" "deep/er/still"] "core/unix\ndeep/er/still\n"))
+      (testing "a group folder is not a module"
+        (expect-failure env ["install" "core"] "Unknown module: core"))
+      (testing "paths cannot leave the repo"
+        (expect-failure env ["install" "core/../core/unix"] "Unknown module"))
+      (testing "shell links are named from the full name"
+        (let [steps ((:install (module/load-module (str (fs/path tree "core" "unix"))))
+                     (assoc env :module "core/unix"))]
+          (is (some #(str/ends-with? (last (:cmd %)) "conf.d/rc/core-unix.zsh") steps)))))))
 
 (deftest plan-leaves-state-file-absent
   (fs/with-temp-dir [root {}]

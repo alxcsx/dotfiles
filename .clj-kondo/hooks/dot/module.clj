@@ -3,7 +3,7 @@
 
 (def ^:private verbs
   '[requires install step sh sh-interactive ok? out which on os? ctx here host-file home config bin data cache state-home units
-    mkdir link link-tree shell-links include packages mise uv run-now!])
+    mkdir link link-tree shell-links packages mise uv run-now!])
 
 (defn defmodule
   "Lint (defmodule name opts) as the ns form it expands to."

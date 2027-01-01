@@ -24,7 +24,8 @@
 
 (defn- fail [message] (throw (ex-info message {})))
 
-(def ^:private name-schema [:re #"(?U)\A[\p{Alnum}_][\p{Alnum}_.-]*\z"])
+;; A module name is its folder path from the repo root, e.g. core/unix.
+(def ^:private name-schema [:re #"(?U)\A[\p{Alnum}_][\p{Alnum}_.-]*(/[\p{Alnum}_][\p{Alnum}_.-]*)*\z"])
 
 (def ^:private edge-schema
   [:map

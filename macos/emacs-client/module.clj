@@ -1,5 +1,6 @@
 (dot.module/defmodule macos.emacs-client
   {:os #{:macos}
+   :after [emacs]
    :require [[babashka.fs :as fs]
              [clojure.string :as str]
              [dot.compat :as compat]]})

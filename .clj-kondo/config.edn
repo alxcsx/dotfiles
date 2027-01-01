@@ -7,5 +7,5 @@
            :unresolved-namespace {:exclude [ai dot.module]}
            ;; defmodule refers every verb; a module uses only some.
            :unused-referred-var {:exclude {dot.module [requires install step sh sh-interactive ok? out which on os? ctx here host-file home config bin
-                                                       data cache state-home units mkdir link link-tree shell-links include
+                                                       data cache state-home units mkdir link link-tree shell-links
                                                        packages mise uv run-now!]}}}}

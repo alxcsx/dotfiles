@@ -26,9 +26,7 @@
         (let [{:keys [exit err]} (cli mac-env "--dry-run" "--no-deps" "install" "macos")]
           (is (zero? exit) err)
           (is (str/includes? err "=== [ Module: macos ] ==="))
-          (is (str/includes? err "com.apple.dock"))
-          (is (str/includes? err "Build and sign Emacs Client.app"))
-          (is (str/includes? err "Install and load org.gnu.Emacs LaunchAgent"))))
+          (is (str/includes? err "com.apple.dock"))))
 
       (testing "darwin/macos dry-run macos/emacs-client"
         (let [ec-dir (str (fs/path repo "macos" "emacs-client"))

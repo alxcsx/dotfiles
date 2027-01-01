@@ -13,6 +13,7 @@
    Steps may be nested in vectors and may be nil; a shell/ folder is linked automatically.
    Sections below: header, loading, steps, verbs. Running the steps stays in dot.step."
   (:require [babashka.fs :as fs]
+            [clojure.string :as str]
             [dot.exec :as exec]
             [dot.link :as link]
             [dot.os :as os]
@@ -28,7 +29,7 @@
 (def verbs
   "Names every module can use without requiring them."
   '[requires install step sh sh-interactive ok? out which on os? ctx here host-file home config bin data cache state-home units
-    mkdir link link-tree shell-links include packages mise uv run-now!])
+    mkdir link link-tree shell-links packages mise uv run-now!])
 
 (defn declare-header! [header]
   (swap! *loading* assoc :header header))
@@ -64,6 +65,11 @@
   (binding [*ctx* (update ctx :module-dir #(or % dir))]
     (flat (steps-fn))))
 
+(defn- link-name
+  "The name of the module's shell snippet links: its full name with - for /."
+  [{:keys [module module-dir]}]
+  (str/replace (or module (str (fs/file-name module-dir))) "/" "-"))
+
 (defn load-module
   "Load dir/module.clj into {:depends :os :requires (fn [ctx] steps) :install (fn [ctx] steps)}."
   [dir]
@@ -83,8 +89,7 @@
        :install (fn [ctx]
                   (build ctx dir #(vector (install-fn)
                                           (when (fs/directory? (fs/path (:module-dir *ctx*) "shell"))
-                                            (shell-links (str (fs/file-name (:module-dir *ctx*)))
-                                                         (:module-dir *ctx*))))))})))
+                                            (shell-links (link-name *ctx*) (:module-dir *ctx*))))))})))
 
 ;; --- steps ---
 
@@ -206,12 +211,6 @@
   "Link dir/shell/{env,rc}.zsh into zsh's conf.d as `module-name`."
   [module-name dir]
   (link/link-shell-module *ctx* module-name (from-module dir)))
-
-(defn include
-  "The install steps of a module nested in this one."
-  [sub-dir]
-  (let [dir (str (here sub-dir))]
-    ((:install (load-module dir)) (assoc *ctx* :module-dir dir))))
 
 (defn packages [& names]
   (apply pkg/require-pkgs *ctx* names))

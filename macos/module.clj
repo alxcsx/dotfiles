@@ -1,5 +1,5 @@
 (dot.module/defmodule macos
-  {:needs [unix_base]
+  {:needs [unix_base macos/emacs-client]
    :after [zsh emacs]
    :os #{:macos}
    :require [[babashka.fs :as fs]
@@ -62,7 +62,6 @@
   (step "Start Visual Presentation Services"
     :unless (borders-started?)
     (apply sh [(brew) "services" "restart" "borders"]))
-  (include "emacs-client")
   (step "Initialize minimal karabiner.json profile"
     :unless (fs/regular-file? (config "karabiner" "karabiner.json"))
     (let [path (config "karabiner" "karabiner.json")]
