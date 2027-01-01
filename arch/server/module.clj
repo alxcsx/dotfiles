@@ -14,6 +14,15 @@
 
 (declare configure-tailscale! kernel-steps submodule-step)
 
+;; What the installer leaves to be linked by hand. See README.md.
+(dot.module/checks
+ {:desc "Link bin/svc into ~/.local/bin (README.md, Service standard)"
+  :ok (link/linked? (here "bin") "svc" (bin))}
+ {:desc "Link services/caddy/caddy.container into ~/.config/containers/systemd (services/caddy/README.md)"
+  :ok (link/linked? (here "services" "caddy") "caddy.container" (config "containers" "systemd"))}
+ {:desc "Link services/cloudflared/cloudflared.service into ~/.config/systemd/user (services/cloudflared/README.md)"
+  :ok (link/linked? (here "services" "cloudflared") "cloudflared.service" (units))})
+
 (install
   (let [lid-source (str (here "10-server-lid.conf"))
         lid-target "/etc/systemd/logind.conf.d/10-server-lid.conf"

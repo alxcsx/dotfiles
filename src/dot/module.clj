@@ -59,6 +59,12 @@
 (defmacro install [& steps]
   `(add-phase! :install (fn [] [~@steps])))
 
+(defmacro checks
+  "Manual steps `./dot doctor` looks for: read-only {:desc \"what to do\" :ok done?} maps.
+   Call it as dot.module/checks. Only doctor evaluates them."
+  [& forms]
+  `(add-phase! :checks (fn [] [~@forms])))
+
 ;; --- loading ---
 
 (declare packages shell-links)
@@ -95,18 +101,20 @@
         (build ctx (str dir) steps-fn)))))
 
 (defn load-module
-  "Load dir/module.clj into {:depends :os :requires (fn [ctx] steps) :install (fn [ctx] steps)}."
+  "Load dir/module.clj into {:depends :os} plus :requires, :install and :checks, each a (fn [ctx] items)."
   [dir]
   (let [dir (str (fs/absolutize dir))
         file (str (fs/path dir "module.clj"))
         loading (atom {})]
     (binding [*loading* loading]
       (load-file file))
-    (let [{:keys [header] requires-fn :requires install-fn :install} @loading]
+    (let [{:keys [header] requires-fn :requires install-fn :install checks-fn :checks} @loading]
       (when-not (and header install-fn)
         (throw (ex-info (str "Invalid module contract: " file) {:file file})))
       {:depends (:depends header)
        :os (:os header)
+       :checks (fn [ctx]
+                 (if checks-fn (build ctx dir checks-fn) []))
        :requires (fn [ctx]
                    (build ctx dir #(vector (apply packages (:packages header))
                                            (when requires-fn (requires-fn)))))

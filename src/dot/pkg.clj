@@ -38,7 +38,8 @@
                             (filter #(eligible? distro %))
                             (distinct)) pkgs)]
     (if (seq pkgs)
-      [{:desc (str "Install packages: " (str/join " " (map (comp second package-kind) pkgs)))
+      [{:pkgs pkgs
+        :desc (str "Install packages: " (str/join " " (map (comp second package-kind) pkgs)))
         :skip-if (fn [_] (every? #(pkg-installed? ctx %) pkgs))
         :fn (fn [run-ctx]
               (when-let [missing (seq (remove #(pkg-installed? ctx %) pkgs))]

@@ -1,6 +1,10 @@
 (ns dot.systemd
   (:require [dot.exec :as exec]))
 
+(def ^:dynamic *declared*
+  "When bound to an atom, collects {:unit :user?} for every unit systemd-enable builds a step for."
+  nil)
+
 (defn unit-active?
   ([ctx unit] (unit-active? ctx {} unit))
   ([_ctx {:keys [user?]} unit]
@@ -17,6 +21,8 @@
 (defn systemd-enable
   ([ctx unit] (systemd-enable ctx {} unit))
   ([ctx {:keys [user?]} unit]
+   (when *declared*
+     (swap! *declared* conj {:unit unit :user? (boolean user?)}))
    (let [ctl (if user? ["systemctl" "--user"] ["systemctl"])
          action (if user? ctl ["sudo" "systemctl"])]
      (cond-> {:desc (str "Enable " unit (when user? " (user)"))

@@ -2,6 +2,8 @@
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
             [dot.compat :as compat]
+            [dot.doctor :as doctor]
+            [dot.drift :as drift]
             [dot.exec :as exec]
             [dot.migrate :as migrate]
             [dot.os :as os]
@@ -18,6 +20,8 @@
    "  install [module...]  Install the given modules, or this host's list"
    "  update               Install this host's list again"
    "  status               Show the state of this host's modules"
+   "  doctor               Report broken links, stopped units and pending manual steps"
+   "  drift                List installed packages that no module declares"
    "  init [module...]     Create this host's module list (default: dev/base core/zsh)"
    "  help                 Show this help"
    "Flags:"
@@ -39,13 +43,17 @@
         (nil? action) (do (run! ui/line! usage) 1)
         (and (= action "update") (seq requested))
         (fail "update does not accept module names; use install instead.")
-        (and (#{"status" "init"} action) plan)
+        (and (#{"doctor" "drift"} action) (seq requested))
+        (fail (str action " does not accept module names."))
+        (and (#{"status" "init" "doctor" "drift"} action) plan)
         (fail "--plan requires install or update.")
         :else
         (let [env (merge (environment) (assoc opts :action (if (= action "update") "install" action)))]
           (when-not (seq (:host env)) (fail "Cannot determine the host name; set DOT_HOST."))
-          (if (= action "init")
-            (do (init! env) 0)
+          (case action
+            "init" (do (init! env) 0)
+            "drift" (drift/run! env)
+            "doctor" (doctor/run! env (resolve/plan env (modules-for env)))
             (let [modules (modules-for env)
                   rows (state/read-state env)]
               (if (= action "status")
@@ -74,7 +82,7 @@
               "--plan" (assoc opts :plan true)
               "--no-deps" (assoc opts :no-deps true)
               ("-h" "--help" "help") (assoc opts :help true)
-              ("install" "update" "status" "init") (assoc opts :action arg)
+              ("install" "update" "status" "init" "doctor" "drift") (assoc opts :action arg)
               (if (str/starts-with? arg "-")
                 (fail (str "Unknown global flag: " arg))
                 (update opts :requested conj arg))))

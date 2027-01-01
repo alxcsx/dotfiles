@@ -61,6 +61,31 @@ All keys are optional.
   command exits nonzero and does not record it as newly installed. Dry-run never
   writes state.
 
+## Doctor and drift
+
+`./dot doctor` and `./dot drift` build steps and read their data. They never run a
+step's `:cmd` or `:fn`, write nothing and never use sudo, so keep step building
+read-only.
+
+- `doctor` covers this host's modules and their hard dependencies. It reports
+  dangling links into the repo, units that are not enabled or active, and pending
+  manual steps. The units are the ones `systemd/systemd-enable` is called for while
+  steps are built. A call inside a step body, such as an optional feature, is not seen.
+- `drift` covers every module that supports this OS. Declared packages are the
+  `:pkgs` of the steps `packages` builds. A package installed any other way goes in
+  `undeclared-installs` in `src/dot/drift.clj`.
+
+Declare a manual step next to the module that needs it:
+
+```clojure
+(dot.module/checks
+ {:desc "Write the repository passphrase to ~/.config/restic/password"
+  :ok (fs/regular-file? (config "restic" "password"))})
+```
+
+`:desc` says what to do and `:ok` is true once it is done. Only `doctor` evaluates
+the checks, with the same verbs and context as steps. Keep them read-only and offline.
+
 ## Migrations
 
 A migration is a one-off change to a host, such as removing what a dropped feature
@@ -116,7 +141,8 @@ module forms:
 {:depends  [{:to "core/zsh" :kind :order-only}] ; :needs -> :hard, :after -> :order-only
  :os       []                              ; empty = unrestricted
  :requires (fn [ctx] steps)                ; :packages, then the requires form
- :install  (fn [ctx] steps)}               ; the install form, then the shell/ links
+ :install  (fn [ctx] steps)                ; the install form, then the shell/ links
+ :checks   (fn [ctx] checks)}              ; the dot.module/checks form
 ```
 
 Each step is a map with `:desc` and exactly one of `:cmd` or `:fn`. Optional

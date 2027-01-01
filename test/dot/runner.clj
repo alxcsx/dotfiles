@@ -119,6 +119,10 @@
    'dot.mod.arch-server-test ["arch/server/**" "extra/backup/**" "hosts/**" "src/dot/**" "lib/**"]
    'dot.readme-test ["README.md" "**/module.clj" "**/README.md"]
    'dot.dot-test ["dot" "src/dot/**" "lib/**" "hosts/**" "**/module.clj" "**/shell/**"]
+   'dot.doctor-test ["src/dot/doctor.clj" "src/dot/main.clj" "src/dot/systemd.clj" "src/dot/module.clj"
+                     "arch/server/module.clj" "extra/backup/module.clj"]
+   'dot.drift-test ["src/dot/drift.clj" "src/dot/main.clj" "src/dot/pkg.clj" "src/dot/compat.clj" "src/dot/module.clj"
+                    "**/module.clj"]
    'dot.ensure-dir-test ["src/dot/link.clj" "src/dot/step.clj"]
    'dot.isolation-test ["src/dot/main.clj" "src/dot/step.clj" "src/dot/state.clj"]
    'dot.foundation-test ["src/dot/**" "lib/**" "dot" "bb.edn" "hosts/**" "test/dot/fixtures/**"]
