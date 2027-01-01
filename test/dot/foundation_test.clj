@@ -45,10 +45,7 @@
         (is (= ["base" "helper" "app" "independent"] (resolved e ["app" "independent" "app"])))
         (is (= ["shell" "other" "app" "independent"]
                (resolved (assoc e :no-deps true) ["app" "shell" "other" "independent"])))
-        (is (= ["app"] (resolved e ["app"] ["helper|installed|old"])))
         (is (= ["base" "helper" "mac" "app" "other"] (resolved mac ["app" "other"]))))
-      (testing "explicit selection overrides installed dependency suppression"
-        (is (= ["base" "helper" "app"] (resolved e ["app" "helper"] ["helper|installed"]))))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Module mac only works on macos or ubuntu$"
                             (resolved e ["mac"])))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Unknown module: absent$" (resolved e ["absent"])))
@@ -222,8 +219,8 @@
 (defn- native! [{:keys [repo]}]
   (put! (fs/file repo "tiny" "module.clj") (slurp "test/dot/fixtures/tiny/module.clj")))
 
-(defn- resolved [env modules & [rows]]
-  (:modules (resolve/plan env modules rows)))
+(defn- resolved [env modules]
+  (:modules (resolve/plan env modules)))
 
 (defn- cli [env & args]
   (let [err (java.io.StringWriter.)

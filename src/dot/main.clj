@@ -34,7 +34,7 @@
             (if (= action "status")
               (do (show-status! modules rows) 0)
               (let [{:keys [modules] :as resolved}
-                    (resolve/plan env modules rows #(ui/line! "+ " %1 " (required by " %2 ")"))]
+                    (resolve/plan env modules #(ui/line! "+ " %1 " (required by " %2 ")"))]
                 (if plan
                   (do (run! println modules) 0)
                   (exec/with-session env #(install! env resolved)))))))))

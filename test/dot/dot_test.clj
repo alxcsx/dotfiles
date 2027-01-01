@@ -141,7 +141,7 @@
       (fs/create-dirs (:state-dir env))
       (spit (:state-file env) "ai|installed\nunix_base|installed\ncore/unix|installed\n")
       (is (= ["ai/agents|installed" "core/unix|installed"] (state/read-state env)))
-      (expected-plan env ["install" "arch/desktop"] "extra/kitty\narch/desktop\n")
+      (expected-plan env ["install" "arch/desktop"] "core/unix\nextra/kitty\narch/desktop\n")
       (state/write-installed! env "dev/base")
       (is (= "ai/agents|installed\ncore/unix|installed\ndev/base|installed\n" (slurp (:state-file env)))))))
 
@@ -151,8 +151,8 @@
       (fs/create-dirs (:state-dir env))
       (spit (:state-file env) "dev|installed\n")
       (is (= ["dev/base|installed"] (state/read-state env)))
-      (expected-plan env ["install" "dev/backend"] "dev/backend\n")
-      (expected-plan env ["install" "dev/devops" "ai/agents"] "dev/devops\nai/agents\n"))))
+      (expected-plan env ["install" "dev/backend"] "dev/base\ndev/backend\n")
+      (expected-plan env ["install" "dev/devops" "ai/agents"] "dev/base\ndev/devops\nai/agents\n"))))
 
 (deftest old-and-dangling-shell-links-are-removed
   (fs/with-temp-dir [root {}]
@@ -213,7 +213,7 @@
       (is (not (fs/exists? (:state-dir env))))
       (fs/create-dirs (:state-dir env))
       (spit (:state-file env) "dev|installed\n")
-      (expected-plan env ["install" "ai/agents"] "ai/agents\n")
+      (expected-plan env ["install" "ai/agents"] "dev/base\nai/agents\n")
       (is (not (fs/exists? (fs/file (:state-dir env) "host")))))))
 
 (deftest dot-entrypoint-plans

@@ -32,7 +32,7 @@ Use `step` for a custom action. Put steps that run before `install` in `requires
 
 All keys are optional.
 
-- `:needs [dev/base]` adds the module if it is not installed and runs it first.
+- `:needs [dev/base]` runs that module first on every install.
 - `:after [core/zsh]` puts `core/zsh` first if it is already selected. Both `:needs` and
   `:after` order selected modules, even under `--no-deps`.
 - `:os #{:linux :macos}` limits the module to the named operating systems or

@@ -58,7 +58,7 @@ flowchart LR
 ```
 
 1. `dot` changes to the checkout directory and hands off to `src/dot/main.clj`.
-2. `src/dot/main.clj` chooses explicit names or a host list. `src/dot/resolve.clj` loads the manifests, checks installed dependencies, and orders the modules.
+2. `src/dot/main.clj` chooses explicit names or a host list. `src/dot/resolve.clj` loads the manifests, adds hard dependencies, and orders the modules.
 3. `src/dot/module.clj` turns the declarations into functions that build steps. A plan prints the module order without calling these functions.
 4. For an install, `src/dot/main.clj` opens a session in `src/dot/exec.clj` and runs setup. It sends each module's requirements and install steps to `src/dot/step.clj`.
 5. Before a module installs, `src/dot/migrate.clj` runs the files in its `migrations/` folder that this host has not run.

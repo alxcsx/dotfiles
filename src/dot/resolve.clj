@@ -3,16 +3,15 @@
             [clojure.string :as str]
             [dot.module :as module]
             [dot.os :as os]
-            [dot.state :as state]
             [malli.core :as m]))
 
 (declare read-list discover topo-order)
 
 (defn plan
-  "Resolve selected modules using only the supplied platform and state rows. announce! gets dep and consumer."
-  ([env modules rows] (plan env modules rows (constantly nil)))
-  ([env modules rows announce!]
-   (let [{:keys [discovered definitions blockers]} (discover env (distinct modules) rows announce!)]
+  "Resolve selected modules and their hard dependencies for the platform. announce! gets dep and consumer."
+  ([env modules] (plan env modules (constantly nil)))
+  ([env modules announce!]
+   (let [{:keys [discovered definitions blockers]} (discover env (distinct modules) announce!)]
      {:modules (topo-order discovered blockers) :definitions definitions})))
 
 (defn host-file [{:keys [repo host]}]
@@ -61,7 +60,7 @@
       (fail (str "Module " module " only works on " (str/join " or " constraints))))
     (assoc manifest :module-dir dir)))
 
-(defn- discover [{:keys [repo no-deps] :as env} modules rows announce!]
+(defn- discover [{:keys [repo no-deps] :as env} modules announce!]
   (let [initial (into {} (map (fn [m] [m (module-definition env m (module-source repo m nil))])) modules)]
     (loop [pending (seq modules), defs initial, order [], blockers {}]
       (if-let [module (first pending)]
@@ -77,7 +76,7 @@
                    (if (and os (not (os/is-os env os)))
                      acc
                      (let [deps (conj deps to)]
-                       (if (or no-deps known? (= kind :order-only) (state/installed? rows to))
+                       (if (or no-deps known? (= kind :order-only))
                          [defs added deps]
                          (let [definition (module-definition env to source)]
                            (announce! to module)

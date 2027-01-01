@@ -34,7 +34,7 @@ quick health checks for each machine.
 ## Dependencies
 
 Each `<module>/module.clj` declares requirements, install steps, and dependencies.
-Hard dependencies add modules that aren't installed. Ordering-only dependencies
+Hard dependencies run on every install, unless you pass `--no-deps`. Ordering-only dependencies
 set the order of modules already selected. See [Writing a dot module](src/dot/README.md).
 
 ## Host configuration
