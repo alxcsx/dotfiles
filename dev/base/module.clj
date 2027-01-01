@@ -4,7 +4,8 @@
    :os #{:linux :macos}
    :packages ["git" "podman" "podman-compose" "direnv" "fd" "ripgrep"
               "openssl" "pkgconf" "xh" "bash-language-server"
-              "arch:base-devel"] ; mise builds lua from source
+              "arch:base-devel" ; mise builds lua from source
+              "arch:libatomic"] ; node needs it
    :require [[babashka.fs :as fs]
              [clojure.string :as str]
              [dot.systemd :as systemd]]})
