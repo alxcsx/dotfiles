@@ -71,6 +71,23 @@
   [{:keys [module module-dir]}]
   (str/replace (or module (str (fs/file-name module-dir))) "/" "-"))
 
+(defmacro migration
+  "The steps of one <module>/migrations/<yyyy-mm-dd>-<name>.clj file, run once per host."
+  [& steps]
+  `(add-phase! :migration (fn [] [~@steps])))
+
+(defn load-migration
+  "Load a migration file of the module in `dir` into (fn [ctx] steps)."
+  [dir file]
+  (let [loading (atom {})]
+    (binding [*loading* loading]
+      (load-file (str file)))
+    (let [steps-fn (:migration @loading)]
+      (when-not steps-fn
+        (throw (ex-info (str "Invalid migration: " file) {:file (str file)})))
+      (fn [ctx]
+        (build ctx (str dir) steps-fn)))))
+
 (defn load-module
   "Load dir/module.clj into {:depends :os :requires (fn [ctx] steps) :install (fn [ctx] steps)}."
   [dir]

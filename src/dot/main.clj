@@ -83,10 +83,15 @@
   (ui/module! ctx module)
   (try
     (let [mode (if dry-run :dry-run :run)
-          required (step/run-steps! mode ctx (requires ctx))]
-      (if (and halt? (pos? (:exit required)))
-        (:exit required)
-        (max (:exit required) (:exit (step/run-steps! mode ctx (:next-number required) (install ctx))))))
+          migrated (migrate/run-pending! ctx (migrate/module-migrations ctx))
+          required (when-not (and halt? (pos? migrated))
+                     (step/run-steps! mode ctx (requires ctx)))]
+      (cond
+        (not required) migrated
+        (and halt? (pos? (:exit required))) (:exit required)
+        :else (max migrated
+                   (:exit required)
+                   (:exit (step/run-steps! mode ctx (:next-number required) (install ctx))))))
     (catch Exception e
       (ui/line! "[!] " (ex-message e))
       1)))

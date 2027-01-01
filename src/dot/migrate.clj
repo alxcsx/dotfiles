@@ -1,10 +1,32 @@
 (ns dot.migrate
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
+            [dot.module :as module]
             [dot.os :as os]
-            [dot.state :as state]))
+            [dot.state :as state]
+            [dot.step :as step]))
 
 (declare strip-old-zsh-blocks! stale-shell-links)
+
+(defn run-pending!
+  "Run, in order, the migrations ({:id :steps}) this host has not recorded, stopping at the first
+  failure. Each is recorded only when it succeeds, and never on a dry run. Returns an exit status."
+  [{:keys [dry-run] :as ctx} migrations]
+  (loop [[{:keys [id steps] :as migration} & more] (remove #(state/migrated? ctx (:id %)) migrations)]
+    (if-not migration
+      0
+      (let [exit (:exit (step/run-steps! (if dry-run :dry-run :run) ctx (steps ctx)))]
+        (if (zero? exit)
+          (do (when-not dry-run (state/record-migration! ctx id))
+              (recur more))
+          exit)))))
+
+(defn module-migrations
+  "The migrations in the module's migrations/ folder, oldest name first."
+  [{:keys [module module-dir]}]
+  (vec (for [file (sort-by str (fs/glob (fs/path module-dir "migrations") "*.clj"))]
+         {:id (str module "/" (str/replace (str (fs/file-name file)) #"\.clj$" ""))
+          :steps (fn [ctx] ((module/load-migration module-dir file) ctx))})))
 
 (defn migration-steps [{:keys [dirs repo] :as ctx}]
   (let [zdot (or (not-empty (os/env ctx "ZDOTDIR"))

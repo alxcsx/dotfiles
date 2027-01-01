@@ -50,3 +50,17 @@
     (when-not (fs/exists? file)
       (fs/create-dirs state-dir)
       (spit file (str host "\n")))))
+
+(defn- migrations-file [{:keys [state-dir]}]
+  (fs/file state-dir "migrations.txt"))
+
+(defn migrated?
+  "True when the migration is recorded for this host."
+  [{:keys [host] :as env} id]
+  (let [file (migrations-file env)]
+    (and (fs/regular-file? file)
+         (boolean (some #{(str host "|" id)} (str/split-lines (slurp file)))))))
+
+(defn record-migration! [{:keys [state-dir host] :as env} id]
+  (fs/create-dirs state-dir)
+  (spit (migrations-file env) (str host "|" id "\n") :append true))
