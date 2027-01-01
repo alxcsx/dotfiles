@@ -2,6 +2,32 @@
 
 `llamacpp-daemon.service` runs `llama-server` as a model router behind [llama-proxy.ts](llamacpp/llama-proxy.ts).
 Local clients use `http://127.0.0.1:58000/v1`. `llama-server` itself stays on `127.0.0.1:58001`.
+The module also installs presets for the host or hardware profile and a model downloader.
+
+## Running
+
+On Linux, start it with `systemctl --user start llamacpp-daemon.service`. On macOS, run
+`${XDG_CONFIG_HOME:-$HOME/.config}/llamacpp/llama-router.sh` with `deno` and `llama-server` on `PATH`.
+
+Download models for the current host or for a hardware profile:
+
+```sh
+local-ai-pull --host
+local-ai-pull --profile gpu-16gb
+```
+
+Test the proxy without models or `llama-server`, from the repo root:
+
+```sh
+deno test --allow-net=127.0.0.1 --allow-run=deno ai/local/test/llama-proxy.test.ts
+```
+
+## GPU sharing (Linux)
+
+`gpu-mode.service` stops the local AI while a Steam game, Blender or Unity runs, and starts it again 30 seconds after.
+`gpu-mode gaming` holds the GPU free by hand, `gpu-mode halt` also stops the alexshub runner and its jobs,
+`gpu-mode auto` returns to detection and `gpu-mode status` shows the state.
+Set `GPU_MODE_APPS` (comma-separated program names) in the service to watch others.
 
 ## Tailnet access
 
@@ -40,4 +66,5 @@ The UI, `/slots`, `/props`, `/models/load` and `/models/unload` are refused. Hea
 
 Prompts and completions are not logged, and neither are keys. At the service's level the journal has startup and model
 load details (model names, paths, launch arguments), token counts and timings per request, and `unauthorized: Invalid API Key`
-for rejected requests, without the client or key. Checked with llama.cpp build 13756; `--log-prompts-dir` and `-v` would change this.
+for rejected requests, without the client or key.
+`--log-prompts-dir` and `-v` would change this.

@@ -1,12 +1,7 @@
 # Backup
 
-Backup, local snapshot, and hygiene-scan tools for Linux servers.
-
-## Contents
-
-- `backup.sh` / `backup.service` / `backup.timer` — Encrypted Restic backups to remote storage (`rclone`)
-- `btrfs-snapshot.sh` / `btrfs-snapshot.service` / `btrfs-snapshot.timer` — Read-only btrfs snapshots of `@home`
-- `maintenance-scan.sh` — Deterministic weekly hygiene scan (disks, services, DDNS, backups)
+Encrypted off-site backups with Restic and `rclone`, read-only btrfs snapshots of `@home`, and a
+weekly hygiene scan (`maintenance-scan.sh`) for Linux servers.
 
 ## Configuration (machine-local)
 
@@ -18,7 +13,7 @@ Backup, local snapshot, and hygiene-scan tools for Linux servers.
 ## Usage
 
 `./dot install extra/backup` links the scripts into `~/.local/bin/` and the Restic units into `~/.config/systemd/user/`.
-After configuring Restic, run `backup.sh` manually or enable the daily timer with
+After configuring Restic, run `backup.sh` manually or enable the timer with
 `systemctl --user enable --now backup.timer`. Use `maintenance-scan.sh` for the weekly check.
 
 The btrfs timer requires root to mount the top-level subvolume. The script snapshots

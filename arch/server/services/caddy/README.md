@@ -2,15 +2,14 @@
 
 The host's single Caddy (Quadlet `caddy.container`, host network). It is infrastructure, not part of
 any project: a project exposes a loopback port and ships its own `~/services/<name>/site.caddy`
-(see [../../SERVICES.md](../../SERVICES.md)). Site blocks, hostnames and domains are machine-local and
+(see the [service standard](../../README.md#service-standard)). Site blocks, hostnames and domains are machine-local and
 never committed here.
 
-- Listeners: `127.0.0.1:58110` (static sites, for cloudflared) and `127.0.0.1:8446` (TLS +
-  PROXY protocol, fed by `tailscale serve --tcp 443`).
+- It listens on loopback only, for cloudflared and `tailscale serve`; ports are in [Caddyfile](Caddyfile).
 - Token: `~/.config/server/cloudflare.env` (`CF_API_TOKEN`, Zone→DNS→Edit for your zone), shared by
   Caddy and `cloudflare-ddns`. Never commit.
-- Build: `podman build -t localhost/caddy-cf:2.10.2-0.2.4 -f Containerfile .` (the `cfut_` token
-  format needs the DNS plugin >= 0.2.4).
+- Build, from this folder: `podman build -t "$(sed -n 's/^Image=//p' caddy.container)" -f Containerfile .`
+  Tokens in the `cfut_` format need a recent DNS plugin; see [Containerfile](Containerfile).
 
 ## Install
 

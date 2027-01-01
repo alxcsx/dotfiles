@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# svc — manage server services that follow arch/server/SERVICES.md. Bash + systemd + podman only.
+# svc — manage server services that follow arch/server/README.md ("Service standard"). Bash + systemd + podman only.
 set -euo pipefail
 ROOT=${SVC_ROOT:-$HOME/services}
 RESTIC_PATHS=$HOME/.config/restic/paths

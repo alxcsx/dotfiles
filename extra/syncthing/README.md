@@ -2,7 +2,7 @@
 
 File sync over the LAN, with Tailscale as an optional path. No cloud, discovery servers or relays.
 
-- `folders.edn`: what syncs (today `~/Notes`). Add an entry to sync something else.
+- `folders.edn`: what syncs. Add an entry to sync something else.
 - `devices.edn`: who syncs. Clients connect to the hub (`derby`), which keeps old and deleted files for a year.
 
 ## Pairing
