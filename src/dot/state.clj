@@ -1,7 +1,8 @@
 (ns dot.state
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
-            [clojure.string :as str]))
+            [clojure.string :as str])
+  (:import (java.security MessageDigest)))
 
 (def renamed
   "Module names before modules moved into group folders."
@@ -9,7 +10,7 @@
    "emacs" "dev/emacs", "kitty" "extra/kitty", "local-ai" "ai/local", "macos" "macos/desktop",
    "syncthing" "extra/syncthing", "unix_base" "core/unix", "zsh" "core/zsh"})
 
-(declare current-row row-module)
+(declare current-row row-module content-hash)
 
 (defn read-state
   "The state file's rows, old module names read as the new ones."
@@ -30,6 +31,14 @@
   (let [prefix (str module "|installed")]
     (boolean (some #(str/starts-with? % prefix) rows))))
 
+(defn changed?
+  "True when the module folder differs from the hash recorded at install. Rows without a hash never do."
+  [{:keys [repo]} rows module]
+  (let [recorded (some #(let [[name _ digest] (str/split % #"\|")]
+                          (when (= name module) digest))
+                       rows)]
+    (boolean (and recorded (not= recorded (content-hash (fs/file repo module)))))))
+
 (defn write-installed! [{:keys [repo state-file] :as env} module]
   (let [parent (fs/parent (fs/absolutize state-file))
         rows (read-state env)]
@@ -41,7 +50,7 @@
                   :let [name (row-module row)]
                   :when (and (not= module name) (fs/directory? (str repo "/" name)))]
             (.write out (str row "\n")))
-          (.write out (str module "|installed\n")))
+          (.write out (str module "|installed|" (content-hash (fs/file repo module)) "\n")))
         (fs/move tmp state-file {:replace-existing true :atomic-move true})
         (finally (fs/delete-if-exists tmp))))))
 
@@ -50,6 +59,17 @@
     (when-not (fs/exists? file)
       (fs/create-dirs state-dir)
       (spit file (str host "\n")))))
+
+(defn- content-hash
+  "SHA-256 over the relative path, size and bytes of every file in dir."
+  [dir]
+  (let [digest (MessageDigest/getInstance "SHA-256")]
+    (doseq [file (sort-by str (fs/glob dir "**" {:hidden true}))
+            :when (fs/regular-file? file)]
+      (let [content (fs/read-all-bytes file)]
+        (.update digest (.getBytes (str (fs/relativize dir file) "\u0000" (count content) "\u0000") "UTF-8"))
+        (.update digest content)))
+    (format "%064x" (BigInteger. 1 (.digest digest)))))
 
 (defn- migrations-file [{:keys [state-dir]}]
   (fs/file state-dir "migrations.txt"))

@@ -9,7 +9,7 @@
             [dot.resolve :as resolve]
             [dot.state :as state]))
 
-(declare put! env module! raw-module! native! resolved cli)
+(declare put! env module! raw-module! native! resolved cli without-hash)
 
 (deftest platform-plans
   (fs/with-temp-dir [root {}]
@@ -64,8 +64,8 @@
       (doseq [m ["kept" "tiny" "new"]] (module! e m {}))
       (put! file "kept|pending\n\nold|installed\ntiny|missing\ntiny|installed|extra\nkept|installed-custom")
       (state/write-installed! e "tiny")
-      (is (= ["kept|pending" "kept|installed-custom" "tiny|installed"] (state/read-state e)))
-      (is (= "kept|pending\nkept|installed-custom\ntiny|installed\n" (slurp file)))
+      (is (= ["kept|pending" "kept|installed-custom" "tiny|installed"] (map without-hash (state/read-state e))))
+      (is (= "kept|pending\nkept|installed-custom\ntiny|installed\n" (without-hash (slurp file))))
       (is (not (fs/exists? state-file)))
       (put! (resolve/host-file e) "tiny\nnew\n")
       (is (= {:exit 0 :err "" :out (str "module         | state\ntiny           | installed\n"
@@ -111,7 +111,7 @@
       (is (not (fs/exists? state-dir)))
       (is (zero? (:exit (cli e "--no-deps" "install" "tiny"))))
       (is (= "ran\n" (slurp marker)))
-      (is (= "tiny|installed\n" (slurp state-file))))))
+      (is (= "tiny|installed\n" (without-hash (slurp state-file)))))))
 
 (deftest zsh-migrations-respect-zdotdir-and-back-up-config
   (fs/with-temp-dir [root {}]
@@ -228,3 +228,6 @@
                  (let [exit (main/run-cli! args (constantly env))]
                    {:exit exit :out (str *out*)}))]
     (assoc result :err (str err))))
+
+(defn- without-hash [text]
+  (str/replace text #"\|[0-9a-f]{64}" ""))

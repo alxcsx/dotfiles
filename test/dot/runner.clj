@@ -117,6 +117,7 @@
 (def ^:private extra-globs
   {'dot.runner-test ["test/dot/runner.clj" "bb.edn"]
    'dot.mod.arch-server-test ["arch/server/**" "extra/backup/**" "hosts/**" "src/dot/**" "lib/**"]
+   'dot.readme-test ["README.md" "**/module.clj" "**/README.md"]
    'dot.dot-test ["dot" "src/dot/**" "lib/**" "hosts/**" "**/module.clj" "**/shell/**"]
    'dot.ensure-dir-test ["src/dot/link.clj" "src/dot/step.clj"]
    'dot.isolation-test ["src/dot/main.clj" "src/dot/step.clj" "src/dot/state.clj"]

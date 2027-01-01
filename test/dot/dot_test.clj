@@ -9,7 +9,7 @@
             [dot.os :as os]
             [dot.state :as state]))
 
-(declare repo make-env put! module! raw-module! plan expected-plan expect-failure os-fixture!)
+(declare repo make-env cli put! module! raw-module! plan expected-plan expect-failure os-fixture!)
 
 (deftest hard-and-order-only-dependencies
   (fs/with-temp-dir [root {}]
@@ -143,7 +143,86 @@
       (is (= ["ai/agents|installed" "core/unix|installed"] (state/read-state env)))
       (expected-plan env ["install" "arch/desktop"] "core/unix\nextra/kitty\narch/desktop\n")
       (state/write-installed! env "dev/base")
-      (is (= "ai/agents|installed\ncore/unix|installed\ndev/base|installed\n" (slurp (:state-file env)))))))
+      (is (re-matches #"ai/agents\|installed\ncore/unix\|installed\ndev/base\|installed\|[0-9a-f]{64}\n"
+                      (slurp (:state-file env)))))))
+
+(deftest help-and-no-arguments
+  (fs/with-temp-dir [root {}]
+    (let [env (make-env root {:host "testhost"})
+          usage (:out (cli env "--help"))]
+      (doseq [word ["install" "update" "status" "init" "help" "--help" "--verbose" "--dry-run" "--no-halt" "--plan" "--no-deps"]]
+        (is (re-find (re-pattern (str "(?m)^  (-\\w, )?" word "\\b")) usage) word))
+      (doseq [arg ["--help" "-h" "help"]]
+        (is (= {:exit 0 :out usage :err ""} (cli env arg)) arg))
+      (is (= {:exit 1 :out "" :err usage} (cli env))))))
+
+(deftest init-creates-the-host-list-once
+  (fs/with-temp-dir [root {}]
+    (let [tree (str (fs/path root "tree"))
+          env (make-env root {:repo-dir tree :host "NewHost.lan"})
+          file (fs/file tree "hosts" "newhost" "modules")]
+      (doseq [module ["dev/base" "core/zsh" "extra/one"]]
+        (module! tree module {}))
+      (testing "unknown modules are rejected"
+        (is (str/includes? (:err (cli env "init" "extra/one" "nope")) "Unknown module: nope"))
+        (is (not (fs/exists? file))))
+      (testing "dry run writes nothing"
+        (is (zero? (:exit (cli env "--dry-run" "init"))))
+        (is (not (fs/exists? (fs/path tree "hosts")))))
+      (testing "default modules"
+        (is (zero? (:exit (cli env "init"))))
+        (is (= "dev/base\ncore/zsh\n" (slurp file))))
+      (testing "an existing list is kept"
+        (let [{:keys [exit err]} (cli env "init" "extra/one")]
+          (is (pos? exit))
+          (is (str/includes? err "already exists")))
+        (is (= "dev/base\ncore/zsh\n" (slurp file))))
+      (testing "given modules"
+        (fs/delete file)
+        (is (zero? (:exit (cli env "init" "extra/one"))))
+        (is (= "extra/one\n" (slurp file)))))))
+
+(deftest status-reports-each-state
+  (fs/with-temp-dir [root {}]
+    (let [tree (str (fs/path root "tree"))
+          env (make-env root {:repo-dir tree :host "testhost"})
+          long-name "extra/a-very-long-module-name"
+          states (fn []
+                   (into {} (map #(vec (str/split % #"\s*\|\s*")))
+                         (rest (str/split-lines (:out (cli env "status"))))))]
+      (module! tree "app" {:needs ['lib]})
+      (doseq [module ["lib" "old" "absent" "legacy" long-name]]
+        (module! tree module {}))
+      (put! (fs/file tree "app" "conf" ".hidden") "one")
+      (put! (fs/file tree "hosts" "testhost" "modules") (str "app\nabsent\nlegacy\n" long-name "\n"))
+      (doseq [module ["app" "lib" "old" long-name]]
+        (state/write-installed! env module))
+      (spit (:state-file env) "legacy|installed\n" :append true)
+      (is (= {"app" "installed" "absent" "missing" "legacy" "installed" long-name "installed"
+              "lib" "dependency" "old" "extra"}
+             (states)))
+      (testing "columns line up under the longest name"
+        (is (apply = (map #(str/index-of % "|") (str/split-lines (:out (cli env "status")))))))
+      (testing "edited, added and removed files count as changes"
+        (put! (fs/file tree "app" "conf" ".hidden") "two")
+        (is (= "changed" ((states) "app")))
+        (put! (fs/file tree "app" "conf" ".hidden") "one")
+        (is (= "installed" ((states) "app")))
+        (put! (fs/file tree "app" "new") "")
+        (is (= "changed" ((states) "app")))
+        (fs/delete (fs/file tree "app" "new"))
+        (fs/delete (fs/file tree "app" "conf" ".hidden"))
+        (is (= "changed" ((states) "app")))))))
+
+(deftest install-records-the-hash-and-dry-run-does-not
+  (fs/with-temp-dir [root {}]
+    (let [tree (str (fs/path root "tree"))
+          env (make-env root {:repo-dir tree :host "testhost"})]
+      (module! tree "tool" {})
+      (is (zero? (:exit (cli env "--dry-run" "install" "tool"))))
+      (is (not (fs/exists? (:state-dir env))))
+      (is (zero? (:exit (cli env "install" "tool"))))
+      (is (re-matches #"tool\|installed\|[0-9a-f]{64}\n" (slurp (:state-file env)))))))
 
 (deftest old-dev-state-marks-only-dev-base
   (fs/with-temp-dir [root {}]

@@ -10,34 +10,51 @@
             [dot.step :as step]
             [dot.ui :as ui]))
 
-(declare fail parse-args modules-for show-status! install! cli-env)
+(declare fail parse-args init! modules-for dependencies show-status! install! cli-env)
+
+(def ^:private usage
+  ["Usage: ./dot --plan | ./dot [FLAGS] <command> [module...]"
+   "Commands:"
+   "  install [module...]  Install the given modules, or this host's list"
+   "  update               Install this host's list again"
+   "  status               Show the state of this host's modules"
+   "  init [module...]     Create this host's module list (default: dev/base core/zsh)"
+   "  help                 Show this help"
+   "Flags:"
+   "  -h, --help           Show this help"
+   "  -v, --verbose        Show more output"
+   "  --dry-run            Show what would run without writing anything"
+   "  --no-halt            Continue after a failure"
+   "  --plan               Print the modules in install order"
+   "  --no-deps            Skip hard dependencies"])
 
 (defn run-cli!
   "Dispatch CLI args using a delayed environment supplier. Returns a process exit code."
   [args environment]
   (try
-    (let [{:keys [action requested plan] :as opts} (parse-args args)
+    (let [{:keys [action requested plan help] :as opts} (parse-args args)
           action (or action (when plan "install"))]
       (cond
-        (nil? action)
-        (do (ui/line! "Usage: ./dot --plan | ./dot [FLAGS] <install [module...]|update|status>")
-            (ui/line! "Flags: -v/--verbose, --dry-run, --no-halt, --plan, --no-deps") 1)
+        help (do (run! println usage) 0)
+        (nil? action) (do (run! ui/line! usage) 1)
         (and (= action "update") (seq requested))
         (fail "update does not accept module names; use install instead.")
-        (and (= action "status") plan)
+        (and (#{"status" "init"} action) plan)
         (fail "--plan requires install or update.")
         :else
         (let [env (merge (environment) (assoc opts :action (if (= action "update") "install" action)))]
           (when-not (seq (:host env)) (fail "Cannot determine the host name; set DOT_HOST."))
-          (let [modules (modules-for env)
-                rows (state/read-state env)]
-            (if (= action "status")
-              (do (show-status! modules rows) 0)
-              (let [{:keys [modules] :as resolved}
-                    (resolve/plan env modules #(ui/line! "+ " %1 " (required by " %2 ")"))]
-                (if plan
-                  (do (run! println modules) 0)
-                  (exec/with-session env #(install! env resolved)))))))))
+          (if (= action "init")
+            (do (init! env) 0)
+            (let [modules (modules-for env)
+                  rows (state/read-state env)]
+              (if (= action "status")
+                (do (show-status! env modules rows) 0)
+                (let [{:keys [modules] :as resolved}
+                      (resolve/plan env modules #(ui/line! "+ " %1 " (required by " %2 ")"))]
+                  (if plan
+                    (do (run! println modules) 0)
+                    (exec/with-session env #(install! env resolved))))))))))
     (catch Exception e
       (ui/line! "[!] " (ex-message e))
       1)))
@@ -56,7 +73,8 @@
               "--no-halt" (assoc opts :halt? false)
               "--plan" (assoc opts :plan true)
               "--no-deps" (assoc opts :no-deps true)
-              ("install" "update" "status") (assoc opts :action arg)
+              ("-h" "--help" "help") (assoc opts :help true)
+              ("install" "update" "status" "init") (assoc opts :action arg)
               (if (str/starts-with? arg "-")
                 (fail (str "Unknown global flag: " arg))
                 (update opts :requested conj arg))))
@@ -71,13 +89,41 @@
             (do (ui/line! "[WARNING] " message) [])
             (fail message))))))
 
-(defn- show-status! [modules rows]
-  (let [selected (set modules)]
-    (println (format "%-14s | %s" "module" "state"))
+(defn- init! [{:keys [requested dry-run] :as env}]
+  (let [file (resolve/host-file env)
+        modules (if (seq requested) (distinct requested) ["dev/base" "core/zsh"])]
+    (when (fs/exists? file)
+      (fail (str file " already exists; not overwriting it.")))
+    ;; Rejects unknown modules, and ones this OS cannot install.
+    (resolve/plan (assoc env :no-deps true) modules)
+    (when-not dry-run
+      (fs/create-dirs (fs/parent file))
+      (spit file (str (str/join "\n" modules) "\n")))
+    (ui/line! (if dry-run "Would create " "Created ") file ": " (str/join " " modules))))
+
+(defn- dependencies
+  "The modules the host list installs, including those pulled in through :needs."
+  [env modules]
+  (try
+    (set (:modules (resolve/plan env modules)))
+    (catch Exception e
+      (ui/line! "[WARNING] Cannot resolve dependencies: " (ex-message e))
+      #{})))
+
+(defn- show-status! [env modules rows]
+  (let [selected (set modules)
+        needed (dependencies env modules)
+        others (remove selected (map state/row-module rows))
+        width (apply max 14 (map count (concat modules others)))
+        line (str "%-" width "s | %s")]
+    (println (format line "module" "state"))
     (doseq [module modules]
-      (println (format "%-14s | %s" module (if (state/installed? rows module) "installed" "missing"))))
-    (doseq [row rows :let [module (state/row-module row)] :when (not (selected module))]
-      (println (format "%-14s | extra" module)))))
+      (println (format line module (cond
+                                     (not (state/installed? rows module)) "missing"
+                                     (state/changed? env rows module) "changed"
+                                     :else "installed"))))
+    (doseq [module others]
+      (println (format line module (if (needed module) "dependency" "extra"))))))
 
 (defn- install-module! [{:keys [module halt? dry-run] :as ctx} {:keys [requires install]}]
   (ui/module! ctx module)

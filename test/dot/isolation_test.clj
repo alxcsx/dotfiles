@@ -1,10 +1,11 @@
 (ns dot.isolation-test
   (:require [babashka.fs :as fs]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dot.main :as main]
             [dot.os :as os]))
 
-(declare test-env run-dot! module-tree!)
+(declare test-env run-dot! module-tree! without-hash)
 
 (deftest state-recorded-only-for-successful-modules
   (fs/with-temp-dir [root {}]
@@ -15,7 +16,7 @@
               state-file (:state-file env)]
           (is (pos? exit))
           (is (fs/regular-file? state-file))
-          (is (= "a|installed\n" (slurp state-file)))))
+          (is (= "a|installed\n" (without-hash (slurp state-file))))))
       (testing "a step failure under --no-halt does not record the module"
         (fs/delete-tree (fs/path root "state"))
         (let [env (test-env root tree)
@@ -23,7 +24,7 @@
               state-file (:state-file env)]
           (is (pos? exit))
           (is (re-find #"Failed modules:.*stepfail" err))
-          (is (= "a|installed\n" (slurp state-file)))))
+          (is (= "a|installed\n" (without-hash (slurp state-file))))))
       (testing "state.txt is not written when the only module fails"
         (fs/delete-tree (fs/path root "state"))
         (let [env (test-env root tree)
@@ -82,3 +83,6 @@
                "  (step \"Nested failure\" false)\n"
                "  (step \"Nested write\" (spit (str (here \"after\")) \"ran\")))))"))
     tree))
+
+(defn- without-hash [text]
+  (str/replace text #"\|[0-9a-f]{64}" ""))
