@@ -5,4 +5,5 @@ dev/emacs
 arch/desktop
 extra/syncthing
 ai/agents
+extra/herdr
 ai/local

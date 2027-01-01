@@ -16,7 +16,7 @@
   (fs/with-temp-dir [root {}]
     (doseq [[host module deps expected]
             [["janga" "arch/desktop" [{:to "core/unix" :kind :hard} {:to "extra/kitty" :kind :hard}]
-              ["core/zsh" "dev/runtimes" "extra/kitty" "dev/emacs" "core/unix" "arch/desktop" "extra/syncthing" "ai/agents" "ai/local"]]
+              ["core/zsh" "dev/runtimes" "extra/kitty" "dev/emacs" "core/unix" "arch/desktop" "extra/syncthing" "ai/agents" "extra/herdr" "ai/local"]]
              ["derby" "arch/server" [{:to "core/unix" :kind :hard} {:to "core/zsh" :kind :order-only}]
               ["core/zsh" "dev/runtimes" "extra/syncthing" "ai/agents" "ai/local" "core/unix" "arch/server"]]]]
       (testing host

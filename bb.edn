@@ -17,10 +17,12 @@
                              :let [dir (fs/parent manifest)
                                    tests (sort (fs/glob dir "**.test.ts"))]
                              :when (seq tests)]
-                       (let [flags (case (str dir)
+                       (let [agent-flags ["--allow-env" "--allow-read" (str "--allow-write=" (or (System/getenv "TMPDIR") "/tmp"))
+                                          "--allow-run" "--allow-sys=homedir"]
+                             flags (case (str dir)
                                      "ai/local" ["--allow-net=127.0.0.1" "--allow-run=deno"]
-                                     "ai/agents" ["--allow-env" "--allow-read" (str "--allow-write=" (or (System/getenv "TMPDIR") "/tmp")) "--allow-run" "--allow-sys=homedir"
-                                           "--import-map=test/import_map.json"]
+                                     "ai/agents" agent-flags
+                                     "extra/herdr" (conj agent-flags "--import-map=test/import_map.json")
                                      nil)]
                          (apply shell {:dir (str dir)} (str (fs/absolutize deno)) "test" "--no-prompt"
                                 (concat flags (map (fn [test] (str (fs/relativize dir test))) tests))))))}

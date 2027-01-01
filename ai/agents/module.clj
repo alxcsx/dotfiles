@@ -11,9 +11,9 @@
              [dot.pkg :as pkg]]})
 
 (declare install-claude-plugins! omp-logged-in? agy-logged-in? omp-has-account?
-         tty? herdr-app-files bin-scripts
+         tty? bin-scripts
          omp-installed? update-omp! opencode-installed? update-opencode!
-         herdr-installed? hc-installed? agy-installed?)
+         hc-installed? agy-installed?)
 
 (requires
   (packages "arch:aur:claude-code" "macos:cask:claude-code"
@@ -33,8 +33,6 @@
         omp-bin-dir (str (data "omp" "bin"))
         claude-home (or (not-empty (os/env (ctx) "CLAUDE_CONFIG_DIR"))
                         (str (config "claude")))
-        herdr-app-dir (or (not-empty (os/env (ctx) "HERDR_APP_HOME"))
-                          (str (config "herdr-app")))
         opencode-home (config "opencode")
         disabled (set (json/parse-string (slurp (str (here "config" "disabled.json")))))
         agents-md (here "config" "AGENTS.md")
@@ -74,29 +72,12 @@
        (sh "ln" "-s" opencode-src opencode-dest))
      (pkg/install-or-update
       (ctx)
-      {:label "herdr TUI"
-       :installed? herdr-installed?
-       :update-cmd ["herdr" "update"]
-       :remote-script? true
-       :install-cmd ["https://herdr.dev/install.sh"]
-       :extra-env {"HERDR_INSTALL_DIR" (str (bin))}})
-     (pkg/install-or-update
-      (ctx)
       {:label "herdr-core (hc)"
        :installed? hc-installed?
        :update-cmd ["hc" "update"]
        :remote-script? true
        :install-cmd ["https://releases.herdr.dev/core/install.sh"]
        :extra-env {"HC_INSTALL_DIR" (str (bin))}})
-     (pkg/install-or-update
-      (ctx)
-      {:label "Herdr app (GUI)"
-       :remote-script? true
-       :install-cmd ["https://releases.herdr.dev/app/install.sh"]})
-     ;; --- wiring: Herdr app ---
-     (apply link/link-files (here "herdr-app") herdr-app-dir herdr-app-files)
-     (merge-json-step "Merge Herdr app settings"
-                      "herdr-app/settings.json" (fs/path herdr-app-dir "settings.json"))
      ;; --- wiring: omp ---
      (link/link-files (here) omp-home
                       "mcp.json"
@@ -125,26 +106,13 @@
      (link "claude/agents/reviewer.md" :to (fs/path claude-home "config" "reviewer.md"))
      (step "Install Claude Code plugins"
        (install-claude-plugins! (here "claude" "settings.json")))
-     ;; --- wiring: Herdr integrations for omp, agy and Claude Code ---
-     (step "Install Herdr omp integration"
-       :unless (fs/regular-file? (fs/path omp-home "extensions" "herdr-omp-agent-state.ts"))
-       (sh "env" "-u" "PI_CODING_AGENT_DIR" "herdr" "integration" "install" "omp"))
-     (step "Install Herdr antigravity-cli integration"
-       :unless (fs/regular-file? (home ".gemini" "config" "hooks" "herdr-agent-state.sh"))
-       (sh "herdr" "integration" "install" "antigravity-cli"))
-     (step "Install Herdr Claude Code integration"
-       :unless (fs/regular-file? (fs/path claude-home "hooks" "herdr-agent-state.sh"))
-       (sh "env" (str "CLAUDE_CONFIG_DIR=" claude-home) "herdr" "integration" "install" "claude"))
-     ;; --- wiring: OpenCode, with its Herdr integration ---
+     ;; --- wiring: OpenCode ---
      (mkdir (fs/path opencode-home "plugins"))
      (link agents-md :to (fs/path opencode-home "AGENTS.md")
            :desc "Link agent rules for OpenCode")
      (link "opencode/plugins/agent-gate.ts"
            :to (fs/path opencode-home "plugins" "agent-gate.ts")
            :desc "Link agent-gate plugin for OpenCode")
-     (step "Install Herdr OpenCode integration"
-       :unless (fs/regular-file? (fs/path opencode-home "plugins" "herdr-agent-state.js"))
-       (sh "herdr" "integration" "install" "opencode"))
      ;; --- wiring: shared scripts and kits ---
      (apply link/link-files (here "bin") (bin) bin-scripts)
      (step "Sync agent kits"
@@ -205,16 +173,6 @@
         (boolean (some #(= provider (get % "provider")) (get data "reports"))))
       (catch Exception _ false))))
 
-(def ^:private herdr-app-files
-  [;; Whole folders: Herdr rejects a link.js or an imported module that is
-   ;; itself a link out of its folder.
-   "mods/agent-panels"
-   "mods/open-in-emacs"
-   "mods/sharp-side"
-   "mods/sharp-pane"
-   "themes/gruber-darker.json"
-   "layouts/agents.json"])
-
 (def ^:private bin-scripts
   ["omp" "omp-ui" "ask" "agent-gate" "agent-kit" "agent-context" "agent-ext"
    "agent-board" "agent-quota" "agent-analytics" "privileged-request"
@@ -240,9 +198,6 @@
     (exec/run-command! ctx (cond-> [bin-path "upgrade"]
                              (str/starts-with? (str (out bin-path "--version")) "1.") (conj "--major"))
                        {})))
-
-(defn- herdr-installed? [_]
-  (which "herdr"))
 
 (defn- hc-installed? [_]
   (which "hc"))

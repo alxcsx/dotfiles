@@ -40,6 +40,25 @@
             (is (str/includes? err text) (str "missing " text)))
           (is (not (fs/exists? (fs/path root "state")))))))))
 
+(deftest herdr-app-installer-runs-only-when-the-app-is-missing
+  (fs/with-temp-dir [root {}]
+    (let [env (make-env root {:host "janga"})
+          dir (str (fs/path repo "extra/herdr"))
+          ctx (assoc env :module "extra/herdr" :module-dir dir)
+          app (first (filter #(= "Install or update Herdr app (GUI)" (:desc %))
+                             ((:install (module/load-module dir)) ctx)))]
+      (with-redefs [fs/which (fn [cmd] (when (= cmd "herdr-app") "/usr/bin/herdr-app"))]
+        (is ((:skip-if app) ctx)))
+      (with-redefs [fs/which (constantly nil)
+                    fs/directory? (constantly false)]
+        (is (not ((:skip-if app) ctx)))))))
+
+(deftest herdr-needs-agents
+  (fs/with-temp-dir [root {}]
+    (let [{:keys [exit out err]} (cli (make-env root {:host "janga"}) "--plan" "install" "extra/herdr")]
+      (is (zero? exit) err)
+      (is (str/ends-with? out "ai/agents\nextra/herdr\n")))))
+
 (deftest deep-merge-patch-semantics
   (testing "recursive map merge and vector/scalar replacement"
     (is (= {"a" {"x" 1 "y" 2 "z" 3} "v" [3 4] "s" "new"}
