@@ -44,3 +44,37 @@ jobs:
             export PATH="$HOME/.local/share/mise/shims:$PATH"
             for wait in 10 20 40; do bb -e nil && break; sleep $wait; done
             bb "$TASK"'
+
+  # Really installs on a fresh Arch, twice. No bb beforehand, so ./dot has to fetch it.
+  install:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 30
+    steps:
+      - name: Install what a fresh machine already has
+        run: pacman -Syu --noconfirm --needed git sudo
+      - uses: actions/checkout@v4
+      - name: Install twice as a normal user
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # mise reads GitHub releases
+        run: |
+          useradd --create-home --shell /bin/bash ci
+          echo 'ci ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ci
+          chown -R ci: . /home/ci
+          runuser -u ci -- env HOME=/home/ci USER=ci SHELL=/bin/bash DOT_HOST=ci bash -euc '
+            git config --global user.name CI
+            git config --global user.email ci@example.invalid
+            ./dot install dev/base core/zsh
+            cp ~/.local/state/dotfiles/state.txt /tmp/first-state
+            # The second run sees what a new login would: zsh as the shell.
+            SHELL=/usr/bin/zsh ./dot install dev/base core/zsh
+            diff /tmp/first-state ~/.local/state/dotfiles/state.txt
+            getent passwd ci | grep "/zsh$"'
+
+  macos-dry-run:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preview the varzea install
+        run: DOT_HOST=varzea ./dot --dry-run install
