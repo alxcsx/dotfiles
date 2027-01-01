@@ -32,7 +32,7 @@ Use `step` for a custom action. Put steps that run before `install` in `requires
 
 All keys are optional.
 
-- `:needs [dev/runtimes]` adds the module if it is not installed and runs it first.
+- `:needs [dev/base]` adds the module if it is not installed and runs it first.
 - `:after [core/zsh]` puts `core/zsh` first if it is already selected. Both `:needs` and
   `:after` order selected modules, even under `--no-deps`.
 - `:os #{:linux :macos}` limits the module to the named operating systems or
@@ -60,6 +60,37 @@ All keys are optional.
 - `--no-halt` continues past failed steps and modules. If a module fails, the
   command exits nonzero and does not record it as newly installed. Dry-run never
   writes state.
+
+## Migrations
+
+A migration is a one-off change to a host, such as removing what a dropped feature
+left behind. Put it in `<module>/migrations/<yyyy-mm-dd>-<name>.clj`:
+
+```clojure
+(dot.module/defmigration dev.emacs.migrations.drop-notes-sync
+  {:require [[dot.link :as link]]})
+
+(migration
+  (link/remove-stale-links (str (bin "notes-sync"))))
+```
+
+The installer runs the ones this host has not recorded, oldest name first, before
+the module's `:packages` and steps. The body takes the same steps as `install`.
+
+- A migration is recorded in `migrations.txt` in the state directory as
+  `<host>|<module>/<file>`, and only when all its steps succeed. A failed one runs
+  again next time, and with it every later one.
+- `--plan` never loads them. `--dry-run` previews them and records nothing.
+- A new host runs them too, so make each safe when there is nothing to do.
+- Do not edit a file that hosts have already recorded; add a new one.
+- The installer's own cleanups (`global-migrations` in `src/dot/migrate.clj`) follow
+  the same rules, recorded as `<host>|dot/<name>`.
+
+## JSON settings
+
+`(merge-json-step desc "claude/settings.json" dest)` deep-merges the module's JSON
+file, and then the host's copy under `<module>/hosts/<host>/`, into `dest`. A `null`
+value removes the key.
 
 ## Shell snippets
 

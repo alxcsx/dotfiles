@@ -13,8 +13,9 @@ Base setup and optional server submodules for Linux hosts (`./dot install arch/s
 During interactive installation, the installer prompts `[y/N]` for each optional submodule below:
 
 - [network/](network/README.md) — Cloudflare dynamic DNS and public port probe
-- [backup/](backup/README.md) — Restic off-site backups, read-only btrfs `@home` snapshots, and weekly hygiene scan
 - [healthguard/](healthguard/README.md) — Restarts labelled containers whose healthcheck is red
+
+Backups and snapshots are a separate module, [extra/backup](../../extra/backup/README.md).
 
 Separate `agent` account for all agents, as root: `bin/server-users plan|apply|check|undo <owner>`.
 

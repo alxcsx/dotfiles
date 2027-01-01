@@ -10,7 +10,10 @@ skip these installs.
 A module is any folder with a `module.clj`, named by its path from the repo root
 (`core/unix`). The folders above it (`core/`, `ai/`) only group modules.
 
-- `dev/runtimes/` - Core development tools (`mise`, `uv`, XDG environment variables)
+- `dev/base/` - What every host gets: Git, Podman, search tools, Python, Node, Deno, Babashka, Lua, Clojure and shell tooling, XDG environment variables
+- `dev/backend/` - Erlang, Elixir, Java and Rust
+- `dev/gamedev/` - .NET, C# and F# language servers, OmniSharp and gdtoolkit
+- `dev/devops/` - kubectl, Tilt, minikube, Kustomize and just
 - `core/zsh/` - Zsh configuration and aliases
 - `extra/syncthing/` - Syncthing folder sync between machines
 - `extra/kitty/` - Kitty terminal configuration
@@ -19,6 +22,8 @@ A module is any folder with a `module.clj`, named by its path from the repo root
 - `arch/desktop/` - Arch Linux desktop environment (Hyprland, Noctalia)
 - `arch/server/` - Arch Linux server helpers, including the tty1 `maint_console` (see [its README](arch/server/maint_console/README.md))
 - `ai/agents/` - Tools for running and coordinating agents (`ask`, `agent-gate`, `agent-quota`, `omp`, `claude`, `agy`)
+- `extra/herdr/` - Herdr terminal UI, desktop app with its mods, and its agent integrations
+- `extra/backup/` - Restic off-site backup, btrfs snapshots and a hygiene scan (see [its README](extra/backup/README.md))
 - `ai/local/` - Local `llama.cpp` router (`llamacpp-daemon.service`), presets for hosts and hardware, and a GGUF model downloader (`local-ai-pull`)
 - `macos/desktop/` - macOS-specific setup
 - `macos/emacs-client/` - Emacs Client app and LaunchAgent, added by `macos/desktop`
@@ -42,7 +47,7 @@ host under `<module>/hosts/<host>/`.
 Install one or more modules:
 
 ```sh
-./dot install dev/runtimes core/zsh ai/agents ai/local
+./dot install dev/base core/zsh ai/agents ai/local
 ```
 
 Print the current host's module order, preview install steps, or check which

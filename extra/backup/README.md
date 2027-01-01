@@ -1,6 +1,6 @@
-# Backup Submodule
+# Backup
 
-Optional backup, local snapshot, and hygiene-scan tools for Linux servers.
+Backup, local snapshot, and hygiene-scan tools for Linux servers.
 
 ## Contents
 
@@ -17,11 +17,12 @@ Optional backup, local snapshot, and hygiene-scan tools for Linux servers.
 
 ## Usage
 
-`./dot install arch/server` links the selected scripts into `~/.local/bin/` and the Restic units into `~/.config/systemd/user/`.
+`./dot install extra/backup` links the scripts into `~/.local/bin/` and the Restic units into `~/.config/systemd/user/`.
 After configuring Restic, run `backup.sh` manually or enable the daily timer with
 `systemctl --user enable --now backup.timer`. Use `maintenance-scan.sh` for the weekly check.
 
-The btrfs timer requires root to mount the top-level subvolume. Verify the device in
-`btrfs-snapshot.sh`, then install it as `/usr/local/bin/btrfs-snapshot` and install
+The btrfs timer requires root to mount the top-level subvolume. The script snapshots
+the device `/home` is mounted from; to use another, put `BTRFS_SNAPSHOT_DEV=/dev/...`
+in `/etc/btrfs-snapshot.conf`. Install `btrfs-snapshot.sh` as `/usr/local/bin/btrfs-snapshot` and install
 `btrfs-snapshot.{service,timer}` in `/etc/systemd/system/`. Reload systemd and enable
 `btrfs-snapshot.timer` as a system timer.
