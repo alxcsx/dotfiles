@@ -13,7 +13,7 @@
              [dot.ui :as ui]
              [ai.local.local-ai-pull :as pull]]})
 
-(declare detect-local-ai-profile configure-preset! pull-models! enable-daemon-step enable-gpu-mode-step)
+(declare detect-local-ai-profile configure-preset! pull-models! enable-unit-step)
 
 (requires
   (uv "huggingface-hub"))
@@ -45,7 +45,9 @@
      (step "Download local AI models"
        :interactive true
        (pull-models! (ctx) @profile models-dir))
-     (on :linux [(enable-daemon-step) (enable-gpu-mode-step)])]))
+     (on :linux
+       [(enable-unit-step "llamacpp-daemon.service" "Enable and start llamacpp-daemon.service now?")
+        (enable-unit-step "gpu-mode.service" nil)])]))
 
 (defn- detect-local-ai-profile []
   (let [text (out "nvidia-smi" "--query-gpu=memory.total" "--format=csv,noheader,nounits")
@@ -108,20 +110,13 @@
               (bin "local-ai-pull") args))
         (ui/line! "To download models later: local-ai-pull " label)))))
 
-(defn- enable-daemon-step []
-  (let [{:keys [desc skip-if run-if cmd]}
-        (systemd/systemd-enable (ctx) {:user? true} "llamacpp-daemon.service")]
+(defn- enable-unit-step
+  "Enable and start a user unit, asking first when there is a question."
+  [unit question]
+  (let [{:keys [desc skip-if run-if cmd]} (systemd/systemd-enable (ctx) {:user? true} unit)]
     (step desc
       :when (run-if (ctx))
       :unless (skip-if (ctx))
-      :interactive true
-      (when (ui/ask-yn (ctx) "Enable and start llamacpp-daemon.service now?" :n)
+      :interactive (some? question)
+      (when (or (not question) (ui/ask-yn (ctx) question :n))
         (sh {:out :inherit} cmd)))))
-
-(defn- enable-gpu-mode-step []
-  (let [{:keys [desc skip-if run-if cmd]}
-        (systemd/systemd-enable (ctx) {:user? true} "gpu-mode.service")]
-    (step desc
-      :when (run-if (ctx))
-      :unless (skip-if (ctx))
-      (sh {:out :inherit} cmd))))
