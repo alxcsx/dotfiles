@@ -8,10 +8,9 @@
              [dot.exec :as exec]
              [dot.link :as link]
              [dot.os :as os]
-             [dot.pkg :as pkg]
-             [dot.system :as system]]})
+             [dot.pkg :as pkg]]})
 
-(declare merge-json-step install-claude-plugins! omp-logged-in? agy-logged-in? omp-has-account?
+(declare merge-json-step deep-merge-patch install-claude-plugins! omp-logged-in? agy-logged-in? omp-has-account?
          tty? herdr-app-files bin-scripts
          omp-installed? update-omp! opencode-installed? update-opencode!
          herdr-installed? hc-installed? agy-installed?)
@@ -186,47 +185,9 @@
        :when (and (tty?) (not (disabled "github-copilot")) (not (omp-has-account? "github-copilot")))
        (sh "omp" "login" "github-copilot"))]))
 
-(defn- read-json-map [path]
-  (if (and path (fs/regular-file? path))
-    (let [parsed (json/parse-string (slurp (str path)))]
-      (if (map? parsed) parsed {}))
-    {}))
+(def deep-merge-patch dot.module/deep-merge-patch)
 
-(defn deep-merge-patch
-  "RFC 7396 JSON Merge Patch: recursively merge maps, replacing non-maps and vectors,
-   and removing keys whose patch value is nil."
-  [target patch]
-  (if (map? patch)
-    (reduce-kv (fn [m k v]
-                 (if (nil? v)
-                   (dissoc m k)
-                   (assoc m k (if (map? v)
-                                (deep-merge-patch (let [cur (get m k)] (if (map? cur) cur {})) v)
-                                v))))
-               (if (map? target) target {})
-               patch)
-    patch))
-
-(defn merged-json-state
-  "Compute {:before map :after map} for merging module rel-path (and optional host overlay) into dest."
-  [{:keys [module-dir] :as ctx} rel-path dest]
-  (let [before (read-json-map dest)
-        base (read-json-map (fs/path module-dir rel-path))
-        overlay-path (system/host-file ctx module-dir rel-path)
-        after (cond-> (deep-merge-patch before base)
-                overlay-path (deep-merge-patch (read-json-map overlay-path)))]
-    {:before before :after after}))
-
-(defn merge-json-step
-  "Return a step that deep-merges rel-path (and optional host overlay) into dest."
-  [desc rel-path dest]
-  (step desc
-    :unless (let [{:keys [before after]} (merged-json-state (ctx) rel-path dest)]
-              (= before after))
-    (let [{:keys [before after]} (merged-json-state (ctx) rel-path dest)]
-      (when (not= before after)
-        (fs/create-dirs (fs/parent dest))
-        (spit (str dest) (str (json/generate-string after {:pretty true}) "\n"))))))
+(def merge-json-step dot.module/merge-json-step)
 
 (defn- install-claude-plugins!
   "Install the plugins settings enable, and update those already there. A new account lacks the marketplace."
@@ -236,7 +197,7 @@
       (sh "claude" "plugin" "marketplace" "add" "anthropics/claude-plugins-official"))
     (sh {:err :discard} "claude" "plugin" "marketplace" "update")
     (let [installed (or (out "claude" "plugin" "list") "")
-          plugins (get (read-json-map settings-path) "enabledPlugins")]
+          plugins (get (dot.module/read-json-map settings-path) "enabledPlugins")]
       (reduce (fn [_ [plugin enabled?]]
                 (cond
                   (str/includes? installed plugin)

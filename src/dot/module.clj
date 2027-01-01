@@ -13,6 +13,7 @@
    Steps may be nested in vectors and may be nil; a shell/ folder is linked automatically.
    Sections below: header, loading, steps, verbs. Running the steps stays in dot.step."
   (:require [babashka.fs :as fs]
+            [cheshire.core :as json]
             [clojure.string :as str]
             [dot.exec :as exec]
             [dot.link :as link]
@@ -226,3 +227,49 @@
   "Run steps from inside another step, stopping at the first failure; returns the exit status."
   [& steps]
   (:exit (step/run-steps! :run (assoc *ctx* :halt? true) (flat steps))))
+
+;; --- JSON settings ---
+
+(defn read-json-map
+  "The JSON object in the file, or {} when there is none."
+  [path]
+  (if (and path (fs/regular-file? path))
+    (let [parsed (json/parse-string (slurp (str path)))]
+      (if (map? parsed) parsed {}))
+    {}))
+
+(defn deep-merge-patch
+  "RFC 7396 JSON Merge Patch: recursively merge maps, replacing non-maps and vectors,
+   and removing keys whose patch value is nil."
+  [target patch]
+  (if (map? patch)
+    (reduce-kv (fn [m k v]
+                 (if (nil? v)
+                   (dissoc m k)
+                   (assoc m k (if (map? v)
+                                (deep-merge-patch (let [cur (get m k)] (if (map? cur) cur {})) v)
+                                v))))
+               (if (map? target) target {})
+               patch)
+    patch))
+
+(defn merged-json-state
+  "Compute {:before map :after map} for merging module rel-path (and optional host overlay) into dest."
+  [{:keys [module-dir] :as ctx} rel-path dest]
+  (let [before (read-json-map dest)
+        base (read-json-map (fs/path module-dir rel-path))
+        overlay-path (system/host-file ctx module-dir rel-path)
+        after (cond-> (deep-merge-patch before base)
+                overlay-path (deep-merge-patch (read-json-map overlay-path)))]
+    {:before before :after after}))
+
+(defn merge-json-step
+  "Return a step that deep-merges rel-path (and optional host overlay) into dest."
+  [desc rel-path dest]
+  (step desc
+    :unless (let [{:keys [before after]} (merged-json-state (ctx) rel-path dest)]
+              (= before after))
+    (let [{:keys [before after]} (merged-json-state (ctx) rel-path dest)]
+      (when (not= before after)
+        (fs/create-dirs (fs/parent dest))
+        (spit (str dest) (str (json/generate-string after {:pretty true}) "\n"))))))
