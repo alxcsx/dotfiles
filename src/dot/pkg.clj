@@ -14,6 +14,11 @@
   (or (some #(when (fs/executable? %) %) ["/opt/homebrew/bin/brew" "/usr/local/bin/brew"])
       (some-> (exec/which "brew") str)))
 
+(defn brew
+  "The brew to run: the one found, else whatever PATH gives."
+  []
+  (or (brew-executable) "brew"))
+
 (defn pkg-installed? [ctx pkg]
   (let [[kind name] (package-kind pkg)]
     (case (manager ctx)
@@ -42,12 +47,6 @@
                             (if (zero? exit) exit (reduced exit))))
                         0 (install-commands distro missing))))}]
       [])))
-
-(defn require-custom [ctx {:keys [cmd-check desc os]} & cmd]
-  (if (and (seq cmd) (or (not (seq os)) (os/is-os ctx os)))
-    [(cond-> {:desc (or desc (str "Install " (or cmd-check "custom package"))) :cmd (vec cmd)}
-       (seq cmd-check) (assoc :skip-if (fn [_] (boolean (exec/which cmd-check)))))]
-    []))
 
 (defn install-or-update
   "Build an installer step. When installed? succeeds, update-fn receives the run context
@@ -135,7 +134,7 @@
           (case distro
             "arch" [(command ["sudo" "pacman" "-S" "--needed" "--noconfirm"] nil)
                     (command ["yay" "-S" "--needed" "--noconfirm"] "aur")]
-            "macos" (let [brew (or (brew-executable) "brew")]
+            "macos" (let [brew (brew)]
                       ;; Casks first: formulae such as sshfs-mac require the macfuse cask.
                       [(command [brew "install" "--cask"] "cask") (command [brew "install"] nil)])
             ("ubuntu" "debian") [(command ["sudo" "apt-get" "install" "-y"] nil)]

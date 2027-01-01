@@ -19,22 +19,6 @@
   (with-redefs [fs/executable? (constantly false) fs/which (constantly nil)]
     (is (nil? (compat/brew-prefix)))))
 
-(deftest path-includes-existing-gnu-bins-without-duplicates
-  (let [root (fs/create-temp-dir)]
-    (try
-      (let [bin (fs/create-dirs (fs/path root "bin"))
-            core (fs/create-dirs (fs/path root "opt" "coreutils" "libexec" "gnubin"))
-            grep (fs/create-dirs (fs/path root "opt" "grep" "libexec" "gnubin"))
-            path (str bin ":/usr/bin:")
-            ctx {:os "darwin" :env {"PATH" path}}]
-        (with-redefs [compat/brew-prefix (constantly (str root))]
-          (is (= (str grep ":" core ":" path) (compat/compat-env ctx))))
-        (with-redefs [compat/brew-prefix (constantly nil)]
-          (is (= path (compat/compat-env ctx))))
-        (with-redefs [compat/brew-prefix (fn [] (throw (ex-info "Unexpected brew probe" {})))]
-          (is (= path (compat/compat-env (assoc ctx :os "linux"))))))
-      (finally (fs/delete-tree root)))))
-
 (deftest brew-is-available-to-later-steps-without-path-mutation
   (let [ctx {:repo "." :os "darwin" :distro "macos"}
         installed (atom false)

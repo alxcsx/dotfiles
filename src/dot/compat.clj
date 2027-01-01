@@ -1,6 +1,5 @@
 (ns dot.compat
-  (:require [babashka.fs :as fs]
-            [babashka.process :as proc]
+  (:require [babashka.process :as proc]
             [clojure.string :as str]
             [dot.exec :as exec]
             [dot.os :as os]
@@ -16,16 +15,6 @@
       "/usr/local/bin/brew" "/usr/local"
       (let [{:keys [exit out]} @(proc/process {:cmd [brew "--prefix"] :out :string :err :discard})]
         (when (zero? exit) (not-empty (str/trim out)))))))
-
-(defn compat-env [ctx]
-  (let [path (or (get-in proc/*defaults* [:env "PATH"]) (os/env ctx "PATH") "")]
-    (if-let [prefix (when (os/is-os ctx "darwin") (brew-prefix))]
-      (let [original (if (seq path) (str/split path #":" -1) [])
-            candidates (cons (str prefix "/bin") (map #(str prefix "/opt/" % "/libexec/gnubin") gnu-packages))
-            present (into #{} original)
-            added (remove present (filter fs/directory? candidates))]
-        (str/join ":" (concat (reverse added) original)))
-      path)))
 
 (defn compat-ensure-deps [ctx]
   (if (os/is-os ctx "darwin")

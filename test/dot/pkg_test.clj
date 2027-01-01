@@ -20,9 +20,7 @@
         (is (= 0 ((:fn step) ctx)))
         (is (= [["dpkg" "-l" "fd-find"] ["dpkg" "-l" "libwxgtk3.0-gtk3-dev"]
                 ["sudo" "-n" "apt-get" "install" "-y" "libwxgtk3.0-gtk3-dev"]] @calls)))
-      (is (= [] (pkg/require-pkgs ctx "arch:pkg" "cask:app")))
-      (is (= [] (pkg/require-custom ctx {:os "macos"} "installer")))
-      (is ((:skip-if (first (pkg/require-custom ctx {:cmd-check "checker" :os "linux"} "installer"))) ctx)))))
+      (is (= [] (pkg/require-pkgs ctx "arch:pkg" "cask:app"))))))
 
 (deftest package-manager-dispatch
   (let [calls (atom [])]

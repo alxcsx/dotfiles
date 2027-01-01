@@ -53,6 +53,20 @@
                  "Symlink Elixir runner path for elixir-ls"]]
       (is (= chain (filterv (set chain) descs))))))
 
+(deftest gitconfig-move-never-overwrites
+  (fs/with-temp-dir [root {}]
+    (let [ctx (make-ctx root "dev/runtimes")
+          home (:home (:dirs ctx))
+          old (fs/file home ".gitconfig")
+          target (fs/file home ".config" "git" "config")
+          steps [(first (filter #(str/starts-with? (:desc %) "Move Existing Git Config") ((:install dev-manifest) ctx)))]]
+      (spit old "old")
+      (is (zero? (:exit (run-local! ctx steps))))
+      (is (= "old" (slurp target)))
+      (spit old "newer")
+      (is (zero? (:exit (run-local! ctx steps))))
+      (is (= ["newer" "old"] [(slurp old) (slurp target)])))))
+
 (deftest dry-runs-stay-read-only
   (fs/with-temp-dir [root {}]
     (let [unexpected (fn [& _] (throw (ex-info "Prompted outside runtime" {})))]

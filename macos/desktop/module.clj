@@ -7,7 +7,7 @@
              [dot.compat :as compat]
              [dot.pkg :as pkg]]})
 
-(declare defaults-steps brew borders-started?)
+(declare defaults-steps borders-started?)
 
 (requires
   (step "Install Xcode Command Line Tools"
@@ -61,7 +61,7 @@
         (config "borders" "toggle.sh")))
   (step "Start Visual Presentation Services"
     :unless (borders-started?)
-    (apply sh [(brew) "services" "restart" "borders"]))
+    (apply sh [(pkg/brew) "services" "restart" "borders"]))
   (step "Initialize minimal karabiner.json profile"
     :unless (fs/regular-file? (config "karabiner" "karabiner.json"))
     (let [path (config "karabiner" "karabiner.json")]
@@ -116,10 +116,7 @@
         step (apply compat/macos-defaults domain triples)]
     step))
 
-(defn- brew []
-  (or (pkg/brew-executable) "brew"))
-
 (defn- borders-started? []
   (boolean
    (re-find #"(?m)^borders\s+started"
-            (or (out (brew) "services" "list") ""))))
+            (or (out (pkg/brew) "services" "list") ""))))

@@ -7,22 +7,22 @@
              [dot.link :as link]
              [dot.pkg :as pkg]]})
 
-(declare brew emacs-app-path)
+(declare emacs-app-path)
 
 (requires
   (on :macos
     (step "Tap d12frosted/emacs-plus"
-      :unless (boolean (re-find #"(?m)^d12frosted/emacs-plus$" (or (out (brew) "tap") "")))
-      (sh (brew) "tap" "d12frosted/emacs-plus"))
+      :unless (boolean (re-find #"(?m)^d12frosted/emacs-plus$" (or (out (pkg/brew) "tap") "")))
+      (sh (pkg/brew) "tap" "d12frosted/emacs-plus"))
     (step "Trust d12frosted/emacs-plus"
-      (sh (brew) "trust" "d12frosted/emacs-plus")))
+      (sh (pkg/brew) "trust" "d12frosted/emacs-plus")))
   (packages "arch:emacs-wayland" "ubuntu:emacs" "debian:emacs"
             "pinentry"
             "jetbrains-mono" "victor-mono" "symbols-nerd-font")
   (on :macos
     (step "Install emacs-plus"
       :unless (which "emacs")
-      (sh (brew) "install" "emacs-plus"
+      (sh (pkg/brew) "install" "emacs-plus"
           "--with-dbus" "--with-mailutils" "--with-xwidgets"))))
 
 (install
@@ -68,9 +68,6 @@
       (if-let [app (emacs-app-path)]
         (sh "sudo" "xattr" "-r" "-d" "com.apple.quarantine" app)
         0))))
-
-(defn- brew []
-  (or (pkg/brew-executable) "brew"))
 
 (defn- emacs-app-path []
   (when-let [prefix (compat/brew-prefix)]

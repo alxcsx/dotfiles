@@ -9,6 +9,7 @@
              [cheshire.core :as json]
              [clojure.edn :as edn]
              [clojure.string :as str]
+             [dot.pkg :as pkg]
              [dot.systemd :as systemd]
              [dot.ui :as ui]]})
 
@@ -23,7 +24,7 @@
        (sh-interactive "loginctl" "enable-linger")))
    (on :macos
      (step "Start syncthing at login"
-       (sh (or (which "brew") "brew") "services" "start" "syncthing")))
+       (sh (pkg/brew) "services" "start" "syncthing")))
    (step "Configure syncthing folders and devices"
      (configure! (ctx)
                  (edn/read-string (slurp (str (here "folders.edn"))))
