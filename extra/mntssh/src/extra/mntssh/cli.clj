@@ -1,4 +1,4 @@
-(ns core.unix.mntssh
+(ns extra.mntssh.cli
   (:require [babashka.fs :as fs]
             [babashka.process :as proc]
             [clojure.string :as str]

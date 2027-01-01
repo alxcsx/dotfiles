@@ -27,7 +27,7 @@ flowchart LR
 3. **Dev.** Read `dev/base/module.clj` to see how it installs package managers and language tools; `dev/backend/`, `dev/gamedev/` and `dev/devops/` add the rest.
    Each module's `shell/env.zsh`, such as `dev/base/shell/env.zsh`, holds the environment variables it sets.
 4. **Unix base.** Start in `core/unix/module.clj` for shared machine setup, including Linux DNS configuration.
-   Open `core/unix/bin/mntssh` for an example of a helper installed by the module and run on demand.
+   Open `extra/mntssh/bin/mntssh` for an example of a helper installed by a module and run on demand.
 5. **Zsh.** Read `core/zsh/module.clj` to find the startup files and where the installer puts them.
    Compare `core/zsh/.zshenv` and `core/zsh/.zshrc` to see when Zsh loads environment and interactive snippets. Shared aliases live in `core/zsh/modules/aliases.zsh`. Modules can define their own aliases in a shell snippet such as `ai/agents/shell/rc.zsh`.
 6. **Kitty.** Read `extra/kitty/module.clj` to see which files it links.

@@ -15,6 +15,7 @@ A module is any folder with a `module.clj`, named by its path from the repo root
 - `dev/gamedev/` - .NET, C# and F# language servers, OmniSharp and gdtoolkit
 - `dev/devops/` - kubectl, Tilt, minikube, Kustomize and just
 - `core/zsh/` - Zsh configuration and aliases
+- `extra/mntssh/` - `mntssh`, which mounts remote folders over sshfs under `~/mnt`
 - `extra/syncthing/` - Syncthing folder sync between machines
 - `extra/kitty/` - Kitty terminal configuration
 - `dev/emacs/` - Emacs configuration and launchers

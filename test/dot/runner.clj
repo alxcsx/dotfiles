@@ -129,7 +129,7 @@
    'dot.systemd-test ["src/dot/systemd.clj"]
    'dot.compat-test ["src/dot/compat.clj" "src/dot/pkg.clj"]
    'dot.mod.ai-test ["ai/agents/**" "extra/herdr/**" "src/dot/**" "lib/**"]
-   'dot.mod.base-test ["core/unix/**" "core/zsh/**" "extra/kitty/**" "dev/emacs/**" "macos/**" "hosts/**" "src/dot/**" "lib/**"]
+   'dot.mod.base-test ["core/unix/**" "core/zsh/**" "extra/kitty/**" "extra/mntssh/**" "dev/emacs/**" "macos/**" "hosts/**" "src/dot/**" "lib/**"]
    'dot.mod.desktop-test ["arch/desktop/**" "arch/server/**" "extra/backup/**" "hosts/**" "src/dot/**" "lib/**"]
    'dot.mod.dev-test ["dev/base/**" "dev/backend/**" "dev/gamedev/**" "dev/devops/**" "ai/local/**" "src/dot/**" "lib/**"]})
 

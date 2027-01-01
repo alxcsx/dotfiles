@@ -4,6 +4,7 @@ dev/gamedev
 dev/devops
 core/zsh
 extra/kitty
+extra/mntssh
 dev/emacs
 macos/desktop
 extra/syncthing

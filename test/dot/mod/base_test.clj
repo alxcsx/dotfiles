@@ -15,7 +15,7 @@
 (deftest dry-run-step-sequences
   (fs/with-temp-dir [root {}]
     (let [linux-env (make-env root {:os "linux" :distro "arch" :host "janga"})]
-      (doseq [m ["core/unix" "core/zsh" "extra/kitty" "dev/emacs"]]
+      (doseq [m ["core/unix" "core/zsh" "extra/kitty" "extra/mntssh" "dev/emacs"]]
         (testing (str "linux dry-run " m)
           (let [{:keys [exit err]} (cli linux-env "--dry-run" "--no-deps" "install" m)]
             (is (zero? exit) err)

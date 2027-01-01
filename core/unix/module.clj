@@ -1,7 +1,5 @@
 (dot.module/defmodule core.unix
-  {:needs [dev/base] ; the bin scripts run on bb
-   :packages ["linux:systemd"
-              "arch:sshfs" "macos:cask:macfuse" "macos:gromgit/fuse/sshfs-mac"]
+  {:packages ["linux:systemd"]
    :require [[babashka.fs :as fs]
              [clojure.edn :as edn]
              [dot.systemd :as systemd]
@@ -25,10 +23,6 @@
       (step "Restart NetworkManager for systemd-resolved DNS"
         :when (and (not @linked-before?) (systemd/unit-active? (ctx) "NetworkManager"))
         (sh "sudo" "systemctl" "restart" "NetworkManager"))))
-  (mkdir (bin) (home "mnt"))
-  (link "bin/mntssh" :into (bin))
-  (on :linux
-    (link "bin/caffeinate" :into (bin)))
   (ssh-key-step))
 
 (defn- stub-linked? [_]

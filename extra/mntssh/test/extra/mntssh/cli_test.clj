@@ -1,9 +1,9 @@
-(ns core.unix.mntssh-test
+(ns extra.mntssh.cli-test
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
             [dot.exec :as exec]
-            [core.unix.mntssh :as mntssh]))
+            [extra.mntssh.cli :as mntssh]))
 
 (declare capture)
 
