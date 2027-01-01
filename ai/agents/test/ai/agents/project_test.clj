@@ -4,7 +4,7 @@
             [clojure.test :refer [deftest is testing]]))
 
 (deftest project-snapshot
-  (fs/with-temp-dir [dir]
+  (fs/with-temp-dir [dir {}]
     (let [root (str (fs/canonicalize dir))
           write (fn [path text]
                   (let [file (fs/path root path)]
