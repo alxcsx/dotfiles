@@ -13,4 +13,5 @@ __pycache__/
 /arch/desktop/hypr/*.lua
 /arch/desktop/hosts/*/hypr/*.lua
 .lsp/
+/.cache/
 .clj-kondo/.cache/

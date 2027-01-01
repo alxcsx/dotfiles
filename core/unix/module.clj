@@ -1,5 +1,6 @@
 (dot.module/defmodule core.unix
-  {:packages ["linux:systemd"
+  {:needs [dev/base] ; the bin scripts run on bb
+   :packages ["linux:systemd"
               "arch:sshfs" "macos:cask:macfuse" "macos:gromgit/fuse/sshfs-mac"]
    :require [[babashka.fs :as fs]
              [clojure.edn :as edn]

@@ -35,7 +35,7 @@
                           "core/unix\narch/desktop\nextra/syncthing\nai/agents\nextra/herdr\nai/local\n")))
     (testing "macos host"
       (expected-plan (make-env root {:host "mac" :os "darwin" :distro "macos/desktop"}) ["install" "macos/desktop"]
-                     "core/unix\nmacos/emacs-client\nmacos/desktop\n"))
+                     "dev/base\ncore/unix\nmacos/emacs-client\nmacos/desktop\n"))
     (testing "unlisted host"
       (expect-failure (make-env root {:host "unlisted"}) ["install"] "hosts/unlisted/modules"))))
 
@@ -141,7 +141,7 @@
       (fs/create-dirs (:state-dir env))
       (spit (:state-file env) "ai|installed\nunix_base|installed\ncore/unix|installed\n")
       (is (= ["ai/agents|installed" "core/unix|installed"] (state/read-state env)))
-      (expected-plan env ["install" "arch/desktop"] "core/unix\nextra/kitty\narch/desktop\n")
+      (expected-plan env ["install" "arch/desktop"] "dev/base\ncore/unix\nextra/kitty\narch/desktop\n")
       (state/write-installed! env "dev/base")
       (is (= "ai/agents|installed\ncore/unix|installed\ndev/base|installed\n" (slurp (:state-file env)))))))
 

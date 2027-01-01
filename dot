@@ -2,35 +2,30 @@
 set -eu
 CDPATH= cd -P "$(dirname "$0")"
 
-# mise is required by the modules; install it on machines that lack it.
-if ! command -v mise >/dev/null 2>&1; then
-  PATH="$PATH:$HOME/.local/bin"
-  export PATH
-fi
-
-bootstrap=1
-[ "${DOT_NO_BOOTSTRAP:-0}" = 1 ] && bootstrap=0
-for arg do
-  if [ "$arg" = --plan ]; then bootstrap=0; fi
-done
-
-if [ "$bootstrap" = 1 ] && ! command -v mise >/dev/null 2>&1; then
-  if ! command -v curl >/dev/null 2>&1; then
-    printf '%s\n' '[!] curl is required to install mise.' >&2
-    exit 1
-  fi
-  installer=$(curl -fsSL https://mise.run)
-  printf '%s\n' "$installer" | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh >&2
-fi
-
-# A mise shim without a global version is on PATH but cannot run.
+# Without a runnable bb (a mise shim with no global version is on PATH but cannot run), fetch the
+# latest one into .cache/, like npx. Nothing is installed globally; dev/base does that.
 if ! bb --version >/dev/null 2>&1; then
-  if [ "$bootstrap" = 0 ]; then
-    printf '%s\n' '[!] Babashka (bb) not found or not runnable; --plan and DOT_NO_BOOTSTRAP=1 need it installed.' >&2
-    exit 1
+  cache="$PWD/.cache/bb"
+  if [ ! -x "$cache/bb" ]; then
+    bootstrap=1
+    [ "${DOT_NO_BOOTSTRAP:-0}" = 1 ] && bootstrap=0
+    for arg do
+      if [ "$arg" = --plan ]; then bootstrap=0; fi
+    done
+    if [ "$bootstrap" = 0 ]; then
+      printf '%s\n' '[!] Babashka (bb) not found or not runnable; --plan and DOT_NO_BOOTSTRAP=1 need it.' >&2
+      exit 1
+    fi
+    if ! command -v curl >/dev/null 2>&1; then
+      printf '%s\n' '[!] curl is required to fetch Babashka.' >&2
+      exit 1
+    fi
+    installer=$(curl -fsSL https://raw.githubusercontent.com/babashka/babashka/master/install)
+    printf '%s\n' "$installer" | bash -s -- --dir "$cache" >&2
   fi
-  mise install babashka@latest >&2
-  exec mise exec babashka@latest -- bb -m dot.main "$@"
+  # First in PATH, so steps that call bb do not hit a broken shim.
+  PATH="$cache:$PATH"
+  export PATH
 fi
 
 exec bb -m dot.main "$@"

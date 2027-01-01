@@ -8,12 +8,13 @@
              [clojure.string :as str]
              [dot.systemd :as systemd]]})
 
-(declare git-identity-step migrate-gitconfig-step npm-typescript-step macos-podman-step)
+(declare mise-step git-identity-step migrate-gitconfig-step npm-typescript-step macos-podman-step)
 
 (install
   (git-identity-step "Set default Git name" "user.name" "full name")
   (git-identity-step "Set global Git email" "user.email" "email")
   (migrate-gitconfig-step)
+  (mise-step)
   (mise "python")
   (mise "uv")
   (mise "ruff")
@@ -33,6 +34,11 @@
   (mise "shfmt")
   (on :linux (systemd/systemd-enable (ctx) {:user? true} "podman.socket"))
   (on :macos (macos-podman-step)))
+
+(defn- mise-step []
+  (step "Install mise"
+    :unless (which "mise")
+    (sh "sh" "-c" "installer=$(curl -fsSL https://mise.run) && printf '%s\\n' \"$installer\" | sh")))
 
 (defn- git-identity-step [desc key prompt]
   (step desc

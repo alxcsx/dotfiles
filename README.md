@@ -1,9 +1,9 @@
 # Dotfiles
 
 This repository manages dotfiles for Arch Linux and macOS. Use `./dot` with one
-of the commands below. The launcher uses `curl` to install `mise` if needed. It
-uses `mise` to install Babashka if `bb` cannot run. Set `DOT_NO_BOOTSTRAP=1` to
-skip these installs.
+of the commands below. If `bb` cannot run, the launcher
+fetches it with `curl` into `.cache/bb/`; `dev/base` installs `mise` and the
+global Babashka. Set `DOT_NO_BOOTSTRAP=1` to skip the fetch.
 
 ## Modules
 
