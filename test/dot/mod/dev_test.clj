@@ -8,7 +8,8 @@
             [dot.step :as step]
             [dot.ui :as ui]))
 
-(declare dev-module repo dev-manifest backend-manifest gamedev-manifest devops-manifest local-ai-manifest make-ctx dry-run! refuse-execution find-step run-local!)
+(declare dev-module repo dev-manifest backend-manifest gamedev-manifest devops-manifest local-ai-manifest
+         make-ctx dry-run! refuse-execution find-step run-local!)
 
 (deftest platform-specific-packages-and-steps
   (fs/with-temp-dir [root {}]

@@ -31,7 +31,8 @@
              (when role-cfg
                {"routing" (short-hash (state/json-string (into (sorted-map) (dissoc role-cfg "rules"))))})
              {"harness" (short-hash (files-text root [agent "mcp.json"]))
-              "gate" (short-hash (files-text root gate-paths))}))
+              "gate" (short-hash (str (files-text root gate-paths) "\u0000"
+                                      (files-text (fs/parent (fs/parent root)) ["lib/launch.clj"])))}))
     (catch Exception _ nil)))
 
 (defn- git-state

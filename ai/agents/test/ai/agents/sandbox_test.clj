@@ -41,8 +41,9 @@
 (deftest protects-launcher-and-classpath-in-writable-workspace
   (fs/with-temp-dir [root {}]
     (let [workspace (str (fs/create-dir (fs/path root "workspace")))
-          module (fs/path workspace "ai")
-          paths (mapv #(str (fs/create-dirs (fs/path module %))) ["bin" "src" "omp"])
+          module (fs/path workspace "ai" "agents")
+          paths (conj (mapv #(str (fs/create-dirs (fs/path module %))) ["bin" "src" "omp"])
+                      (str (fs/create-dirs (fs/path workspace "lib"))))
           ctx {:env {"HOME" (str root)} :bin (first paths) :cwd workspace}
           argv (sandbox/bwrap-argv ctx workspace false false (fs/path root "outbox") ["true"])
           mounts (vec (partition 3 1 argv))

@@ -31,7 +31,8 @@
                      "core/zsh\ndev/base\nextra/syncthing\nai/agents\nai/local\ncore/unix\narch/server\nextra/backup\n"))
     (testing "janga"
       (expected-plan (make-env root {:host "janga"}) ["install"]
-                     "core/zsh\ndev/base\ndev/backend\ndev/gamedev\ndev/devops\nextra/kitty\ndev/emacs\ncore/unix\narch/desktop\nextra/syncthing\nai/agents\nextra/herdr\nai/local\n"))
+                     (str "core/zsh\ndev/base\ndev/backend\ndev/gamedev\ndev/devops\nextra/kitty\ndev/emacs\n"
+                          "core/unix\narch/desktop\nextra/syncthing\nai/agents\nextra/herdr\nai/local\n")))
     (testing "macos host"
       (expected-plan (make-env root {:host "mac" :os "darwin" :distro "macos/desktop"}) ["install" "macos/desktop"]
                      "core/unix\nmacos/emacs-client\nmacos/desktop\n"))

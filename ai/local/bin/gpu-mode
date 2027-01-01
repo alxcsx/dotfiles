@@ -1,6 +1,3 @@
 #!/usr/bin/env bb
-(require '[babashka.classpath :as cp] '[babashka.fs :as fs])
-(let [module (-> *file* fs/real-path fs/parent fs/parent)]
-  (cp/add-classpath (str (fs/path module "src"))))
-(require '[ai.local.gpu-mode :as cli])
-(System/exit (apply cli/-main *command-line-args*))
+(load-file (str (nth (iterate babashka.fs/parent (babashka.fs/real-path *file*)) 4) "/lib/launch.clj"))
+(System/exit (lib.launch/main! *file* 'ai.local.gpu-mode))

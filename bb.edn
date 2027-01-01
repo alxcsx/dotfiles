@@ -4,7 +4,8 @@
  {:requires ([babashka.fs :as fs]
              [dot.runner :as runner])
   :init (do (def clj-dirs (filterv fs/directory? (:paths (clojure.edn/read-string (slurp "bb.edn")))))
-            (def clj-roots (into clj-dirs (map str (concat (fs/glob "." "**/module.clj") (fs/glob "." "**/migrations/*.clj"))))))
+            (def clj-files (concat ["lib/launch.clj"] (map str (concat (fs/glob "." "**/module.clj") (fs/glob "." "**/migrations/*.clj")))))
+            (def clj-roots (into clj-dirs clj-files)))
   test {:doc "Run the named clojure.test suites, or all of them, side by side"
         :task (apply runner/-main (or (seq *command-line-args*) ["--all"]))}
   test:changed {:doc "Run suites whose mapped paths changed"
@@ -43,7 +44,7 @@
   fmt:check {:doc "Check formatting with cljfmt"
              :task (apply shell "cljfmt" "check" clj-roots)}
   fmt:width {:doc "Fail when a Clojure line exceeds 140 columns"
-             :task (let [files (concat (mapcat (fn [d] (fs/glob d "**.clj")) clj-dirs) (fs/glob "." "**/module.clj") (fs/glob "." "**/migrations/*.clj"))
+             :task (let [files (concat (mapcat (fn [d] (fs/glob d "**.clj")) clj-dirs) clj-files)
                          long (for [f files
                                     [n line] (map-indexed vector (fs/read-all-lines f))
                                     :when (> (count line) 140)]
