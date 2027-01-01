@@ -21,7 +21,11 @@ if ! bb --version >/dev/null 2>&1; then
       exit 1
     fi
     installer=$(curl -fsSL https://raw.githubusercontent.com/babashka/babashka/master/install)
-    printf '%s\n' "$installer" | bash -s -- --dir "$cache" >&2
+    # The installer calls `which`, which a bare Arch does not have.
+    {
+      command -v which >/dev/null 2>&1 || echo 'which() { command -v "$1"; }'
+      printf '%s\n' "$installer"
+    } | bash -s -- --dir "$cache" >&2
   fi
   # First in PATH, so steps that call bb do not hit a broken shim.
   PATH="$cache:$PATH"
