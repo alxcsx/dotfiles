@@ -158,10 +158,43 @@
       (link! "ai-agents.zsh" snippet)
       (link! "theirs.zsh" (fs/path root "elsewhere"))
       (put! (fs/file conf "own.zsh") "")
-      (let [[step] (filter #(= "Remove old or dangling shell module links" (:desc %)) (migrate/migration-steps env))]
+      (let [[step] (filter #(= "Remove old or dangling shell module links" (:desc %))
+                           (mapcat #((:steps %) env) (migrate/global-migrations env)))]
         (is ((:run-if step) env))
         ((:fn step) env))
       (is (= ["ai-agents.zsh" "own.zsh" "theirs.zsh"] (sort (map (comp str fs/file-name) (fs/list-dir conf))))))))
+
+(deftest migrations-run-once-per-host
+  (fs/with-temp-dir [root {}]
+    (let [tree (str (fs/path root "tree"))
+          env (make-env root {:repo-dir tree :host "testhost"})
+          log (fs/file root "log")
+          note (fn [text] (str "(step \"" text "\" (spit " (pr-str (str log)) " \"" text "\\n\" :append true))"))
+          migration! (fn [file body]
+                       (put! (fs/file tree "tool" "migrations" (str file ".clj"))
+                             (str "(dot.module/defmigration tool.migrations.m" (subs file 0 4) (subs file 11) " {})\n"
+                                  "(migration " body ")")))
+          run (fn [& args]
+                (binding [*out* (java.io.StringWriter.) *err* (java.io.StringWriter.)]
+                  (main/run-cli! (vec args) (constantly env))))
+          lines #(if (fs/exists? log) (str/split-lines (slurp log)) [])
+          recorded #(state/migrated? env (str "tool/" %))]
+      (put! (fs/file tree "tool" "module.clj")
+            (str "(dot.module/defmodule tool {})\n(install " (note "install") ")"))
+      (migration! "2027-01-01-first" (note "first"))
+      (migration! "2027-01-02-broken" "(step \"broken\" false)")
+      (is (zero? (run "--plan" "install" "tool")))
+      (is (zero? (run "--dry-run" "install" "tool")))
+      (is (= [] (lines)))
+      (is (not (fs/exists? (:state-dir env))))
+      (is (pos? (run "install" "tool")))
+      (is (= ["first"] (lines)))
+      (is (recorded "2027-01-01-first"))
+      (is (not (recorded "2027-01-02-broken")))
+      (migration! "2027-01-02-broken" (note "second"))
+      (is (zero? (run "install" "tool")))
+      (is (zero? (run "install" "tool")))
+      (is (= ["first" "second" "install" "install"] (lines))))))
 
 (deftest plan-leaves-state-file-absent
   (fs/with-temp-dir [root {}]

@@ -30,7 +30,8 @@
 (def verbs
   "Names every module can use without requiring them."
   '[requires install step sh sh-interactive ok? out which on os? ctx here host-file home config bin data cache state-home units
-    mkdir link link-tree shell-links packages mise uv run-now!])
+    mkdir link link-tree shell-links packages mise uv run-now!
+    migration merge-json-step])
 
 (defn declare-header! [header]
   (swap! *loading* assoc :header header))
@@ -43,6 +44,11 @@
          (declare-header! {:depends ~(vec (concat (edges :hard needs) (edges :order-only after)))
                            :os ~(vec (sort (map name os)))
                            :packages ~(vec packages)}))))
+
+(defmacro defmigration
+  "The header of a migration file: a namespace with the verbs referred."
+  [migration-name {extra :require}]
+  `(~'ns ~migration-name (:require [dot.module :refer ~verbs] ~@extra)))
 
 (defn add-phase! [phase build]
   (swap! *loading* assoc phase build))

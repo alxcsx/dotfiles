@@ -10,7 +10,7 @@
              [dot.os :as os]
              [dot.pkg :as pkg]]})
 
-(declare merge-json-step deep-merge-patch install-claude-plugins! omp-logged-in? agy-logged-in? omp-has-account?
+(declare install-claude-plugins! omp-logged-in? agy-logged-in? omp-has-account?
          tty? herdr-app-files bin-scripts
          omp-installed? update-omp! opencode-installed? update-opencode!
          herdr-installed? hc-installed? agy-installed?)
@@ -36,9 +36,6 @@
         herdr-app-dir (or (not-empty (os/env (ctx) "HERDR_APP_HOME"))
                           (str (config "herdr-app")))
         opencode-home (config "opencode")
-        codex-home (or (not-empty (os/env (ctx) "CODEX_HOME"))
-                       (str (home ".codex")))
-        copilot-dir (data "copilot")
         disabled (set (json/parse-string (slurp (str (here "config" "disabled.json")))))
         agents-md (here "config" "AGENTS.md")
         opencode-src (home ".opencode" "bin" "opencode")
@@ -152,21 +149,6 @@
      (apply link/link-files (here "bin") (bin) bin-scripts)
      (step "Sync agent kits"
        (sh (bin "agent-kit") "sync"))
-     ;; --- cleanup: links from removed features ---
-     (link/remove-stale-links
-      (bin "quota")
-      (bin "codex-quota.py")
-      (bin "orch")
-      (bin "ask-gate-ui")
-      (fs/path herdr-app-dir "mods" "agent-gate" "mod.json")
-      (fs/path herdr-app-dir "mods" "agent-gate" "main.js")
-      (fs/path codex-home "AGENTS.md")
-      (fs/path codex-home "hooks.json")
-      (fs/path codex-home "rules" "internal.rules")
-      (fs/path copilot-dir "copilot-instructions.md")
-      (fs/path copilot-dir "hooks" "agent-gate.json"))
-     (link/remove-link-if (bin "quota"))
-     (link/remove-link-if (bin "dev-orch"))
      ;; --- login: one interactive step per account ---
      (step "Log in to OpenCode Go (omp)"
        :interactive true
@@ -184,10 +166,6 @@
        :interactive true
        :when (and (tty?) (not (disabled "github-copilot")) (not (omp-has-account? "github-copilot")))
        (sh "omp" "login" "github-copilot"))]))
-
-(def deep-merge-patch dot.module/deep-merge-patch)
-
-(def merge-json-step dot.module/merge-json-step)
 
 (defn- install-claude-plugins!
   "Install the plugins settings enable, and update those already there. A new account lacks the marketplace."

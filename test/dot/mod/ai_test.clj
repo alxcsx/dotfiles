@@ -8,7 +8,6 @@
             [dot.os :as os]
             [dot.step :as step]))
 (def ^:private repo (str (fs/canonicalize ".")))
-(module/load-module (str (fs/path repo "ai/agents")))
 
 (declare make-env cli refuse-execution)
 
@@ -44,17 +43,17 @@
 (deftest deep-merge-patch-semantics
   (testing "recursive map merge and vector/scalar replacement"
     (is (= {"a" {"x" 1 "y" 2 "z" 3} "v" [3 4] "s" "new"}
-           (ai.agents/deep-merge-patch
+           (module/deep-merge-patch
             {"a" {"x" 1 "y" 0} "v" [1 2] "s" "old"}
             {"a" {"y" 2 "z" 3} "v" [3 4] "s" "new"}))))
   (testing "nil removes keys top-level and nested"
     (is (= {"keep" 1 "nested" {"a" 1}}
-           (ai.agents/deep-merge-patch
+           (module/deep-merge-patch
             {"keep" 1 "drop" 2 "nested" {"a" 1 "b" 2}}
             {"drop" nil "nested" {"b" nil}}))))
   (testing "non-map target replaced by map patch"
     (is (= {"a" {"x" 1}}
-           (ai.agents/deep-merge-patch {"a" 42} {"a" {"x" 1 "y" nil}})))))
+           (module/deep-merge-patch {"a" 42} {"a" {"x" 1 "y" nil}})))))
 
 (deftest merge-json-step-host-overlay-and-skip
   (fs/with-temp-dir [root {}]
@@ -70,7 +69,7 @@
       (spit (str base-file) (json/generate-string {"model" "opus" "removeMe" nil "nested" {"b" 20 "c" 30} "arr" [1 2]}))
       (spit (str overlay-file) (json/generate-string {"model" "sonnet" "nested" {"c" nil "d" 40} "arr" [3]}))
 
-      (let [{:keys [desc skip-if fn]} (ai.agents/merge-json-step "Merge test settings" "claude/settings.json" dest)]
+      (let [{:keys [desc skip-if fn]} (module/merge-json-step "Merge test settings" "claude/settings.json" dest)]
         (is (= "Merge test settings" desc))
         (is (false? (skip-if ctx)))
         (fn ctx)
@@ -84,7 +83,7 @@
       (testing "other host without overlay ignores janga overlay"
         (let [derby-ctx {:module-dir (str mod-dir) :host "derby"}
               derby-dest (fs/path root "dest" "derby.json")
-              {:keys [skip-if fn]} (ai.agents/merge-json-step "Merge derby" "claude/settings.json" derby-dest)]
+              {:keys [skip-if fn]} (module/merge-json-step "Merge derby" "claude/settings.json" derby-dest)]
           (is (false? (skip-if derby-ctx)))
           (fn derby-ctx)
           (is (= {"model" "opus" "nested" {"b" 20 "c" 30} "arr" [1 2]}
@@ -94,7 +93,7 @@
       (testing "no-op skip when destination already matches"
         (let [noop-dest (fs/path root "dest" "noop.json")
               _ (spit (str noop-dest) (json/generate-string {"model" "sonnet" "nested" {"b" 20 "d" 40} "arr" [3] "extra" 1}))
-              {:keys [skip-if]} (ai.agents/merge-json-step "Noop" "claude/settings.json" noop-dest)]
+              {:keys [skip-if]} (module/merge-json-step "Noop" "claude/settings.json" noop-dest)]
           (is (true? (skip-if ctx))))))))
 
 (defn- make-env [root {:keys [os distro host]}]

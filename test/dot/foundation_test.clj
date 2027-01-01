@@ -149,7 +149,7 @@
       (is (= "ran\n" (slurp marker)))
       (let [{:keys [exit err]} (apply cli e args)]
         (is (zero? exit))
-        (is (= 3 (count (re-seq #"\[NOOP\]" err)))))
+        (is (not (str/includes? err "[migrations:"))))
       (is (= original (slurp backup))))))
 
 (deftest macos-compat-runs-before-migrations

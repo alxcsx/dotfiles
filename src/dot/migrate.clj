@@ -10,16 +10,18 @@
 
 (defn run-pending!
   "Run, in order, the migrations ({:id :steps}) this host has not recorded, stopping at the first
-  failure. Each is recorded only when it succeeds, and never on a dry run. Returns an exit status."
-  [{:keys [dry-run] :as ctx} migrations]
-  (loop [[{:keys [id steps] :as migration} & more] (remove #(state/migrated? ctx (:id %)) migrations)]
+  failure. Each is recorded only when it succeeds, and never on a dry run. Steps are numbered from
+  `first-number`. Returns {:exit :next-number}."
+  [{:keys [dry-run] :as ctx} first-number migrations]
+  (loop [[{:keys [id steps] :as migration} & more] (remove #(state/migrated? ctx (:id %)) migrations)
+         number first-number]
     (if-not migration
-      0
-      (let [exit (:exit (step/run-steps! (if dry-run :dry-run :run) ctx (steps ctx)))]
+      {:exit 0 :next-number number}
+      (let [{:keys [exit next-number]} (step/run-steps! (if dry-run :dry-run :run) ctx number (steps ctx))]
         (if (zero? exit)
           (do (when-not dry-run (state/record-migration! ctx id))
-              (recur more))
-          exit)))))
+              (recur more next-number))
+          {:exit exit :next-number next-number})))))
 
 (defn module-migrations
   "The migrations in the module's migrations/ folder, oldest name first."
@@ -28,23 +30,29 @@
          {:id (str module "/" (str/replace (str (fs/file-name file)) #"\.clj$" ""))
           :steps (fn [ctx] ((module/load-migration module-dir file) ctx))})))
 
-(defn migration-steps [{:keys [dirs repo] :as ctx}]
+(defn global-migrations
+  "The installer's own cleanups, recorded once per host like a module's."
+  [{:keys [dirs repo] :as ctx}]
   (let [zdot (or (not-empty (os/env ctx "ZDOTDIR"))
                  (fs/path (:config dirs) "zsh"))
         snippets (fs/path zdot ".dotsh")
         rc (fs/absolutize (fs/path zdot ".zshrc.local"))
-        stale (delay (stale-shell-links repo (fs/path zdot "conf.d")))]
-    [{:desc "Remove obsolete .dotsh snippets"
-      :run-if (fn [_] (fs/directory? snippets))
-      :cmd ["rm" "-rf" (str snippets)]}
-     {:desc "Strip old dotfiles blocks from .zshrc.local"
-      :run-if (fn [_] (and (fs/regular-file? rc)
-                           (re-find #">>> dotfiles .* module >>>" (slurp (str rc)))))
-      :backup (str rc)
-      :fn (fn [_] (strip-old-zsh-blocks! rc))}
-     {:desc "Remove old or dangling shell module links"
-      :run-if (fn [_] (seq @stale))
-      :fn (fn [_] (run! fs/delete @stale))}]))
+        stale (delay (stale-shell-links repo (fs/path zdot "conf.d")))
+        migration (fn [id step] {:id (str "dot/" id) :steps (constantly [step])})]
+    [(migration "2027-01-01-dotsh-snippets"
+                {:desc "Remove obsolete .dotsh snippets"
+                 :run-if (fn [_] (fs/directory? snippets))
+                 :cmd ["rm" "-rf" (str snippets)]})
+     (migration "2027-01-01-zshrc-local-blocks"
+                {:desc "Strip old dotfiles blocks from .zshrc.local"
+                 :run-if (fn [_] (and (fs/regular-file? rc)
+                                      (re-find #">>> dotfiles .* module >>>" (slurp (str rc)))))
+                 :backup (str rc)
+                 :fn (fn [_] (strip-old-zsh-blocks! rc))})
+     (migration "2027-01-01-shell-module-links"
+                {:desc "Remove old or dangling shell module links"
+                 :run-if (fn [_] (seq @stale))
+                 :fn (fn [_] (run! fs/delete @stale))})]))
 
 (defn- stale-shell-links
   "Links below conf.d that point into the repo and are dangling or named after an old module name.

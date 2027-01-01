@@ -4,7 +4,6 @@
    :require [[babashka.fs :as fs]
              [clojure.string :as str]
              [dot.compat :as compat]
-             [dot.link :as link]
              [dot.pkg :as pkg]]})
 
 (declare emacs-app-path)
@@ -48,7 +47,6 @@
   (link-tree "config" (config "emacs") :backup true)
   (mkdir (bin))
   (link "bin/unity-emacs" :into (bin))
-  (link/remove-stale-links (str (bin "notes-sync")))
   (link "bin/shellcheck-capped" :into (bin))
   (on :linux
     (link "bin/emacs-dired" :into (bin))

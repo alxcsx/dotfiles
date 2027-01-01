@@ -83,7 +83,7 @@
   (ui/module! ctx module)
   (try
     (let [mode (if dry-run :dry-run :run)
-          migrated (migrate/run-pending! ctx (migrate/module-migrations ctx))
+          migrated (:exit (migrate/run-pending! ctx 1 (migrate/module-migrations ctx)))
           required (when-not (and halt? (pos? migrated))
                      (step/run-steps! mode ctx (requires ctx)))]
       (cond
@@ -105,7 +105,10 @@
                          (fail (str title " failed; halting.")))))]
     (when (os/is-os env "macos")
       (run-phase! "core" "macOS Requirements" compat/compat-ensure-deps))
-    (run-phase! "migrations" "Migrations" migrate/migration-steps)))
+    (ui/line! (ui/paint env :blue "=== [ Migrations ] ==="))
+    (let [ctx (assoc env :module "migrations")]
+      (when (and (pos? (:exit (migrate/run-pending! ctx 1 (migrate/global-migrations ctx)))) halt?)
+        (fail "Migrations failed; halting.")))))
 
 (defn- install! [{:keys [dry-run halt? state-dir state-file] :as env} {:keys [modules definitions]}]
   (let [env (cond-> env

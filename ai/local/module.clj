@@ -35,9 +35,6 @@
              source (or host-preset (here "profiles" (str label ".ini")))]
          (configure-preset! (ctx) preset-dst source models-dir label)))
      (link "llamacpp/llama-router.sh" "llamacpp/llama-proxy.ts" :into config-dir)
-     (link/remove-stale-links (str (config "llamacpp" "llama-proxy"))
-                              (str (config "llamacpp" "llamacpp-daemon.service"))
-                              (str (config "llamacpp" ".gitignore")))
      (link "bin/local-ai-pull" :into (bin))
      (link "bin/local-ai-key" :into (bin))
      (on :linux (link "bin/gpu-mode" :into (bin)))
