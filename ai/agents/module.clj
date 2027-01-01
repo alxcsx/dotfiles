@@ -102,7 +102,7 @@
                       "claude/settings.json" (fs/path claude-home "settings.json"))
      (link agents-md :to (fs/path claude-home "CLAUDE.md")
            :desc "Link agent rules for Claude Code")
-     (link "claude/agents/reviewer.md" :to (fs/path claude-home "config" "reviewer.md"))
+     (link "claude/agents/reviewer.md" :to (fs/path claude-home "agents" "reviewer.md"))
      (step "Install Claude Code plugins"
        (install-claude-plugins! (here "claude" "settings.json")))
      ;; --- wiring: OpenCode ---
