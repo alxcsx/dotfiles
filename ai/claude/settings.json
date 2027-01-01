@@ -8,6 +8,9 @@
     "superpowers@claude-plugins-official": false,
     "cc-plugin-plugin-authoring@builtin": false
   },
+  "permissions": {
+    "deny": ["Read(~/.local/state/agents/private/**)"]
+  },
   "hooks": {
     "PreToolUse": [
       {

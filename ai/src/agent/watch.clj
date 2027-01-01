@@ -3,7 +3,8 @@
   Reads only the state hc already keeps: no model is called and no token spent.
   `ask` starts one detached watcher per child (`ask --watch`). It ends when the child
   has reported or is gone, when the parent is gone, or after a day."
-  (:require [agent.spawn :as spawn]
+  (:require [agent.private :as private]
+            [agent.spawn :as spawn]
             [agent.spec :as spec]
             [agent.state :as state]
             [agent.text :as text]
@@ -11,7 +12,7 @@
             [babashka.fs :as fs]
             [clojure.string :as str]))
 
-(declare step observe closed-by-ask? screen-tail told-at)
+(declare step observe closed-by-ask? screen-tail child-text told-at)
 
 (def poll-seconds 15)
 (def ^:private error-seconds 30)
@@ -39,15 +40,17 @@
         (let [terminal (try (spawn/terminal ctx name) (catch Exception _ nil))
               child (or terminal child)
               [seen action] (step seen (observe ctx marker name terminal (now)) limits)
+              local? (private/child? (:env ctx) (get child "labels"))
               quiet (long (- (now) (:active seen)))]
           (try
             (case action
-              :error (fail! child {"message" (or (value/present (get-in child ["status" "msg"]))
-                                                 (screen-tail ctx name))})
+              ;; The failure keeps its own words: they tell a quota error from an outage.
+              :error (fail! child {"message" (child-text ctx child name local?)})
               :stalled (fail! child {"kind" "stalled"
-                                     "message" (str "no report after " quiet "s idle. Screen: " (screen-tail ctx name))})
+                                     "message" (str "no report after " quiet "s idle"
+                                                    (when-not local? (str ". Screen: " (screen-tail ctx name))))})
               :checkin (checkin! child {"minutes" (* checkin-m (:sent seen))
-                                        "note" (str (get-in child ["status" "msg"]))})
+                                        "note" (if local? "" (str (get-in child ["status" "msg"])))})
               :gone (when (and child (not (closed-by-ask? ctx name)))
                       (fail! child {"kind" "exited" "message" "its program ended without a report"}))
               nil)
@@ -108,6 +111,12 @@
 (defn- closed-by-ask? [ctx name]
   (some #(and (= name (get % "name")) (= "done" (get % "event")))
         (state/read-journal (state/history-path (:env ctx)))))
+
+(defn- child-text
+  "The child's own error message, else its screen; a local-only child's screen is not read."
+  [ctx child name local?]
+  (or (value/present (get-in child ["status" "msg"]))
+      (if local? "" (screen-tail ctx name))))
 
 (defn- screen-tail
   "The last lines of the child's screen that say something."

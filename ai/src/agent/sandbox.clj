@@ -2,6 +2,7 @@
   "Run a delegated agent under bubblewrap (Linux), brokering its messages."
   (:require [agent.acceptance :as acceptance]
             [agent.gate-io :as gate-io]
+            [agent.private :as private]
             [agent.proc :as proc]
             [agent.state :as state]
             [agent.usage :as usage]
@@ -14,7 +15,7 @@
 
 (declare start-model-bridge! eprintln try-parse-json pjoin current-cwd decode-utf8 now-seconds
          filtered-ask-env outbox-json-paths unlink-ignore home-refusal? supervise!
-         normalize-kit-ids)
+         normalize-kit-ids secure-held-reports!)
 
 (def usage
   (str "Run a delegated agent under bubblewrap (Linux), brokering its messages.\n\n"
@@ -29,7 +30,7 @@
 (def secret-names
   [".ssh" ".gnupg" ".aws" ".kube" ".docker" ".netrc" ".git-credentials" ".password-store"
    ".mozilla" ".codex" ".config/gh" ".config/gcloud" ".config/chromium" ".config/google-chrome"
-   ".local/share/keyrings"])
+   ".local/share/keyrings" ".config/llamacpp/api-keys"])
 
 ;; ---------------------------------------------------------------------------
 ;; JSON values are plain Clojure data (cheshire via agent.state)
@@ -121,7 +122,8 @@
         protected (if (seq common)
                     (conj protected (pjoin common "config") (pjoin common "hooks"))
                     protected)
-        ob (str outbox)]
+        ob (str outbox)
+        held (state/resolve-path* (private/dir env))]
     (into [] (comp cat (map str))
           (concat
            [["bwrap" "--die-with-parent" "--unshare-pid" "--ro-bind" "/" "/"
@@ -137,6 +139,8 @@
            (keep #(when (path-exists? %) ["--bind" % %]) (writable-paths env))
            [[mode ws ws] (when (seq common) [mode common common])]
            (keep #(when (path-exists? %) ["--ro-bind" % %]) protected)
+           ;; After the workspace bind, which could bring it back.
+           [(when (path-dir? held) ["--tmpfs" held])]
            [["--bind" ob ob "--setenv" "ASK_OUTBOX" ob]
             ["--unsetenv" "DISPLAY"]
             ["--unsetenv" "WAYLAND_DISPLAY"]
@@ -281,7 +285,10 @@
                             (assoc "worker" worker)
                             (assoc "project" (str workspace)))
                 target (pjoin (state/gate-requests-dir env) (str ident ".req.json"))]
-            (when (and (pos? (count parent)) (not (path-exists? target)))
+            ;; A local-only child's command or path must not reach the parent.
+            (when (private/env-on? env)
+              (gate-io/write-decision! (state/gate-requests-dir env) ident "deny" "local-only: nothing is asked of the parent"))
+            (when (and (not (private/env-on? env)) (pos? (count parent)) (not (path-exists? target)))
               (state/write-json! target request)
               (let [message (gate-io/perm-request-message request)
                     hc (or (get env "AGENT_GATE_HC") "hc")]
@@ -294,6 +301,18 @@
 (defn drop-request! [ctx ident]
   (gate-io/drop-request-files! (state/gate-requests-dir (:env ctx)) ident))
 
+(defn- save-undelivered! [env packet]
+  (let [recovery (state/undelivered-dir env)]
+    (fs/create-dirs recovery)
+    (when-not (fs/directory? recovery)
+      (throw (IOException. "not a directory")))
+    (let [p (fs/create-temp-file {:dir recovery :prefix "report-" :suffix ".json"})]
+      (try
+        (fs/set-posix-file-permissions (str p) "rw-------")
+        (catch Exception _ nil))
+      (fs/write-bytes (str p) packet)
+      (str p))))
+
 (defn retain-report!
   "Save the exact packet outside the child's writable outbox, then journal it."
   ([ctx packet original text accept-s acceptance tokens]
@@ -302,17 +321,11 @@
    (retain-report! ctx packet original text accept-s acceptance tokens kit-checks kit-bounces nil nil))
   ([ctx packet original text accept-s acceptance tokens kit-checks kit-bounces kit-result work]
    (let [env (:env ctx)
-         recovery (state/undelivered-dir env)
+         local? (private/env-on? env)
          saved (try
-                 (fs/create-dirs recovery)
-                 (when-not (fs/directory? recovery)
-                   (throw (IOException. "not a directory")))
-                 (let [p (fs/create-temp-file {:dir recovery :prefix "report-" :suffix ".json"})]
-                   (try
-                     (fs/set-posix-file-permissions (str p) "rw-------")
-                     (catch Exception _ nil))
-                   (fs/write-bytes (str p) packet)
-                   (str p))
+                 (if local?
+                   (private/save! env (or (get env "ASK_NAME") "report") text)
+                   (save-undelivered! env packet))
                  (catch Exception _
                    (eprintln (str "agent-sandbox: report forwarding failed; retaining " original))
                    ::failed))]
@@ -325,17 +338,17 @@
                entry (cond-> (array-map "at" (long (now-seconds ctx))
                                         "event" "report"
                                         "name" (or (get env "ASK_NAME") "")
-                                        "text" text
+                                        "text" (if local? "" text)
                                         "delivered" false
                                         "report_path" saved)
                        found (assoc "checks" [(Long/parseLong (nth found 1))
                                               (Long/parseLong (nth found 2))])
-                       (some? acceptance) (assoc "acceptance" acceptance)
+                       (some? acceptance) (assoc "acceptance" (if local? (private/counts acceptance) acceptance))
                        (some? accept-s) (assoc "accept_s" accept-s)
                        tokens (assoc "tokens" tokens)
                        (some? kit-checks) (assoc "kit_checks" kit-checks)
                        (some? kit-bounces) (assoc "kit_bounces" kit-bounces)
-                       (some? kit-result) (assoc "kit_result" kit-result)
+                       (and kit-result (not local?)) (assoc "kit_result" kit-result)
                        (some? work) (assoc "work" work)
                        (state/valid-run-id? run-id) (assoc "run_id" run-id))]
            (state/append-jsonl! (state/history-path env) entry)
@@ -541,11 +554,29 @@
         (let [p @child-proc]
           (when (and (empty? @reported) (seq (or (get env "ASK_NAME" "") "")))
             (log-exit! ctx (if (and p (not (.isAlive ^Process p))) (.exitValue ^Process p) "killed"))))
+        (when (private/env-on? env)
+          (secure-held-reports! env outbox))
         (when-not (has-report-file? outbox)
           (delete-tree-ignore outbox))
         (doseq [ident (vec (keys @requests))]
           (drop-request! ctx ident)))
       nil)))
+
+(defn- secure-held-reports!
+  "Move a local-only child's unrelayed reports out of the outbox. One that cannot be
+  saved is left unreadable rather than lost."
+  [env outbox]
+  (doseq [path (outbox-json-paths outbox)
+          :when (str/starts-with? (str (fs/file-name path)) "report-")]
+    (try
+      (let [text (get (parse-json (decode-utf8 (read-message path))) "text")
+            child (or (get env "ASK_NAME") "report")
+            child (if (path-exists? (private/report-path env child)) (str child ".unsent") child)]
+        (private/save! env child (str text))
+        (fs/delete path))
+      (catch Exception _
+        (try (fs/set-posix-file-permissions path "---------")
+             (catch Exception _ (unlink-ignore path)))))))
 
 (defn- exit-on-signal!
   "Run `cleanup` then exit with 128+signal when the named signal arrives."
@@ -560,6 +591,8 @@
   [{:keys [env] :as ctx} bwrap workspace readonly offline command]
   (let [state-outbox (state/outbox-dir env)
         _ (fs/create-dirs state-outbox)
+        ;; Before the mounts: a directory made later would show inside.
+        _ (try (private/ensure-dir! env) (catch Exception _ nil))
         outbox (make-temp-dir state-outbox)
         requests (atom {})
         reported (atom [])

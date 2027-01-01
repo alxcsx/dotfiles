@@ -119,7 +119,7 @@
                :now-fn (constantly 1000)
                :which-fn (fn [cmd] (str "/bin/" cmd))}
           big-spec {"goal" "g" "files" ["a" "b"]}
-          route (fn [target] (first (#'spawn/route-task ctx target [] big-spec {"local" {} "quick" {}})))
+          route (fn [target] (first (#'spawn/route-task ctx target [] big-spec {"local" {} "quick" {}} false)))
           argv (fn [model] (#'spawn/child-argv ctx "omp" model "" "task" {} "off" "" {} []))]
       (write-text! (fs/path root "agents" "roles.json")
                    (json/generate-string {"local" {"agents" ["opencode:opencode/x-free" "omp:opencode-go/flash"
@@ -157,9 +157,19 @@
                             (pick "read:opencode-go/flash")))
       (is (= [["read:local-general" "explicit"] "read"]
              (let [roles {"read" {}}]
-               [(#'spawn/route-task ctx "read:local-general" [] nil roles)
+               [(#'spawn/route-task ctx "read:local-general" [] nil roles false)
                 (first (#'spawn/role-pin roles "read:local-general"))]))
           "the full target is recorded, so a respawn keeps the model"))))
+
+(deftest local-only-refuses-what-may-leave-the-machine
+  (let [roles {"local" {} "read" {} "quick" {} "implement" {}}
+        require-local! #(#'spawn/require-local! roles %)]
+    (doseq [target ["local" "read" "read:local-general" "omp:llamacpp/local-code"]]
+      (is (nil? (require-local! target)) target))
+    (doseq [target ["quick" "implement" "claude" "claude:opus" "omp:opencode-go/flash" "implement:local-code"]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"local-only is on" (require-local! target)) target))
+    (is (= "local" (first (#'spawn/route-task {} "auto" [] nil roles true)))
+        "auto picks local without asking the cloud judge")))
 
 (deftest sandbox-level-comes-from-flag-spec-then-role
   (let [ctx {:platform "linux" :which-fn (fn [cmd] (str "/bin/" cmd))}

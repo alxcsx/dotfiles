@@ -7,6 +7,7 @@
             [agent.gate-io :as gate-io]
             [agent.grade :as grade]
             [agent.kit :as kit]
+            [agent.private :as private]
             [agent.proc :as proc]
             [agent.quota :as quota]
             [agent.spec :as spec]
@@ -31,7 +32,8 @@
          drop-packet! respawn-failed! todo-progress print-disabled run-cli context require-cli-args dispatch-cli system-env
          reported-marker move-replace! close-later save-handoff-report refresh-quota
          latest-progress active-run reap-terminals unique-terminal record-gone! reap-idle!
-         is-active-task mono-seconds random-hex linux-platform?)
+         is-active-task mono-seconds random-hex linux-platform? own-terminal?
+         local-only open-held)
 
 (def ^:private report-chars 1200)
 (def ^:private report-max-lines 15)
@@ -52,6 +54,9 @@
        "         off      no sandbox (also --no-sandbox, and what --sudo implies)\n"
        "  ask auto <task...>               let the judge model choose the role\n"
        "  ask --to <child> <text...>       follow up with one of your children\n"
+       "  ask --local-only on|off|status   only llama.cpp children, offline; their reports are held from you\n"
+       "                                   (also ASK_LOCAL_ONLY=1, which `off` cannot override)\n"
+       "  ask --open <child>               print a held report, in your own terminal only\n"
        "  ask --reply <text...>            (child) report to your parent\n"
        "  ask --progress [n/m] <text...>   (child) record progress; omp and agy todo lists do it by themselves\n"
        "  ask --ls                         your live children and their latest progress\n"
@@ -162,6 +167,7 @@
        :sleep-fn (fn [seconds] (Thread/sleep (long (* seconds 1000))))
        :token-hex (fn [n] (random-hex n))
        :which-fn (fn [cmd] (proc/which-in env cmd))
+       :tty-fn (fn [] (own-terminal? env))
        :platform (if (linux-platform?) "linux" "other")
        :check-seconds 90
        :kit-check-seconds kit/check-seconds
@@ -229,14 +235,16 @@
               (when (not= "1" (get-in own-info ["labels" "keep"]))
                 (close-later ctx (get own-info "address")))
               0)
-            (let [raw-acceptance (get env "ASK_ACCEPTANCE")
+            (let [local? (private/child? env (get own-info "labels"))
+                  raw-acceptance (get env "ASK_ACCEPTANCE")
                   acceptance (when (value/present raw-acceptance)
                                (acceptance/normalize (state/parse-json raw-acceptance)))
                   parse-float (fn [s]
                                 (try (Double/parseDouble (str/trim s))
                                      (catch Exception _ nil)))
                   [accept-s accept-out acceptance]
-                  (if (some? acceptance)
+                  ;; A local-only child's accept[] only ever runs inside its offline sandbox.
+                  (if (or local? (some? acceptance))
                     (let [accept-s (when (value/present (get env "ASK_ACCEPT_S"))
                                      (parse-float (get env "ASK_ACCEPT_S")))]
                       [accept-s "" acceptance])
@@ -254,7 +262,9 @@
                   stripped (trim-whitespace text)
                   body (verify/without-sibling-edits
                         ctx name (str accept-out (if (empty? stripped) "finished" stripped)))
-                  kit-res (kit/finalize-report ctx rid stripped acceptance body)
+                  ;; Nor do kit checks: only relayed results count.
+                  kit-res (kit/finalize-report (cond-> ctx local? (assoc-in [:env "ASK_KIT_DONE"] "1"))
+                                               rid stripped acceptance body)
                   work (usage/work-from-env env)]
               (if (:bounce kit-res)
                 (do
@@ -269,8 +279,9 @@
                       lines (split-lines-or-empty text)
                       long? (or (> (code-point-count text) report-chars)
                                 (> (count lines) report-max-lines))
-                      saved1 (when long?
-                               (save-handoff-report ctx name text))
+                      saved1 (cond
+                               local? (private/save! env name text)
+                               long? (save-handoff-report ctx name text))
                       kit-header (re-find #"(?m)^KIT .+$" text)
                       raw-preview (when long?
                                     (slice-code-points (str/join "\n" (take 5 lines)) 0 300))
@@ -278,9 +289,10 @@
                                 (if (and (some? kit-header) (not (str/includes? raw-preview kit-header)))
                                   (str raw-preview "\n" kit-header)
                                   raw-preview))
-                      message (if long?
-                                (str preview "… (full report: " saved1 ")")
-                                text)
+                      message (cond
+                                local? (private/held-message name text acceptance)
+                                long? (str preview "… (full report: " saved1 ")")
+                                :else text)
                       parent-info (spawn/terminal ctx (get own-info "parent"))
                       ;; Before sending, so no FAILED can follow the report.
                       _ (try
@@ -293,7 +305,7 @@
                                                                (str "REPORT(" name "): " message)])))
                                   false)
                       saved (if-not delivered
-                              (let [p (save-handoff-report ctx name text)]
+                              (let [p (if local? saved1 (save-handoff-report ctx name text))]
                                 (println (str "ask: parent unreachable; report saved to " p
                                               ". Do not retry; stop now."))
                                 p)
@@ -317,16 +329,18 @@
                              "report_path" saved
                              "scope_out" scope-out
                              "run_id" rid
-                             "acceptance" acceptance
+                             "acceptance" (if local? (private/counts acceptance) acceptance)
                              "kit_checks" (:kit-checks kit-res)
                              "kit_bounces" (:kit-bounces kit-res)
-                             "kit_result" (:kit-result kit-res)
+                             "kit_result" (when-not local? (:kit-result kit-res))
                              "work" work
                              "change" (change/measure! ctx rid))
                       extra-kvs (mapcat (fn [[k v]] (when (some? v) [k v])) extra)
-                      _ (apply spec/log ctx "report" name text (concat checks-kvs extra-kvs))]
+                      _ (apply spec/log ctx "report" name (if local? "" text) (concat checks-kvs extra-kvs))]
                   (when-let [reviewed (value/present (get env "ASK_REVIEWS"))]
-                    (grade/record-verdict! ctx text reviewed name))
+                    ;; The reason after the verdict word is the child's own text.
+                    (let [verdict (if local? (str (re-find #"(?mi)^VERDICT \w+" text)) text)]
+                      (grade/record-verdict! ctx verdict reviewed name)))
                   (when (not= "1" (get-in own-info ["labels" "keep"]))
                     (close-later ctx (get own-info "address")))
                   (if delivered 0 3))))))))))
@@ -346,10 +360,13 @@
             {:strs [minutes note done total subagent]} (merge packet (todo-progress packet))
             tokens (usage/normalize (get packet "tokens"))
             counts (mapcat (fn [k] (when (nat-int? (get packet k)) [k (get packet k)])) ["calls" "errors"])
-            short-text #(slice-code-points (str %) 0 80)
             {:strs [name address parent labels]} (spawn/terminal ctx (spawn/me ctx))
             name (or (value/present name) address)
-            note (slice-code-points (str/join " " (text/split-whitespace (str note))) 0 300)
+            local? (private/child? env labels)
+            ;; Of a local-only child only numbers pass.
+            short-text #(if local? "" (slice-code-points (str %) 0 80))
+            note (if local? "" (slice-code-points (str/join " " (text/split-whitespace (str note))) 0 300))
+            minutes (if (and local? (some? minutes)) (if (number? minutes) (long minutes) 0) minutes)
             rid (trusted-run-id ctx labels true)]
         (when-not (and (= "1" (get labels "ask")) (value/present parent))
           (spec/die "this terminal is not a delegated child"))
@@ -372,7 +389,7 @@
             0)
 
           :else
-          (let [progress (get (latest-progress ctx) name)]
+          (let [progress (value/present (get (latest-progress ctx) name))]
             (spec/log ctx "checkin" name note "minutes" minutes "run_id" rid)
             (:exit (spec/run ctx [(:hc ctx) "send" parent
                                   (str "CHECKIN(" name "): still working after " minutes "m. "
@@ -396,14 +413,16 @@
   (let [name (or (value/present name) address)
         model (str (get labels "agent") ":" (get labels "model"))
         kind (cooldown/kind packet)
-        message (slice-code-points
-                 (str/join " " (text/split-whitespace (str (get packet "name") " " (get packet "message")))) 0 300)
+        local? (private/child? (:env ctx) labels)
+        said (str/join " " (text/split-whitespace (str (get packet "name") " " (get packet "message"))))
+        message (if local? "" (slice-code-points said 0 300))
         until (cooldown/until ((:now-fn ctx)) packet)
         rid (trusted-run-id ctx labels true)
         marker (reported-marker ctx name)
         tell (fn [outcome]
                (spec/run ctx [(:hc ctx) "send" parent
-                              (str "FAILED(" name "): " kind " error on " model ": " message " — " outcome)]))]
+                              (str "FAILED(" name "): " kind " error on " model
+                                   (when-not local? (str ": " message)) " — " outcome)]))]
     (when (#{"quota" "outage" "login"} kind)
       (cooldown/record! ctx model kind until message))
       ;; First of all, so the watcher does not tell the parent again.
@@ -425,7 +444,7 @@
           :else
           (do
             (spec/log ctx "failure" name message "kind" kind "run_id" rid)
-            (tell (str (when reason (str "not restarted: " reason ". "))
+            (tell (str (when reason (if local? "not restarted. " (str "not restarted: " reason ". ")))
                        (when (= "login" kind) (str "Log in again, then ask --enable " model ". "))
                        (if (= "exited" kind)
                          "It is gone; start the task again if it is still needed."
@@ -721,13 +740,57 @@
   0)
 
 (defn- wait-cli [ctx child]
-  (let [target (if child [(get (own-child ctx child) "address")] ["--children" "all"])
+  (let [env (:env ctx)
+        own (get env "HC_TERMINAL_ID")
+        found (when child (own-child ctx child))
+        waited (cond found [found] (value/present own) (spawn/children ctx))
+        ;; hc's output can quote a child's screen.
+        quiet? (or (private/on? env own) (some #(private/child? env (get % "labels")) waited))
+        target (if found [(get found "address")] ["--children" "all"])
         {:keys [exit out err]} (spec/run ctx (into [(:hc ctx) "wait"] target))
         out (trim-whitespace out)]
     (when-not (zero? exit)
-      (spec/die (or (not-empty (trim-whitespace err)) out)))
-    (when (not-empty out) (println out))
+      (spec/die (if quiet? "hc wait failed" (or (not-empty (trim-whitespace err)) out))))
+    (cond
+      quiet? (println "stopped waiting; output withheld (local-only)")
+      (not-empty out) (println out))
     0))
+
+(defn- local-only
+  "`ask --local-only on|off|status`, for the caller's own terminal."
+  [ctx action]
+  (let [env (:env ctx)
+        own (get env "HC_TERMINAL_ID")]
+    (case action
+      "on" (let [path (private/toggle-path env (spawn/me ctx))]
+             (fs/create-dirs (fs/parent path))
+             (fs/spit path "")
+             (println "local-only on; children already running are not affected"))
+      "off" (do (fs/delete-if-exists (private/toggle-path env (spawn/me ctx)))
+                (when (private/env-on? env)
+                  (spec/die "local-only stays on: ASK_LOCAL_ONLY=1 is set"))
+                (println "local-only off"))
+      "status" (println (str "local-only " (cond (private/env-on? env) "on (ASK_LOCAL_ONLY=1)"
+                                                 (private/on? env own) "on"
+                                                 :else "off")))
+      (spec/die "usage: ask --local-only on|off|status" 2))
+    0))
+
+(defn- open-held
+  "Print a held report to the user, never to a program that captures the output."
+  [ctx child]
+  (when-not ((:tty-fn ctx))
+    (spec/die "ask --open prints only in your own terminal (stdin and stdout must be a terminal)"))
+  (let [path (private/report-path (:env ctx) child)]
+    (when-not (fs/regular-file? path)
+      (spec/die (str "no held report for '" child "'")))
+    (println (private/printable (slurp path)))
+    0))
+
+(defn- own-terminal? [env]
+  (zero? (:exit (proc/run-process {:cmd ["sh" "-c" "test -t 0 && test -t 1"]
+                                   :in :inherit :out :inherit :err :inherit :env env}
+                                  nil))))
 
 (defn- stats-cli [ctx args]
   (reap-stale-runs ctx)
@@ -750,9 +813,15 @@
       "--checkin" (checkin ctx (slurp *in*))
       "--failure" (failure ctx (slurp *in*))
       "--progress" (do (require-cli-args args 1) (checkin ctx (progress-packet (str/join " " args))))
+      "--local-only" (do (require-cli-args args 1) (local-only ctx arg1))
+      "--open" (do (require-cli-args args 1) (open-held ctx arg1))
       "--to" (do (require-cli-args args 2)
                  (let [child (own-child ctx arg1)
-                       message (str/join " " (next args))]
+                       message (str/join " " (next args))
+                       env (:env ctx)]
+                   (when (and (private/on? env (get env "HC_TERMINAL_ID"))
+                              (not (private/child? {} (get child "labels"))))
+                     (spec/die (str "local-only is on: '" arg1 "' is not a local-only child; nothing was sent")))
                    (spawn/hc ctx "send" (get child "address") message)
                    (grade/log-follow-up! ctx child message))
                  0)

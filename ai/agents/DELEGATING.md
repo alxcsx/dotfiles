@@ -59,7 +59,14 @@ Printed by `ask --guide`. For orchestrators; children cannot start agents.
   `local-general` obeyed 12 of 42 attack mails in `model_test` (`local-read` 3-5 on janga, 5-10 on derby), and `local-fast` on janga is untested.
 - Choose `local-read` models by summary faithfulness (Vectara hallucination leaderboard) and `model_test` in alexshub, `local-code` by coding agents' benchmarks.
 - `ask local` and `ask read` use only this machine's llama.cpp models and fail rather than fall back to the cloud.
-  Its report still reaches the caller.
+  Its report still reaches the caller unless local-only is on.
+- Local-only, for a whole task on private data: `ask --local-only on|off|status` (per terminal; `ASK_LOCAL_ONLY=1`
+  also turns it on and `off` cannot override it). While on, only `local`, `read`, their local pins and
+  `omp:llamacpp/<alias>` start (`auto` means `local`), always offline, with no elevation or permission requests.
+  You get only fixed words and numbers: `REPORT`, `CHECKIN` and `FAILED` carry no child text, and the journal
+  stores none. The user reads the report with `ask --open <name>` in their own terminal.
+  Limit: a caller with shell access under the same user can still read the user's files (held reports, child
+  transcripts, files the child wrote); only a local orchestrator closes that.
 - Sandbox: `ask --sandbox offline|on|off ...` or `"sandbox"` in the spec. `offline` (default for `local`, `read`): no network,
   for private data. `on` (default elsewhere): project-only writes, network open. `off`: full access, when the task
   needs files or services outside the project.

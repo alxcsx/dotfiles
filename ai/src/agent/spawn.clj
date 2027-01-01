@@ -8,6 +8,7 @@
             [agent.grade :as grade]
             [agent.kit :as kit]
             [agent.models :as models]
+            [agent.private :as private]
             [agent.proc :as proc]
             [agent.quota :as quota]
             [agent.spec :as spec]
@@ -21,7 +22,7 @@
 
 (declare start-watcher! launch! record-launch! pick agent-argv partition-colon role-pin env-string quota* route-task spawn-parent
          child-task child-context warn! env-argv-strings child-argv launch-child!
-         record-start! parent-session print-ungraded ungraded-recent local-model? sandbox-level)
+         record-start! parent-session print-ungraded ungraded-recent local-model? sandbox-level require-local!)
 
 (def ^:private max-children 3)
 (def ^:private max-respawns 3)
@@ -62,7 +63,9 @@
         spec (when spec-path (spec/load-spec ctx spec-path))
         roles (spec/roles-data ctx)
         [rows forced expiring] (quota* ctx)
-        [target routed] (route-task ctx target args spec roles)
+        local-only? (or (true? (get request "local_only")) (private/on? (:env ctx) own))
+        [target routed] (route-task ctx target args spec roles local-only?)
+        _ (when local-only? (require-local! roles target))
         routed (if (pos? attempt) "respawn" routed)
         role-name (or (first (role-pin roles target)) target)
         role-cfg (get roles role-name)
@@ -72,6 +75,8 @@
         ;; A respawn passes the first launch's kits, and keeps who chose them.
         kit-by (get request "kit_by" kit-by)
         [role agent model] (pick ctx target rows (if forced #{} expiring) kits)
+        _ (when (and local-only? (not (local-model? agent model)))
+            (spec/die (str "local-only is on: " agent ":" model " is not a llama.cpp model")))
         effort (if (and spec (not (value/present effort))) (get spec "effort" "") effort)
         effort (if (value/present effort)
                  effort
@@ -82,7 +87,10 @@
                (or (value/present (get spec "sudo_reason"))
                    (when (true? (get spec "needs_sudo")) "declared in spec"))
                sudo)
-        sandbox (sandbox-level ctx agent model sudo [sandbox (get spec "sandbox") (get role-cfg "sandbox")])
+        _ (when (and local-only? (value/present sudo))
+            (spec/die "local-only is on: elevation requests are refused"))
+        sandbox (sandbox-level ctx agent model sudo
+                               (if local-only? ["offline"] [sandbox (get spec "sandbox") (get role-cfg "sandbox")]))
         kit-bundle (when (seq kits) (kit/resolve-kit-bundle ctx kits))
         kit-additions (when (seq kits) (kit/launch-additions ctx agent kit-bundle))
         root (spec/project-root ctx)
@@ -97,7 +105,10 @@
                  (str/replace #"^-+|-+$" ""))
         name (str slug "-" ((:token-hex ctx) 4))
         text (if spec (spec/spec-task spec) (str/join " " args))
-        summary (text/slice-code-points (str/join " " (text/split-whitespace (if spec (get spec "goal") text))) 0 120)
+        ;; The label and the journal are read by cloud agents; a local-only task is in neither.
+        summary (if local-only?
+                  ""
+                  (text/slice-code-points (str/join " " (text/split-whitespace (if spec (get spec "goal") text))) 0 120))
         task (cond-> (child-task text review_of sudo (:task kit-additions))
                (pos? attempt)
                (str "\nAnother agent began this task and stopped on a model error. Check "
@@ -108,18 +119,22 @@
       (warn! (str "ask: warning: kit skill '" missing "' is missing (run `agent-kit sync`)")))
     (let [ask-ctx (cond-> (merge (child-context ctx root own name run-id spec-path spec review_of)
                                  (:env kit-additions))
-                    (get role-cfg "readonly") (assoc "ASK_READONLY" "1"))
+                    (get role-cfg "readonly") (assoc "ASK_READONLY" "1")
+                    ;; No permission request may carry text to the parent.
+                    local-only? (assoc private/env-var "1" "ASK_OUT_OF_SCOPE" "deny" "ASK_AUTOALLOW" "1"))
           child-env (env-argv-strings (:env ctx) ask-ctx)
           argv (child-argv ctx agent model effort task role-cfg sandbox sudo ask-ctx (:argv kit-additions))
           project-id (spec/project-key ctx)
-          labels (state/omap "ask" "1" "role" role "agent" agent "model" model "effort" effort
-                             "project" project-id "project_id" project-id "run_id" run-id
-                             "worktree" (state/resolve-path* root) "task" summary
-                             "keep" (if keep "1" "0") "where" (str project " / " role)
-                             "kit" (str/join "," kits))
+          labels (cond-> (state/omap "ask" "1" "role" role "agent" agent "model" model "effort" effort
+                                     "project" project-id "project_id" project-id "run_id" run-id
+                                     "worktree" (state/resolve-path* root) "task" summary
+                                     "keep" (if keep "1" "0") "where" (str project " / " role)
+                                     "kit" (str/join "," kits))
+                   local-only? (assoc private/label "1"))
           recorded (cond-> (assoc request "target" target)
                      (seq kits) (assoc "kit" kits "kit_by" kit-by)
-                     (some? diff-base) (assoc "diff_base" diff-base))]
+                     (some? diff-base) (assoc "diff_base" diff-base)
+                     local-only? (assoc "local_only" true))]
       ;; Before the launch: the child may fail at once.
       (record-launch! ctx run-id recorded)
       (launch-child! ctx name own keep labels child-env argv (some? (seq (get spec "accept"))) (boolean (seq kits)))
@@ -362,15 +377,30 @@
         (finally
           (try (fs/delete-tree dir) (catch Exception _ nil)))))))
 
-(defn- route-task [ctx target args spec roles]
+(defn- require-local!
+  "Local-only accepts the private roles, their pins and explicit llama.cpp models, and
+  refuses the rest rather than remap it."
+  [roles target]
+  (let [pinned-role (first (role-pin roles target))
+        allowed? (cond
+                   pinned-role (private-roles pinned-role)
+                   (contains? roles target) (private-roles target)
+                   :else (apply local-model? (partition-colon target)))]
+    (when-not allowed?
+      (spec/die (str "local-only is on: '" target "' may leave this machine (use "
+                     (str/join ", " (sort private-roles)) " or omp:llamacpp/<alias>; ask --local-only off)")))))
+
+(defn- route-task [ctx target args spec roles local-only?]
   (let [auto? (= target "auto")
         routed (cond auto? "auto" (contains? roles target) "role" :else "explicit")
-        target (if auto?
+        target (cond
+                 (and auto? local-only?) "local"
+                 auto?
                  (classify ctx (if spec (get spec "goal") (str/join " " args))
                            ;; The judge is a cloud model, so private roles are only ever asked for by name.
                            (apply dissoc roles private-roles))
-                 target)
-        upgrade? (and (= "quick" target) spec
+                 :else target)
+        upgrade? (and (= "quick" target) spec (not local-only?)
                       (or (> (count (get spec "files" [])) 1)
                           (> (text/code-point-count (get spec "goal" "")) 400)))
         chosen (if upgrade? "implement" target)]
@@ -565,7 +595,7 @@
         kit-skills (when (seq kits) (kit/skill-sizes ctx kits))
         config (config-version/snapshot ctx role agent)
         [session parent-model] (parent-session (:env ctx))]
-    (apply spec/log ctx "start" name (str agent ":" model "\n\n" text)
+    (apply spec/log ctx "start" name (str agent ":" model "\n\n" (when-not (= "1" (get labels private/label)) text))
            "role" role "model" (str agent ":" model)
            "pool" pool "routed" routed "effort" effort "run_id" run_id
            "project_id" project_id "project" project "worktree" worktree

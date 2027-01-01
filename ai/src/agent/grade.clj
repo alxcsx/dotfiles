@@ -1,6 +1,7 @@
 (ns agent.grade
   "Judgements of a child's work: grade words, causes, review verdicts and follow-ups."
-  (:require [agent.spec :as spec]
+  (:require [agent.private :as private]
+            [agent.spec :as spec]
             [agent.state :as state]
             [agent.text :as text]
             [clojure.string :as str]))
@@ -85,10 +86,11 @@
              (when quality ["quality" quality])))))
 
 (defn log-follow-up!
-  "Journal a follow-up that was sent to `child`, an hc terminal."
+  "Journal a follow-up that was sent to `child`, an hc terminal; not its words if local-only."
   [ctx {:strs [name address labels]} message]
-  (let [rid (get labels "run_id")]
-    (apply spec/log ctx "followup" (or name address) (text/slice-code-points message 0 followup-chars)
+  (let [rid (get labels "run_id")
+        kept (if (private/child? (:env ctx) labels) "" (text/slice-code-points message 0 followup-chars))]
+    (apply spec/log ctx "followup" (or name address) kept
            (when (state/valid-run-id? rid) ["run_id" rid]))))
 
 (defn- kits-of
