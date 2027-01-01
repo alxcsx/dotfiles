@@ -2,6 +2,7 @@
   {:packages ["linux:systemd"
               "arch:sshfs" "macos:cask:macfuse" "macos:gromgit/fuse/sshfs-mac"]
    :require [[babashka.fs :as fs]
+             [clojure.edn :as edn]
              [dot.systemd :as systemd]
              [dot.ui :as ui]]})
 
@@ -29,24 +30,23 @@
     (link "bin/caffeinate" :into (bin)))
   (ssh-key-step))
 
-(def ^:private malli-coords
-  "{:deps {metosin/malli {:mvn/version \"0.16.4\"}}}")
-
 (defn- stub-linked? [_]
   (and (fs/exists? "/etc/resolv.conf")
        (= stub-resolv (str (fs/real-path "/etc/resolv.conf")))))
 
 (defn- prewarm-step []
-  (step "Warm Babashka Maven cache (malli)"
-    :unless (fs/regular-file?
-             (fs/path (System/getProperty "user.home") ".m2" "repository"
-                      "metosin" "malli" "0.16.4" "malli-0.16.4.jar"))
-    (when-not (zero? (sh {:out :discard}
-                         "bb" "-e"
-                         (str "(require '[babashka.deps :as deps]) (deps/add-deps '"
-                              malli-coords ")")))
-      (ui/line! "[WARNING] Could not download malli into the Maven cache; offline? It will be fetched on first use."))
-    0))
+  (let [bb-edn (str (fs/path (:repo (ctx)) "bb.edn"))
+        deps (delay (:deps (edn/read-string (slurp bb-edn))))]
+    (step "Warm Babashka Maven cache (malli)"
+      :unless (let [version (get-in @deps ['metosin/malli :mvn/version])]
+                (fs/regular-file?
+                 (fs/path (System/getProperty "user.home") ".m2" "repository" "metosin" "malli"
+                          version (str "malli-" version ".jar"))))
+      (when-not (zero? (sh {:out :discard}
+                           "bb" "-e"
+                           (str "(require '[babashka.deps :as deps]) (deps/add-deps '" (pr-str {:deps @deps}) ")")))
+        (ui/line! "[WARNING] Could not download malli into the Maven cache; offline? It will be fetched on first use."))
+      0)))
 
 (defn- ssh-key-step []
   (let [ssh-dir (home ".ssh")
