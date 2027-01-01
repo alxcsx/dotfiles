@@ -195,7 +195,7 @@
 (defn- resolve-suite [arg suites]
   (let [clean (-> arg
                   (str/replace #"^\./" "")
-                  (str/replace #"^(?:[^/]+/)?test/" "")
+                  (str/replace #"^(?:[^/]+/)*?test/" "")
                   (str/replace #"\.clj$" "")
                   (str/replace "/" ".")
                   (str/replace "_" "-"))

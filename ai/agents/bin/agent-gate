@@ -1,5 +1,5 @@
 #!/usr/bin/env bb
-(ns agent.launcher.gate (:require [babashka.classpath :as cp] [babashka.fs :as fs]))
+(ns ai.agents.launcher.gate (:require [babashka.classpath :as cp] [babashka.fs :as fs]))
 (cp/add-classpath (str (fs/path (fs/parent (fs/parent (fs/real-path *file*))) "src")))
-(require 'agent.gate)
-(apply agent.gate/-main *command-line-args*)
+(require 'ai.agents.gate)
+(apply ai.agents.gate/-main *command-line-args*)

@@ -11,7 +11,7 @@
              [dot.os :as os]
              [dot.systemd :as systemd]
              [dot.ui :as ui]
-             [ops.local-ai-pull :as pull]]})
+             [ai.local.local-ai-pull :as pull]]})
 
 (declare detect-local-ai-profile configure-preset! pull-models! enable-daemon-step enable-gpu-mode-step)
 

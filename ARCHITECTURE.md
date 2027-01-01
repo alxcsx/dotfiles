@@ -41,8 +41,8 @@ flowchart LR
 10. **macOS.** Read `macos/desktop/module.clj` for system preferences and desktop tools, then `macos/desktop/aerospace/aerospace.toml` for workspace settings.
     `macos/desktop` needs the `macos/emacs-client` module (`macos/emacs-client/module.clj`). Those steps build the app and register its LaunchAgent.
 11. **AI.** Start in `ai/agents/module.clj` to see what the installer adds, links, merges into existing settings, or runs interactively.
-    Follow `ai/agents/bin/ask` into `ai/agents/src/agent/ask.clj` to see how the command works after installation.
-12. **Local AI.** Read `ai/local/module.clj` for installation, then `ai/local/src/ops/local_ai_pull.clj` for model downloads.
+    Follow `ai/agents/bin/ask` into `ai/agents/src/ai/agents/ask.clj` to see how the command works after installation.
+12. **Local AI.** Read `ai/local/module.clj` for installation, then `ai/local/src/ai/local/local_ai_pull.clj` for model downloads.
     The launcher `ai/local/llamacpp/llama-router.sh` starts `ai/local/llamacpp/llama-proxy.ts`. The proxy runs the inference server and forwards client requests to it.
 
 ## Installer flow
@@ -72,11 +72,11 @@ flowchart LR
     Hooks --> Parent[Parent terminal]
 ```
 
-1. `ai/agents/src/agent/ask.clj` dispatches a launch to `ai/agents/src/agent/spawn.clj`. Routing combines the task or spec with roles, model availability, quota, and kits; start with `ai/agents/config/roles.json`, `ai/agents/config/task.schema.json`, and `ai/agents/config/kits.json` for inputs.
-2. `ai/agents/src/agent/spawn.clj` records the launch and starts the selected harness in a Herdr Core terminal with run context. `ai/agents/src/agent/watch.clj` watches delegated runs.
-3. Harness adapters bridge events to the shared gate. Start with `ai/agents/omp/extensions/agent-gate.ts` or `ai/agents/opencode/plugins/agent-gate.ts`; Claude and Antigravity wire hooks through `ai/agents/claude/settings.json` and `ai/agents/agy/hooks.json`. They all call `ai/agents/src/agent/gate.clj`, which allows or denies each tool call; rules for shell commands are in `ai/agents/src/agent/gate/shell.clj`.
-4. Reports enter `ai/agents/src/agent/ask.clj`; `ai/agents/src/agent/verify.clj` and `ai/agents/src/agent/kit.clj` handle acceptance and run the kit checks, which are defined in `ai/agents/src/agent/kit/checks.clj`. A child with an outbox stages its report as a JSON file for delivery.
-5. `ai/agents/src/agent/state.clj` defines the stored paths and journal. `ai/agents/src/agent/board.clj` and `ai/agents/src/agent/analytics.clj` are readers for run and reporting views; the Herdr app integration starts at `ai/agents/herdr-app/mods/agent-panels/main.js`. Resumable handoffs are a separate CLI path in `ai/agents/src/agent/context.clj`.
+1. `ai/agents/src/ai/agents/ask.clj` dispatches a launch to `ai/agents/src/ai/agents/spawn.clj`. Routing combines the task or spec with roles, model availability, quota, and kits; start with `ai/agents/config/roles.json`, `ai/agents/config/task.schema.json`, and `ai/agents/config/kits.json` for inputs.
+2. `ai/agents/src/ai/agents/spawn.clj` records the launch and starts the selected harness in a Herdr Core terminal with run context. `ai/agents/src/ai/agents/watch.clj` watches delegated runs.
+3. Harness adapters bridge events to the shared gate. Start with `ai/agents/omp/extensions/agent-gate.ts` or `ai/agents/opencode/plugins/agent-gate.ts`; Claude and Antigravity wire hooks through `ai/agents/claude/settings.json` and `ai/agents/agy/hooks.json`. They all call `ai/agents/src/ai/agents/gate.clj`, which allows or denies each tool call; rules for shell commands are in `ai/agents/src/ai/agents/gate/shell.clj`.
+4. Reports enter `ai/agents/src/ai/agents/ask.clj`; `ai/agents/src/ai/agents/verify.clj` and `ai/agents/src/ai/agents/kit.clj` handle acceptance and run the kit checks, which are defined in `ai/agents/src/ai/agents/kit/checks.clj`. A child with an outbox stages its report as a JSON file for delivery.
+5. `ai/agents/src/ai/agents/state.clj` defines the stored paths and journal. `ai/agents/src/ai/agents/board.clj` and `ai/agents/src/ai/agents/analytics.clj` are readers for run and reporting views; the Herdr app integration starts at `ai/agents/herdr-app/mods/agent-panels/main.js`. Resumable handoffs are a separate CLI path in `ai/agents/src/ai/agents/context.clj`.
 
 ## Boundaries and glossary
 
