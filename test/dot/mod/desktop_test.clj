@@ -18,7 +18,7 @@
             [["janga" "arch/desktop" [{:to "core/unix" :kind :hard} {:to "extra/kitty" :kind :hard}]
               ["core/zsh" "dev/base" "dev/backend" "dev/gamedev" "dev/devops" "extra/kitty" "dev/emacs" "core/unix" "arch/desktop" "extra/syncthing" "ai/agents" "extra/herdr" "ai/local"]]
              ["derby" "arch/server" [{:to "core/unix" :kind :hard} {:to "core/zsh" :kind :order-only}]
-              ["core/zsh" "dev/base" "extra/syncthing" "ai/agents" "ai/local" "core/unix" "arch/server"]]]]
+              ["core/zsh" "dev/base" "extra/syncthing" "ai/agents" "ai/local" "core/unix" "arch/server" "extra/backup"]]]]
       (testing host
         (with-redefs [proc/process unexpected pkg/require-pkgs unexpected ui/ask-yn unexpected]
           (let [m (manifest module)
@@ -50,7 +50,7 @@
               ["Install packages: tailscale openssh tmux yazi btop micro" "Enable tailscaled"
                "Sync or authenticate Tailscale" "Enable sshd" "Install logind server power config"
                "Reload systemd-logind" "Add consoleblank=60" "Install network submodule"
-               "Install backup submodule" "Symlink maint" "Shell module 'maint_console'"]]]]
+               "Symlink maint" "Shell module 'maint_console'"]]]]
       (testing host
         (let [ctx (assoc (context root host module) :dry-run true)
               {:keys [requires install]} (manifest module)

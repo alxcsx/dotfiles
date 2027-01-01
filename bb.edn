@@ -1,4 +1,4 @@
-{:paths ["src" "test" "lib/src" "ai/agents/src" "ai/agents/test" "arch/server/test" "ai/local/src" "ai/local/test" "core/unix/src" "core/unix/test" "core/zsh/test"]
+{:paths ["src" "test" "lib/src" "ai/agents/src" "ai/agents/test" "extra/backup/test" "ai/local/src" "ai/local/test" "core/unix/src" "core/unix/test" "core/zsh/test"]
  :deps {metosin/malli {:mvn/version "0.16.4"}}
  :tasks
  {:requires ([babashka.fs :as fs]

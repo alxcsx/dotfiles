@@ -3,7 +3,7 @@
    :needs [core/unix]
    :after [core/zsh]
    :packages ["tailscale" "openssh" "tmux" "yazi" "btop" "micro"
-              "deno" "curl" "jq" "restic" "rclone" "btrfs-progs"]
+              "deno" "curl" "jq"]
    :require [[babashka.fs :as fs]
              [cheshire.core :as json]
              [clojure.string :as str]
@@ -32,8 +32,6 @@
                      "cloudflare-ddns" ["cloudflare-ddns.ts=cloudflare-ddns" "wan-check"])
      (submodule-step "healthguard" "Restart unhealthy labelled containers"
                      "healthguard" ["healthguard"])
-     (submodule-step "backup" "Restic off-site backup, btrfs snapshots, weekly scan"
-                     "backup" ["backup.sh" "btrfs-snapshot.sh" "maintenance-scan.sh"])
      (link "maint_console/bin/maint" :into (bin))
      (shell-links "maint_console" maint)]))
 

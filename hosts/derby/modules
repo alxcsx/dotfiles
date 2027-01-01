@@ -4,3 +4,4 @@ extra/syncthing
 ai/agents
 ai/local
 arch/server
+extra/backup

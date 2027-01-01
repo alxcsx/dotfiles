@@ -116,7 +116,7 @@
 
 (def ^:private extra-globs
   {'dot.runner-test ["test/dot/runner.clj" "bb.edn"]
-   'dot.mod.arch-server-test ["arch/server/**" "hosts/**" "src/dot/**" "lib/**"]
+   'dot.mod.arch-server-test ["arch/server/**" "extra/backup/**" "hosts/**" "src/dot/**" "lib/**"]
    'dot.dot-test ["dot" "src/dot/**" "lib/**" "hosts/**" "**/module.clj" "**/shell/**"]
    'dot.ensure-dir-test ["src/dot/link.clj" "src/dot/step.clj"]
    'dot.isolation-test ["src/dot/main.clj" "src/dot/step.clj" "src/dot/state.clj"]
@@ -130,7 +130,7 @@
    'dot.compat-test ["src/dot/compat.clj" "src/dot/pkg.clj"]
    'dot.mod.ai-test ["ai/agents/**" "extra/herdr/**" "src/dot/**" "lib/**"]
    'dot.mod.base-test ["core/unix/**" "core/zsh/**" "extra/kitty/**" "dev/emacs/**" "macos/**" "hosts/**" "src/dot/**" "lib/**"]
-   'dot.mod.desktop-test ["arch/desktop/**" "arch/server/**" "hosts/**" "src/dot/**" "lib/**"]
+   'dot.mod.desktop-test ["arch/desktop/**" "arch/server/**" "extra/backup/**" "hosts/**" "src/dot/**" "lib/**"]
    'dot.mod.dev-test ["dev/base/**" "dev/backend/**" "dev/gamedev/**" "dev/devops/**" "ai/local/**" "src/dot/**" "lib/**"]})
 
 (defn- glob-pattern [glob]

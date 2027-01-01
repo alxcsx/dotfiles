@@ -1,0 +1,12 @@
+[Unit]
+Description=Read-only btrfs snapshot of @home (undo for accidental file loss)
+Documentation=https://github.com/alxcsx/dotfiles/tree/main/extra/backup
+ConditionPathIsMountPoint=/home
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/bin:/bin
+EnvironmentFile=-/etc/btrfs-snapshot.conf
+ExecStart=/usr/local/bin/btrfs-snapshot
+Nice=10
+IOSchedulingClass=idle

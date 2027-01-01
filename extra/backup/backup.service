@@ -1,0 +1,16 @@
+[Unit]
+Description=Restic backup to Google Drive
+Documentation=https://github.com/alxcsx/dotfiles/tree/main/extra/backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/bin:/bin
+
+# Failures show up as a failed unit (`systemctl --user --failed`, the maint console).
+ExecStart=%h/.local/bin/backup.sh
+
+TimeoutStartSec=3600
+Nice=10
+IOSchedulingClass=idle
