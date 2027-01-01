@@ -116,7 +116,7 @@
 
 (def ^:private extra-globs
   {'dot.runner-test ["test/dot/runner.clj" "bb.edn"]
-   'dot.mod.arch-server-test ["arch_server/**" "hosts/**" "src/dot/**"]
+   'dot.mod.arch-server-test ["arch/server/**" "hosts/**" "src/dot/**"]
    'dot.dot-test ["dot" "src/dot/**" "hosts/**" "**/module.clj" "**/shell/**"]
    'dot.ensure-dir-test ["src/dot/link.clj" "src/dot/step.clj"]
    'dot.isolation-test ["src/dot/main.clj" "src/dot/step.clj" "src/dot/state.clj"]
@@ -128,10 +128,10 @@
    'dot.system-test ["src/dot/system.clj"]
    'dot.systemd-test ["src/dot/systemd.clj"]
    'dot.compat-test ["src/dot/compat.clj" "src/dot/pkg.clj"]
-   'dot.mod.ai-test ["ai/**" "src/dot/**"]
-   'dot.mod.base-test ["unix_base/**" "zsh/**" "kitty/**" "emacs/**" "macos/**" "hosts/**" "src/dot/**"]
-   'dot.mod.desktop-test ["arch_desktop/**" "arch_server/**" "hosts/**" "src/dot/**"]
-   'dot.mod.dev-test ["dev/**" "local-ai/**" "src/dot/**"]})
+   'dot.mod.ai-test ["ai/agents/**" "src/dot/**"]
+   'dot.mod.base-test ["core/unix/**" "core/zsh/**" "extra/kitty/**" "dev/emacs/**" "macos/**" "hosts/**" "src/dot/**"]
+   'dot.mod.desktop-test ["arch/desktop/**" "arch/server/**" "hosts/**" "src/dot/**"]
+   'dot.mod.dev-test ["dev/runtimes/**" "ai/local/**" "src/dot/**"]})
 
 (defn- glob-pattern [glob]
   (let [sb (StringBuilder. "^")]

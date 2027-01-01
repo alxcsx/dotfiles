@@ -12,10 +12,10 @@
   (fs/with-temp-dir [root {}]
     (let [vars {"HOME" (str root) "DOT_OS" "linux" "DOT_DISTRO" "arch"}
           repo (str (fs/real-path "."))
-          module-dir (fs/path repo "arch_server")
+          module-dir (fs/path repo "arch/server")
           {:keys [install requires]} (module/load-module module-dir)
           {:keys [dirs] :as ctx} (assoc (os/platform vars)
-                                        :repo repo :host "derby" :module "arch_server" :module-dir module-dir
+                                        :repo repo :host "derby" :module "arch/server" :module-dir module-dir
                                         :env vars)
           actions (filter #(re-find #"^Install (backup|network|healthguard) submodule" (:desc %)) (install ctx))]
       (is (some #{"deno"} (str/split (:desc (first (requires ctx))) #" ")))

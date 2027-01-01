@@ -12,10 +12,10 @@
 
 (deftest platform-specific-packages-and-steps
   (fs/with-temp-dir [root {}]
-    (let [dev-linux (make-ctx root "dev" :os-name "linux")
-          dev-mac (make-ctx root "dev" :os-name "darwin")
-          ai-linux (make-ctx root "local-ai" :os-name "linux")
-          ai-mac (make-ctx root "local-ai" :os-name "darwin")
+    (let [dev-linux (make-ctx root "dev/runtimes" :os-name "linux")
+          dev-mac (make-ctx root "dev/runtimes" :os-name "darwin")
+          ai-linux (make-ctx root "ai/local" :os-name "linux")
+          ai-mac (make-ctx root "ai/local" :os-name "darwin")
           dev-linux-steps ((:install dev-manifest) dev-linux)
           dev-mac-steps ((:install dev-manifest) dev-mac)
           ai-linux-steps ((:install local-ai-manifest) ai-linux)
@@ -47,7 +47,7 @@
 
 (deftest languages-install-before-what-builds-on-them
   (fs/with-temp-dir [root {}]
-    (let [descs (mapv :desc ((:install dev-manifest) (make-ctx root "dev")))
+    (let [descs (mapv :desc ((:install dev-manifest) (make-ctx root "dev/runtimes")))
           chain ["Install python@latest through mise" "Install erlang@29.0.4 through mise"
                  "Install elixir@latest through mise" "Link mise's current Elixir"
                  "Symlink Elixir runner path for elixir-ls"]]
@@ -59,10 +59,10 @@
       (with-redefs [fs/which (constantly nil)
                     ui/ask-input unexpected
                     ui/ask-yn unexpected]
-        (doseq [[module manifest os-name] [["dev" dev-manifest "linux"]
-                                           ["dev" dev-manifest "darwin"]
-                                           ["local-ai" local-ai-manifest "linux"]
-                                           ["local-ai" local-ai-manifest "darwin"]]]
+        (doseq [[module manifest os-name] [["dev/runtimes" dev-manifest "linux"]
+                                           ["dev/runtimes" dev-manifest "darwin"]
+                                           ["ai/local" local-ai-manifest "linux"]
+                                           ["ai/local" local-ai-manifest "darwin"]]]
           (let [ctx (make-ctx root module :os-name os-name)
                 steps ((:install manifest) ctx)]
             (is (zero? (:exit (dry-run! ctx steps))) (str module " on " os-name))
@@ -71,7 +71,7 @@
 
 (deftest elixir-link-resolves-at-runtime
   (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "dev")
+    (let [ctx (make-ctx root "dev/runtimes")
           dest (fs/path (:home (:dirs ctx)) ".local/share/mise/current-elixir")
           target (fs/path root "elixir version ")
           result (atom nil)
@@ -108,7 +108,7 @@
   (doseq [[vram expected] [[nil "cpu"] ["6999 MiB\n" "cpu"] ["7000 MiB\n" "gpu-8gb"]
                            ["13999 MiB\n" "gpu-8gb"] ["14000 MiB\n" "gpu-16gb"]]]
     (fs/with-temp-dir [root {}]
-      (let [ctx (make-ctx root "local-ai")
+      (let [ctx (make-ctx root "ai/local")
             config (fs/path root "config" "llamacpp")
             preset (fs/file config "models-preset.ini")
             prompts (atom [])]
@@ -135,12 +135,12 @@
               (is (zero? exit) err)
               (is (= [expected "Download models (--profile gpu-8gb) now?"] @prompts))
               (is (str/includes? err "To download models later: local-ai-pull --profile gpu-8gb"))
-              (let [template (slurp (str (fs/path repo "local-ai" "profiles" "gpu-8gb.ini")))]
+              (let [template (slurp (str (fs/path repo "ai/local" "profiles" "gpu-8gb.ini")))]
                 (is (= (str/replace template "__MODELS_DIR__" (str (fs/path config "models"))) (slurp preset)))))))))))
 
 (deftest local-ai-displays-diff-and-backs-up-confirmed-preset
   (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "local-ai" :host "janga")
+    (let [ctx (make-ctx root "ai/local" :host "janga")
           config (fs/create-dirs (fs/path root "config" "llamacpp"))
           preset (fs/file config "models-preset.ini")
           original "custom-preset=true\n"
@@ -165,7 +165,7 @@
 
 (deftest local-ai-enables-daemon-only-after-confirmation
   (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "local-ai" :host "janga")
+    (let [ctx (make-ctx root "ai/local" :host "janga")
           calls (atom [])
           accept? (atom false)]
       (with-redefs [fs/which (fn [cmd] (when (= cmd "systemctl") cmd))
@@ -186,7 +186,7 @@
 
 (deftest omnisharp-downloads-to-temp-file
   (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "dev" :os-name "linux")
+    (let [ctx (make-ctx root "dev/runtimes" :os-name "linux")
           step (find-step ((:install dev-manifest) ctx)
                           "Install or update OmniSharp language server")
           payload (byte-array (map unchecked-byte [0x1f 0x8b 0x08 0x00 0xff 0xfe 0x80 0x00 0x9c]))
@@ -227,7 +227,7 @@
 
 (deftest requires-skips-mise-when-pacman-managed
   (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "dev" :os-name "linux" :distro "arch")]
+    (let [ctx (make-ctx root "dev/runtimes" :os-name "linux" :distro "arch")]
       (with-redefs [fs/which (fn [cmd] (when (= cmd "pacman") "/usr/bin/pacman"))
                     proc/process (fn [{:keys [cmd]}]
                                    (delay (if (= cmd ["pacman" "-Qq" "mise"])
@@ -239,10 +239,10 @@
 (def ^:private repo (str (fs/canonicalize ".")))
 
 (def ^:private dev-manifest
-  (module/load-module (str (fs/path repo "dev"))))
+  (module/load-module (str (fs/path repo "dev/runtimes"))))
 
 (def ^:private local-ai-manifest
-  (module/load-module (str (fs/path repo "local-ai"))))
+  (module/load-module (str (fs/path repo "ai/local"))))
 
 (defn- test-dirs [root]
   {:home (str (fs/path root "home"))

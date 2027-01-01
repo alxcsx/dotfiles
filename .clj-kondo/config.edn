@@ -4,7 +4,7 @@
  ;; <module>/module.clj files all live in `module.clj`; the namespace is the module name,
  ;; and tests call into them through that name after `load-file`.
  :linters {:namespace-name-mismatch {:level :off}
-           :unresolved-namespace {:exclude [ai dot.module]}
+           :unresolved-namespace {:exclude [ai.agents dot.module]}
            ;; defmodule refers every verb; a module uses only some.
            :unused-referred-var {:exclude {dot.module [requires install step sh sh-interactive ok? out which on os? ctx here host-file home config bin
                                                        data cache state-home units mkdir link link-tree shell-links

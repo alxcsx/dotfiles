@@ -1,0 +1,19 @@
+# Glance dashboard (generic template). Instance mounts live in units/glance.container.d/10-instance.conf
+# (config dir at /app/config, optional read-only stats path). Host network; bind to loopback in glance.yml.
+[Unit]
+Description=Glance dashboard
+
+[Container]
+# Pinned: Glance has shipped breaking config changes pre-1.0. docker.io, not ghcr.io (GHCR 403s on some networks).
+Image=docker.io/glanceapp/glance:v0.8.7
+ContainerName=glance
+Network=host
+# Docker-API socket for the docker-containers widget (root-equivalent; drop it if the widget is unused).
+Volume=%t/podman/podman.sock:/run/podman/podman.sock
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

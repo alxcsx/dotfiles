@@ -1,8 +1,8 @@
-dev
-zsh
-kitty
-emacs
-arch_desktop
-syncthing
-ai
-local-ai
+dev/runtimes
+core/zsh
+extra/kitty
+dev/emacs
+arch/desktop
+extra/syncthing
+ai/agents
+ai/local

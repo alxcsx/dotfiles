@@ -3,14 +3,28 @@
             [clojure.java.io :as io]
             [clojure.string :as str]))
 
-(defn read-state [{:keys [state-file]}]
+(def renamed
+  "Module names before modules moved into group folders."
+  {"ai" "ai/agents", "arch_desktop" "arch/desktop", "arch_server" "arch/server", "dev" "dev/runtimes",
+   "emacs" "dev/emacs", "kitty" "extra/kitty", "local-ai" "ai/local", "macos" "macos/desktop",
+   "syncthing" "extra/syncthing", "unix_base" "core/unix", "zsh" "core/zsh"})
+
+(declare current-row row-module)
+
+(defn read-state
+  "The state file's rows, old module names read as the new ones."
+  [{:keys [state-file]}]
   (if (fs/regular-file? state-file)
-    (into [] (remove empty?) (str/split (slurp state-file) #"\n"))
+    (into [] (comp (remove empty?) (map current-row) (distinct)) (str/split (slurp state-file) #"\n"))
     []))
 
 (defn row-module [row]
   (let [end (str/index-of row "|")]
     (if end (subs row 0 end) row)))
+
+(defn- current-row [row]
+  (let [module (row-module row)]
+    (str (renamed module module) (subs row (count module)))))
 
 (defn installed? [rows module]
   (let [prefix (str module "|installed")]

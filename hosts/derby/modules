@@ -1,6 +1,6 @@
-dev
-zsh
-syncthing
-ai
-local-ai
-arch_server
+dev/runtimes
+core/zsh
+extra/syncthing
+ai/agents
+ai/local
+arch/server

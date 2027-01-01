@@ -1,11 +1,14 @@
 # Writing a dot module
 
-Put `module.clj` in the module directory. Start with `dot.module/defmodule`
-instead of `ns`. Add one `install` form. This is all of `kitty/module.clj`:
+Put `module.clj` in the module directory. Any folder with one is a module, at any
+depth, and its name is its path from the repo root (`core/unix`); the folders above
+it only group modules. Hosts files, `:needs` and `:after` use that full name, and the
+`defmodule` symbol writes it with dots (`core.unix`). Start with `dot.module/defmodule`
+instead of `ns`. Add one `install` form. This is all of `extra/kitty/module.clj`:
 
 ```clojure
-(dot.module/defmodule kitty
-  {:after [zsh]
+(dot.module/defmodule extra.kitty
+  {:after [core/zsh]
    :packages ["cask:kitty" "linux:kitty"]})
 
 (install
@@ -29,8 +32,8 @@ Use `step` for a custom action. Put steps that run before `install` in `requires
 
 All keys are optional.
 
-- `:needs [dev]` adds the module if it is not installed and runs it first.
-- `:after [zsh]` puts `zsh` first if it is already selected. Both `:needs` and
+- `:needs [dev/runtimes]` adds the module if it is not installed and runs it first.
+- `:after [core/zsh]` puts `core/zsh` first if it is already selected. Both `:needs` and
   `:after` order selected modules, even under `--no-deps`.
 - `:os #{:linux :macos}` limits the module to the named operating systems or
   distributions. Leave it out to allow all of them.
@@ -61,12 +64,13 @@ All keys are optional.
 ## Shell snippets
 
 The installer links `shell/env.zsh` and `shell/rc.zsh` automatically when present
-in the module directory. `env.zsh` has two readers:
+in the module directory, linked as the module name with `-` for `/`
+(`ai-agents.zsh`). `env.zsh` has two readers:
 
 | Reader | Which `env.zsh` files | Shell |
 |---|---|---|
-| `./dot install` commands (`src/dot/exec.clj`) | every top-level module in the checkout, installed or not | Bash |
-| your Zsh sessions (`zsh/.zshenv`) | files linked in `conf.d/env/` when their module was installed | Zsh |
+| `./dot install` commands (`src/dot/exec.clj`) | every `shell/env.zsh` in the checkout, installed or not | Bash |
+| your Zsh sessions (`core/zsh/.zshenv`) | files linked in `conf.d/env/` when their module was installed | Zsh |
 
 An install step can see a variable that your shell does not. Write `env.zsh`
 so it works in both shells. `--dry-run` sources none of these files. `rc.zsh`
@@ -78,7 +82,7 @@ is Zsh only.
 module forms:
 
 ```clojure
-{:depends  [{:to "zsh" :kind :order-only}] ; :needs -> :hard, :after -> :order-only
+{:depends  [{:to "core/zsh" :kind :order-only}] ; :needs -> :hard, :after -> :order-only
  :os       []                              ; empty = unrestricted
  :requires (fn [ctx] steps)                ; :packages, then the requires form
  :install  (fn [ctx] steps)}               ; the install form, then the shell/ links

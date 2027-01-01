@@ -4,8 +4,10 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dot.main :as main]
+            [dot.migrate :as migrate]
             [dot.module :as module]
-            [dot.os :as os]))
+            [dot.os :as os]
+            [dot.state :as state]))
 
 (declare repo make-env put! module! raw-module! plan expected-plan expect-failure os-fixture!)
 
@@ -13,12 +15,12 @@
   (fs/with-temp-dir [root {}]
     (let [env (make-env root)]
       (testing "hard dependencies are added transitively; order-only ones are not"
-        (expected-plan env ["install" "local-ai"] "dev\nlocal-ai\n"))
+        (expected-plan env ["install" "ai/local"] "dev/runtimes\nai/local\n"))
       (testing "--no-deps skips hard dependencies"
-        (expected-plan env ["install" "--no-deps" "ai"] "ai\n"))
+        (expected-plan env ["install" "--no-deps" "ai/agents"] "ai/agents\n"))
       (testing "requested order wins where dependencies allow"
-        (expected-plan env ["install" "dev"] "dev\n")
-        (expected-plan env ["install" "dev" "zsh"] "zsh\ndev\n"))
+        (expected-plan env ["install" "dev/runtimes"] "dev/runtimes\n")
+        (expected-plan env ["install" "dev/runtimes" "core/zsh"] "core/zsh\ndev/runtimes\n"))
       (testing "unknown module"
         (expect-failure env ["install" "does-not-exist"] "Unknown module: does-not-exist")))))
 
@@ -26,13 +28,13 @@
   (fs/with-temp-dir [root {}]
     (testing "derby via normalized DOT_HOST"
       (expected-plan (make-env root {:host "DERBY.example"}) []
-                     "zsh\ndev\nsyncthing\nai\nlocal-ai\nunix_base\narch_server\n"))
+                     "core/zsh\ndev/runtimes\nextra/syncthing\nai/agents\nai/local\ncore/unix\narch/server\n"))
     (testing "janga"
       (expected-plan (make-env root {:host "janga"}) ["install"]
-                     "zsh\ndev\nkitty\nemacs\nunix_base\narch_desktop\nsyncthing\nai\nlocal-ai\n"))
+                     "core/zsh\ndev/runtimes\nextra/kitty\ndev/emacs\ncore/unix\narch/desktop\nextra/syncthing\nai/agents\nai/local\n"))
     (testing "macos host"
-      (expected-plan (make-env root {:host "mac" :os "darwin" :distro "macos"}) ["install" "macos"]
-                     "unix_base\nmacos/emacs-client\nmacos\n"))
+      (expected-plan (make-env root {:host "mac" :os "darwin" :distro "macos/desktop"}) ["install" "macos/desktop"]
+                     "core/unix\nmacos/emacs-client\nmacos/desktop\n"))
     (testing "unlisted host"
       (expect-failure (make-env root {:host "unlisted"}) ["install"] "hosts/unlisted/modules"))))
 
@@ -75,20 +77,20 @@
 
 (deftest shell-modules-install-after-zsh
   (fs/with-temp-dir [root {}]
-    (doseq [shell-dir (sort-by str (fs/glob repo "*/shell"))
-            :when (fs/directory? shell-dir)
-            :let [module (str (fs/file-name (fs/parent shell-dir)))]
-            :when (not= module "zsh")]
+    (doseq [shell-dir (sort-by str (fs/glob repo "**/shell"))
+            :when (and (fs/directory? shell-dir) (fs/exists? (fs/path (fs/parent shell-dir) "module.clj")))
+            :let [module (str (fs/relativize repo (fs/parent shell-dir)))]
+            :when (not= module "core/zsh")]
       (testing module
-        (let [opts (when (= module "macos") {:os "macos" :distro "macos"})]
-          (expected-plan (make-env root opts) ["--no-deps" "install" module "zsh"] (str "zsh\n" module "\n")))))))
+        (let [opts (when (= module "macos/desktop") {:os "macos" :distro "macos"})]
+          (expected-plan (make-env root opts) ["--no-deps" "install" module "core/zsh"] (str "core/zsh\n" module "\n")))))))
 
 (deftest host-lists-resolve-without-cycles
   (fs/with-temp-dir [root {}]
     (doseq [host-file (sort-by str (fs/glob repo "hosts/*/modules"))
             :when (fs/regular-file? host-file)]
       (let [host (str (fs/file-name (fs/parent host-file)))
-            macos? (some #{"macos"} (str/split-lines (slurp (str host-file))))
+            macos? (some #{"macos/desktop"} (str/split-lines (slurp (str host-file))))
             env (make-env root (cond-> {:host host}
                                  macos? (assoc :os "macos" :distro "macos")))
             {:keys [exit err]} (plan env "install")]
@@ -132,14 +134,43 @@
                      (assoc env :module "core/unix"))]
           (is (some #(str/ends-with? (last (:cmd %)) "conf.d/rc/core-unix.zsh") steps)))))))
 
+(deftest old-module-names-in-state
+  (fs/with-temp-dir [root {}]
+    (let [env (make-env root)]
+      (fs/create-dirs (:state-dir env))
+      (spit (:state-file env) "ai|installed\nunix_base|installed\ncore/unix|installed\n")
+      (is (= ["ai/agents|installed" "core/unix|installed"] (state/read-state env)))
+      (expected-plan env ["install" "arch/desktop"] "extra/kitty\narch/desktop\n")
+      (state/write-installed! env "dev/runtimes")
+      (is (= "ai/agents|installed\ncore/unix|installed\ndev/runtimes|installed\n" (slurp (:state-file env)))))))
+
+(deftest old-and-dangling-shell-links-are-removed
+  (fs/with-temp-dir [root {}]
+    (let [env (make-env root {:repo-dir (str (fs/path root "repo")) :host "testhost"})
+          conf (fs/path (get-in env [:dirs :config]) "zsh" "conf.d" "env")
+          snippet (fs/path root "repo" "ai" "agents" "shell" "env.zsh")
+          link! (fn [link target] (fs/create-sym-link (fs/path conf link) (str target)))]
+      (put! (fs/file snippet) "")
+      (fs/create-dirs conf)
+      (link! "ai.zsh" (fs/path root "repo" "ai" "shell" "env.zsh"))
+      (link! "dev.zsh" snippet)
+      (link! "gone.zsh" (fs/path root "repo" "gone" "env.zsh"))
+      (link! "ai-agents.zsh" snippet)
+      (link! "theirs.zsh" (fs/path root "elsewhere"))
+      (put! (fs/file conf "own.zsh") "")
+      (let [[step] (filter #(= "Remove old or dangling shell module links" (:desc %)) (migrate/migration-steps env))]
+        (is ((:run-if step) env))
+        ((:fn step) env))
+      (is (= ["ai-agents.zsh" "own.zsh" "theirs.zsh"] (sort (map (comp str fs/file-name) (fs/list-dir conf))))))))
+
 (deftest plan-leaves-state-file-absent
   (fs/with-temp-dir [root {}]
     (let [env (make-env root {:host "derby"})]
-      (expected-plan env ["install"] "zsh\ndev\nsyncthing\nai\nlocal-ai\nunix_base\narch_server\n")
+      (expected-plan env ["install"] "core/zsh\ndev/runtimes\nextra/syncthing\nai/agents\nai/local\ncore/unix\narch/server\n")
       (is (not (fs/exists? (:state-dir env))))
       (fs/create-dirs (:state-dir env))
       (spit (:state-file env) "dev|installed\n")
-      (expected-plan env ["install" "ai"] "ai\n")
+      (expected-plan env ["install" "ai/agents"] "ai/agents\n")
       (is (not (fs/exists? (fs/file (:state-dir env) "host")))))))
 
 (deftest dot-entrypoint-plans
@@ -156,7 +187,7 @@
                                              "DOT_DISTRO" "arch"
                                              "DOT_NO_BOOTSTRAP" "1"}})]
       (is (zero? (:exit result)) (:err result))
-      (is (= "zsh\ndev\nsyncthing\nai\nlocal-ai\nunix_base\narch_server\n" (:out result)))
+      (is (= "core/zsh\ndev/runtimes\nextra/syncthing\nai/agents\nai/local\ncore/unix\narch/server\n" (:out result)))
       (is (not (fs/exists? state))))))
 
 (def ^:private repo (str (fs/canonicalize ".")))

@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the Cloudflare DDNS update every 5 minutes
+Documentation=https://github.com/alxcsx/dotfiles/tree/main/arch/server/network
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

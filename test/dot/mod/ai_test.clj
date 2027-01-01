@@ -8,25 +8,25 @@
             [dot.os :as os]
             [dot.step :as step]))
 (def ^:private repo (str (fs/canonicalize ".")))
-(module/load-module (str (fs/path repo "ai")))
+(module/load-module (str (fs/path repo "ai/agents")))
 
 (declare make-env cli refuse-execution)
 
 (deftest plan-matches-expected-order
   (fs/with-temp-dir [root {}]
     (doseq [host ["janga" "derby"]]
-      (let [{:keys [exit out err]} (cli (make-env root {:host host}) "--plan" "install" "ai")]
+      (let [{:keys [exit out err]} (cli (make-env root {:host host}) "--plan" "install" "ai/agents")]
         (is (zero? exit) err)
-        (is (= "dev\nai\n" out))))))
+        (is (= "dev/runtimes\nai/agents\n" out))))))
 
 (deftest dry-run-covers-ai-steps-without-side-effects
   (doseq [host ["janga" "derby"]]
     (testing host
       (fs/with-temp-dir [root {}]
         (let [env (make-env root {:host host})
-              {:keys [exit err]} (cli env "--dry-run" "--no-deps" "install" "ai")]
+              {:keys [exit err]} (cli env "--dry-run" "--no-deps" "install" "ai/agents")]
           (is (zero? exit) err)
-          (is (str/includes? err "=== [ Module: ai ] ==="))
+          (is (str/includes? err "=== [ Module: ai/agents ] ==="))
           (doseq [text ["Install packages: claude-code cc-switch"
                         "Install ast-grep@latest through mise"
                         "Install or update pgcli (uv)"
@@ -37,24 +37,24 @@
                         "Sync agent kits"
                         "Remove stale links"
                         "Log in to OpenCode Go (omp)"
-                        "Shell module 'ai' (env)"]]
+                        "Shell module 'ai-agents' (env)"]]
             (is (str/includes? err text) (str "missing " text)))
           (is (not (fs/exists? (fs/path root "state")))))))))
 
 (deftest deep-merge-patch-semantics
   (testing "recursive map merge and vector/scalar replacement"
     (is (= {"a" {"x" 1 "y" 2 "z" 3} "v" [3 4] "s" "new"}
-           (ai/deep-merge-patch
+           (ai.agents/deep-merge-patch
             {"a" {"x" 1 "y" 0} "v" [1 2] "s" "old"}
             {"a" {"y" 2 "z" 3} "v" [3 4] "s" "new"}))))
   (testing "nil removes keys top-level and nested"
     (is (= {"keep" 1 "nested" {"a" 1}}
-           (ai/deep-merge-patch
+           (ai.agents/deep-merge-patch
             {"keep" 1 "drop" 2 "nested" {"a" 1 "b" 2}}
             {"drop" nil "nested" {"b" nil}}))))
   (testing "non-map target replaced by map patch"
     (is (= {"a" {"x" 1}}
-           (ai/deep-merge-patch {"a" 42} {"a" {"x" 1 "y" nil}})))))
+           (ai.agents/deep-merge-patch {"a" 42} {"a" {"x" 1 "y" nil}})))))
 
 (deftest merge-json-step-host-overlay-and-skip
   (fs/with-temp-dir [root {}]
@@ -70,7 +70,7 @@
       (spit (str base-file) (json/generate-string {"model" "opus" "removeMe" nil "nested" {"b" 20 "c" 30} "arr" [1 2]}))
       (spit (str overlay-file) (json/generate-string {"model" "sonnet" "nested" {"c" nil "d" 40} "arr" [3]}))
 
-      (let [{:keys [desc skip-if fn]} (ai/merge-json-step "Merge test settings" "claude/settings.json" dest)]
+      (let [{:keys [desc skip-if fn]} (ai.agents/merge-json-step "Merge test settings" "claude/settings.json" dest)]
         (is (= "Merge test settings" desc))
         (is (false? (skip-if ctx)))
         (fn ctx)
@@ -84,7 +84,7 @@
       (testing "other host without overlay ignores janga overlay"
         (let [derby-ctx {:module-dir (str mod-dir) :host "derby"}
               derby-dest (fs/path root "dest" "derby.json")
-              {:keys [skip-if fn]} (ai/merge-json-step "Merge derby" "claude/settings.json" derby-dest)]
+              {:keys [skip-if fn]} (ai.agents/merge-json-step "Merge derby" "claude/settings.json" derby-dest)]
           (is (false? (skip-if derby-ctx)))
           (fn derby-ctx)
           (is (= {"model" "opus" "nested" {"b" 20 "c" 30} "arr" [1 2]}
@@ -94,7 +94,7 @@
       (testing "no-op skip when destination already matches"
         (let [noop-dest (fs/path root "dest" "noop.json")
               _ (spit (str noop-dest) (json/generate-string {"model" "sonnet" "nested" {"b" 20 "d" 40} "arr" [3] "extra" 1}))
-              {:keys [skip-if]} (ai/merge-json-step "Noop" "claude/settings.json" noop-dest)]
+              {:keys [skip-if]} (ai.agents/merge-json-step "Noop" "claude/settings.json" noop-dest)]
           (is (true? (skip-if ctx))))))))
 
 (defn- make-env [root {:keys [os distro host]}]

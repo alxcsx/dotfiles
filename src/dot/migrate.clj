@@ -1,15 +1,17 @@
 (ns dot.migrate
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
-            [dot.os :as os]))
+            [dot.os :as os]
+            [dot.state :as state]))
 
-(declare strip-old-zsh-blocks!)
+(declare strip-old-zsh-blocks! stale-shell-links)
 
-(defn migration-steps [{:keys [dirs] :as ctx}]
+(defn migration-steps [{:keys [dirs repo] :as ctx}]
   (let [zdot (or (not-empty (os/env ctx "ZDOTDIR"))
                  (fs/path (:config dirs) "zsh"))
         snippets (fs/path zdot ".dotsh")
-        rc (fs/absolutize (fs/path zdot ".zshrc.local"))]
+        rc (fs/absolutize (fs/path zdot ".zshrc.local"))
+        stale (delay (stale-shell-links repo (fs/path zdot "conf.d")))]
     [{:desc "Remove obsolete .dotsh snippets"
       :run-if (fn [_] (fs/directory? snippets))
       :cmd ["rm" "-rf" (str snippets)]}
@@ -17,7 +19,24 @@
       :run-if (fn [_] (and (fs/regular-file? rc)
                            (re-find #">>> dotfiles .* module >>>" (slurp (str rc)))))
       :backup (str rc)
-      :fn (fn [_] (strip-old-zsh-blocks! rc))}]))
+      :fn (fn [_] (strip-old-zsh-blocks! rc))}
+     {:desc "Remove old or dangling shell module links"
+      :run-if (fn [_] (seq @stale))
+      :fn (fn [_] (run! fs/delete @stale))}]))
+
+(defn- stale-shell-links
+  "Links below conf.d that point into the repo and are dangling or named after an old module name.
+   An old name's dangling link counts wherever it points."
+  [repo conf]
+  (let [roots (when repo (distinct [(str (fs/absolutize repo) "/") (str (fs/real-path repo) "/")]))]
+    (vec (for [kind ["env" "rc"]
+               link (sort (fs/glob (fs/path conf kind) "*.zsh"))
+               :when (fs/sym-link? link)
+               :let [old? (contains? state/renamed (str/replace (str (fs/file-name link)) #"\.zsh$" ""))
+                     ours? (some #(str/starts-with? (str (fs/read-link link)) %) roots)
+                     dangling? (not (fs/exists? link))]
+               :when (or (and old? (or ours? dangling?)) (and ours? dangling?))]
+           link))))
 
 (def ^:private old-zsh-block
   #"(?dm)^# >>> dotfiles .* module >>>(?:\n|\z)(?s:.*?)(?:^# <<< dotfiles .* module <<<(?:\n|\z)|\z)")

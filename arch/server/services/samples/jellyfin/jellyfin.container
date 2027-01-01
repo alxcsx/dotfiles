@@ -1,0 +1,17 @@
+# Jellyfin (generic template). Instance: units/<name>.container.d/10-instance.conf sets TZ, the
+# /config /cache /media volumes and the render device (iGPU transcode, no group changes needed).
+[Unit]
+Description=Jellyfin media server
+
+[Container]
+# Pinned by digest (12.2.x at pin time). Bump deliberately.
+Image=docker.io/jellyfin/jellyfin@sha256:da3cd1e48322a35e4b60f3d0a49fca2649e7acce90346dd6e42db777f94e3bbd
+ContainerName=jellyfin
+PublishPort=8096:8096
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

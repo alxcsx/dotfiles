@@ -101,7 +101,7 @@
         path (str/join ":" (distinct (concat [(dirs :bin) (str mise-data "/shims") (str (dirs :home) "/.local/bin")]
                                              (str/split (base "PATH" "") #":" -1))))
         base (assoc base "PATH" path "UV_PYTHON_PREFERENCE" "system")
-        ;; Every module's snippet, installed or not, read by Bash; zsh/.zshenv reads only the
+        ;; Every module's snippet, installed or not, read by Bash; core/zsh/.zshenv reads only the
         ;; installed ones. See "Shell snippets" in src/dot/README.md.
         sources (mapv (comp str fs/absolutize) (sort (fs/glob repo "**/shell/env.zsh")))]
     (if (and (not dry-run) (seq sources))

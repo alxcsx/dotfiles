@@ -14,7 +14,7 @@
     (let [ctx (fixture root)
           report (str (fs/path root "report"))]
       (fs/create-dirs (fs/path root "dev" "shell"))
-      (fs/copy "dev/shell/env.zsh" (fs/path root "dev" "shell" "env.zsh"))
+      (fs/copy "dev/runtimes/shell/env.zsh" (fs/path root "dev" "shell" "env.zsh"))
       (put! (fs/path root "tools" "module.clj")
             (str "(dot.module/defmodule tools {})\n"
                  "(install (step \"Install mise and a shim\" (sh \"/bin/sh\" \"setup.sh\"))\n"

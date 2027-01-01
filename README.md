@@ -7,16 +7,21 @@ skip these installs.
 
 ## Modules
 
-- `dev/` - Core development tools (`mise`, `uv`, XDG environment variables)
-- `zsh/` - Zsh configuration and aliases
-- `kitty/` - Kitty terminal configuration
-- `emacs/` - Emacs configuration and launchers
-- `unix_base/` - Shared Unix host setup
-- `arch_desktop/` - Arch Linux desktop environment (Hyprland, Noctalia)
-- `arch_server/` - Arch Linux server helpers, including the tty1 `maint_console` (see [its README](arch_server/maint_console/README.md))
-- `ai/` - Tools for running and coordinating agents (`ask`, `agent-gate`, `agent-quota`, `omp`, `claude`, `agy`)
-- `local-ai/` - Local `llama.cpp` router (`llamacpp-daemon.service`), presets for hosts and hardware, and a GGUF model downloader (`local-ai-pull`)
-- `macos/` - macOS-specific setup
+A module is any folder with a `module.clj`, named by its path from the repo root
+(`core/unix`). The folders above it (`core/`, `ai/`) only group modules.
+
+- `dev/runtimes/` - Core development tools (`mise`, `uv`, XDG environment variables)
+- `core/zsh/` - Zsh configuration and aliases
+- `extra/syncthing/` - Syncthing folder sync between machines
+- `extra/kitty/` - Kitty terminal configuration
+- `dev/emacs/` - Emacs configuration and launchers
+- `core/unix/` - Shared Unix host setup
+- `arch/desktop/` - Arch Linux desktop environment (Hyprland, Noctalia)
+- `arch/server/` - Arch Linux server helpers, including the tty1 `maint_console` (see [its README](arch/server/maint_console/README.md))
+- `ai/agents/` - Tools for running and coordinating agents (`ask`, `agent-gate`, `agent-quota`, `omp`, `claude`, `agy`)
+- `ai/local/` - Local `llama.cpp` router (`llamacpp-daemon.service`), presets for hosts and hardware, and a GGUF model downloader (`local-ai-pull`)
+- `macos/desktop/` - macOS-specific setup
+- `macos/emacs-client/` - Emacs Client app and LaunchAgent, added by `macos/desktop`
 
 See [hosts/README.md](hosts/README.md) for hardware profiles, module lists, and
 quick health checks for each machine.
@@ -37,7 +42,7 @@ host under `<module>/hosts/<host>/`.
 Install one or more modules:
 
 ```sh
-./dot install dev zsh ai local-ai
+./dot install dev/runtimes core/zsh ai/agents ai/local
 ```
 
 Print the current host's module order, preview install steps, or check which
@@ -47,7 +52,7 @@ skip launcher setup.
 
 ```sh
 ./dot --plan
-./dot --dry-run install local-ai
+./dot --dry-run install ai/local
 ./dot status
 ```
 
@@ -59,9 +64,9 @@ bb test:changed
 bb test
 ```
 
-The `local-ai` module installs Deno and llama.cpp through `pacman` on Arch or
+The `ai/local` module installs Deno and llama.cpp through `pacman` on Arch or
 Homebrew on macOS. The installed `llamacpp/llama-router.sh` in your XDG config
-directory starts [`llama-proxy.ts`](local-ai/llamacpp/llama-proxy.ts) on
+directory starts [`llama-proxy.ts`](ai/local/llamacpp/llama-proxy.ts) on
 `127.0.0.1:58000`. The proxy runs `llama-server` on `127.0.0.1:58001`.
 On Linux, start it with `systemctl --user start llamacpp-daemon.service`.
 On macOS, run `${XDG_CONFIG_HOME:-$HOME/.config}/llamacpp/llama-router.sh`
@@ -70,7 +75,7 @@ with `deno` and `llama-server` on `PATH`.
 Run the proxy tests without models or `llama-server`:
 
 ```sh
-deno test --allow-net=127.0.0.1 --allow-run=deno local-ai/test/llama-proxy.test.ts
+deno test --allow-net=127.0.0.1 --allow-run=deno ai/local/test/llama-proxy.test.ts
 ```
 
 Download GGUF models for the current host or for a hardware profile:

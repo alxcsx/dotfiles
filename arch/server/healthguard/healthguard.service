@@ -1,0 +1,7 @@
+[Unit]
+Description=Restart unhealthy labelled containers (capped)
+
+[Service]
+Type=oneshot
+TimeoutStartSec=120
+ExecStart=%h/.local/bin/healthguard

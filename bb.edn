@@ -1,10 +1,10 @@
-{:paths ["src" "test" "ai/src" "ai/test" "arch_server/test" "local-ai/src" "local-ai/test" "unix_base/src" "unix_base/test" "zsh/test"]
+{:paths ["src" "test" "ai/agents/src" "ai/agents/test" "arch/server/test" "ai/local/src" "ai/local/test" "core/unix/src" "core/unix/test" "core/zsh/test"]
  :deps {metosin/malli {:mvn/version "0.16.4"}}
  :tasks
  {:requires ([babashka.fs :as fs]
              [dot.runner :as runner])
-  :init (do (def clj-dirs (mapv str (filter fs/directory? (map fs/path ["src" "test" "ai/src" "ai/test" "arch_server/test"
-                                                                        "local-ai/src" "local-ai/test" "unix_base/src" "unix_base/test" "zsh/test"]))))
+  :init (do (def clj-dirs (mapv str (filter fs/directory? (map fs/path ["src" "test" "ai/agents/src" "ai/agents/test" "arch/server/test"
+                                                                        "ai/local/src" "ai/local/test" "core/unix/src" "core/unix/test" "core/zsh/test"]))))
             (def clj-roots (into clj-dirs (map str (fs/glob "." "**/module.clj")))))
   test {:doc "Run the named clojure.test suites, or all of them, side by side"
         :task (apply runner/-main (or (seq *command-line-args*) ["--all"]))}
@@ -18,15 +18,15 @@
                              :let [dir (fs/parent manifest)
                                    tests (sort (fs/glob dir "**.test.ts"))]
                              :when (seq tests)]
-                       (let [flags (case (str (fs/file-name dir))
-                                     "local-ai" ["--allow-net=127.0.0.1" "--allow-run=deno"]
-                                     "ai" ["--allow-env" "--allow-read" (str "--allow-write=" (or (System/getenv "TMPDIR") "/tmp")) "--allow-run" "--allow-sys=homedir"
+                       (let [flags (case (str dir)
+                                     "ai/local" ["--allow-net=127.0.0.1" "--allow-run=deno"]
+                                     "ai/agents" ["--allow-env" "--allow-read" (str "--allow-write=" (or (System/getenv "TMPDIR") "/tmp")) "--allow-run" "--allow-sys=homedir"
                                            "--import-map=test/import_map.json"]
                                      nil)]
                          (apply shell {:dir (str dir)} (str (fs/absolutize deno)) "test" "--no-prompt"
                                 (concat flags (map (fn [test] (str (fs/relativize dir test))) tests))))))}
   test:sh {:doc "Run shell test suites"
-           :task (do (shell "bash" "arch_server/test/svc_test.sh") (shell "bash" "arch_server/test/healthguard_test.sh"))}
+           :task (do (shell "bash" "arch/server/test/svc_test.sh") (shell "bash" "arch/server/test/healthguard_test.sh"))}
   ci {:doc "Run all CI checks"
       :task (do (run 'test)
                 (run 'test:deno)

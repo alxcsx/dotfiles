@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# wan-check — ask public probe nodes whether a port is reachable from outside.
+# Usage: wan-check [PORT [IPv4]]   (default: 443 on this machine's public IPv4)
+# Exit codes: 0 = at least one node connected; 1 = probe failed; 2 = usage error.
+set -euo pipefail
+export LC_ALL=C
+
+base=https://check-host.net
+get() {
+  curl -fsSL --max-time 25 -H 'Accept: application/json' -A 'curl/8.7.1' "$1"
+}
+
+public_ipv4() {
+  local url ip
+  for url in https://api.ipify.org https://ipv4.icanhazip.com; do
+    if ip=$(curl -4fsSL --max-time 10 "$url") && read -r ip _ <<<"$ip" && [[ -n $ip ]]; then
+      printf '%s\n' "$ip"
+      return
+    fi
+  done
+  echo 'wan-check: could not determine the public IPv4' >&2
+  return 1
+}
+
+case ${1:-} in
+  -h|--help) sed -n '2,4s/^# //p' "$0"; exit 2 ;;
+esac
+port=${1-443}
+if (( $# > 1 )); then ip=$2; else ip=$(public_ipv4); fi
+if [[ ! $port =~ ^[0-9]+$ || ! $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+  echo 'wan-check: port must be numeric and ip must be an IPv4 address'
+  exit 2
+fi
+IFS=. read -r -a octets <<<"$ip"
+for octet in "${octets[@]}"; do
+  if (( 10#$octet > 255 )); then
+    echo 'wan-check: port must be numeric and ip must be an IPv4 address'
+    exit 2
+  fi
+done
+
+case $port in
+  443) label=https ;;
+  80) label=http ;;
+  *) label=tcp ;;
+esac
+target=$ip:$port
+printf 'probing %s (%s) from external nodes — this takes ~20s\n' "$target" "$label"
+
+if ! start=$(get "$base/check-tcp?host=$target&max_nodes=4" 2>&1); then
+  printf 'wan-check: probe service unreachable: %s\n' "$start"
+  exit 1
+fi
+if ! rid=$(jq -er '.request_id | strings | select(length > 0) | @uri' <<<"$start" 2>/dev/null); then
+  printf 'wan-check: unexpected response: %s\n' "$start"
+  exit 1
+fi
+
+# Poll until every node reports, or give up after 39 seconds of waiting.
+results='{}'
+for ((i = 0; i < 13; i++)); do
+  sleep 3
+  current=$(get "$base/check-result/$rid" 2>/dev/null) || continue
+  jq -e 'type == "object"' <<<"$current" >/dev/null 2>&1 || continue
+  results=$current
+  if jq -e 'length > 0 and all(.[]; . != null)' <<<"$results" >/dev/null; then
+    break
+  fi
+done
+
+rows=$(jq -r --argjson start "$start" '
+  to_entries | sort_by(.key)[] |
+  ($start.nodes[.key][1] // "?") as $country |
+  (.value | if type == "array" then .[0] else . end) as $entry |
+  [$country, (if $entry == null then ["pending/no answer"]
+    elif ($entry | type) == "object" and ($entry.error // "") != "" then ["FAIL", $entry.error]
+    elif ($entry | type) == "object" and ($entry.time | type) == "number" then ["OK", $entry.time]
+    else [($entry | tostring)] end)[]] | @tsv' <<<"$results")
+ok=0
+if [[ -n $rows ]]; then
+  while IFS=$'\t' read -r country status detail; do
+    case $status in
+      OK) printf '  %12s  OK    %.3fs\n' "$country" "$detail"; ((ok += 1)) ;;
+      FAIL) printf '  %12s  FAIL  %s\n' "$country" "$detail" ;;
+      *) printf '  %12s  %s\n' "$country" "$status" ;;
+    esac
+  done <<<"$rows"
+fi
+
+printf '\nreport: %s\n' "$(jq -r '.permanent_link // "(none)"' <<<"$start")"
+if (( ok > 0 )); then
+  printf 'reachable from %s node(s) — inbound works\n' "$ok"
+  exit 0
+fi
+printf '%s\n' 'NOT reachable from outside. Most likely causes, in order:' \
+  '  1. no port-forward on the router for this port' \
+  "  2. ufw still dropping it (check: sudo ufw status | grep $port)" \
+  "  3. ISP CGNAT — compare the router's WAN IP with the public IP above"
+exit 1

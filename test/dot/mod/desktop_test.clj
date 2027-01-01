@@ -15,10 +15,10 @@
 (deftest manifest-and-plan
   (fs/with-temp-dir [root {}]
     (doseq [[host module deps expected]
-            [["janga" "arch_desktop" [{:to "unix_base" :kind :hard} {:to "kitty" :kind :hard}]
-              ["zsh" "dev" "kitty" "emacs" "unix_base" "arch_desktop" "syncthing" "ai" "local-ai"]]
-             ["derby" "arch_server" [{:to "unix_base" :kind :hard} {:to "zsh" :kind :order-only}]
-              ["zsh" "dev" "syncthing" "ai" "local-ai" "unix_base" "arch_server"]]]]
+            [["janga" "arch/desktop" [{:to "core/unix" :kind :hard} {:to "extra/kitty" :kind :hard}]
+              ["core/zsh" "dev/runtimes" "extra/kitty" "dev/emacs" "core/unix" "arch/desktop" "extra/syncthing" "ai/agents" "ai/local"]]
+             ["derby" "arch/server" [{:to "core/unix" :kind :hard} {:to "core/zsh" :kind :order-only}]
+              ["core/zsh" "dev/runtimes" "extra/syncthing" "ai/agents" "ai/local" "core/unix" "arch/server"]]]]
       (testing host
         (with-redefs [proc/process unexpected pkg/require-pkgs unexpected ui/ask-yn unexpected]
           (let [m (manifest module)
@@ -38,7 +38,7 @@
 (deftest dry-run-step-order
   (fs/with-temp-dir [root {}]
     (doseq [[host module expected]
-            [["janga" "arch_desktop"
+            [["janga" "arch/desktop"
               ["Install packages: hyprland" "Configure optional OpenSSH server"
                "Symlink xdph.conf" "Link palettes/" "Link config.toml" "Link fonts.conf"
                "Link mpv.conf" "Build Hyprland config" "Reload Hyprland config"
@@ -47,7 +47,7 @@
                "Link Discord launcher"
                "Set mpv as default video player"
                "Set Nemo as default directory handler" "Reload systemd user units"]]
-             ["derby" "arch_server"
+             ["derby" "arch/server"
               ["Install packages: tailscale openssh tmux yazi btop micro" "Enable tailscaled"
                "Sync or authenticate Tailscale" "Enable sshd" "Install logind server power config"
                "Reload systemd-logind" "Add consoleblank=60" "Install network submodule"
@@ -68,7 +68,7 @@
 (deftest desktop-directory-links-preserve-existing-config
   (fs/with-temp-dir [root {}]
     (let [module-dir (fs/create-dirs (fs/path root "module"))
-          ctx (assoc (context root "janga" "arch_desktop") :module-dir (str module-dir))
+          ctx (assoc (context root "janga" "arch/desktop") :module-dir (str module-dir))
           config (get-in ctx [:dirs :config])
           files ["noctalia/palettes/test.json" "satty/config.toml" "fontconfig/fonts.conf"
                  "mpv/mpv.conf" "environment.d/locale.conf"]
@@ -78,7 +78,7 @@
         (write! module-dir file "managed")
         (write! config file "local"))
       (let [actions (filter #(destinations (peek (step/command % ctx)))
-                            ((:install (manifest "arch_desktop")) ctx))]
+                            ((:install (manifest "arch/desktop")) ctx))]
         (is (zero? (:exit (binding [*err* (java.io.StringWriter.)]
                             (step/run-steps! :run ctx actions)))))
         (doseq [dest destinations]
@@ -87,7 +87,7 @@
 
 (deftest hypr-build-stages-and-publishes
   (fs/with-temp-dir [root {}]
-    (let [module "arch_desktop"
+    (let [module "arch/desktop"
           module-dir (fs/path root "module")
           config (fs/path root "config")
           live (write! config "hypr/host.lua" "last good\n")

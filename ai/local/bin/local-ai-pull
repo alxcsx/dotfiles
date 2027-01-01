@@ -1,0 +1,6 @@
+#!/usr/bin/env bb
+(require '[babashka.classpath :as cp] '[babashka.fs :as fs])
+(let [module (-> *file* fs/real-path fs/parent fs/parent)]
+  (cp/add-classpath (str (fs/path module "src") java.io.File/pathSeparator (fs/path (fs/parent (fs/parent module)) "src"))))
+(require '[ops.local-ai-pull :as cli])
+(System/exit (apply cli/-main *command-line-args*))

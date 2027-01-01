@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# server-users — separate accounts, so agents cannot read the owner's secrets.
+#   plan  <owner>            print what apply would do (no root)
+#   apply <owner>            create the account; safe to run again
+#   check <owner> [path...]  prove agent cannot read the owner's home, nor the given paths
+#   undo  <owner>            remove the account it created; its home stays
+# agent: every agent, no admin rights. A service with secrets needs no account here: use DynamicUser= and
+# LoadCredentialEncrypted= in its own system unit.
+set -euo pipefail
+LIST=/etc/server-users          # name|purpose|may log in; root-owned, world-readable
+STATE=/var/lib/server-users     # what apply changed, for undo
+
+main() {
+  cmd=${1:-}; owner=${2:-}
+  case $cmd in plan|apply|check|undo) ;; *) sed -n '2,8s/^# //p' "$0"; exit 2;; esac
+  id "$owner" >/dev/null 2>&1 && [ "$(id -u "$owner")" -ge 1000 ] || die "unknown owner '$owner'"
+  [ "$cmd" = plan ] || [ "$(id -u)" = 0 ] || die "$cmd needs root"
+  shift 2
+  case $cmd in plan|apply) apply;; check) check "$@";; undo) undo;; esac
+}
+
+apply() {
+  if systemctl is-active --quiet docker.service docker.socket; then die "docker is running: stop it first"; fi
+  run install -d -m 700 "$STATE"
+  if ! exists agent; then
+    [ ! -e /home/agent ] || die "/home/agent exists without its user: move it away first"
+    run useradd --create-home --shell /bin/zsh --comment "all agents" agent
+    run touch "$STATE/agent"
+  fi
+  run chmod 700 /home/agent
+  run loginctl enable-linger agent
+  if in_group "$owner" docker; then
+    run gpasswd --delete "$owner" docker
+    run touch "$STATE/docker"
+  fi
+  run write_list
+  [ "$cmd" = plan ] || echo "done; now: server-users check $owner [path...]"
+}
+
+check() {
+  local bad=0 group path
+  exists agent || die "agent does not exist"
+  for group in wheel docker "$owner"; do
+    if in_group agent "$group"; then fail "agent is in $group"; else pass "agent is not in $group"; fi
+  done
+  if can_read agent /home/agent; then pass "agent can read /home/agent"; else fail "agent cannot read /home/agent"; fi
+  for path in "$(home_of "$owner")" "$@"; do
+    if [ ! -e "$path" ]; then fail "$path does not exist, nothing proved"
+    elif can_read agent "$path"; then fail "agent can read $path"
+    else pass "agent cannot read $path"; fi
+  done
+  if in_group "$owner" docker; then fail "$owner is in docker"; else pass "$owner is not in docker"; fi
+  return "$bad"
+}
+
+undo() {
+  if [ -e "$STATE/agent" ]; then
+    if exists agent; then
+      loginctl disable-linger agent 2>/dev/null || true
+      systemctl stop "user@$(id -u agent).service" 2>/dev/null || true
+      userdel agent
+    fi
+    rm "$STATE/agent"
+  fi
+  if [ -e "$STATE/docker" ]; then gpasswd --add "$owner" docker; rm "$STATE/docker"; fi
+  rm -f "$LIST"
+  echo "undone; kept if present: /home/agent"
+}
+
+write_list() {
+  printf '%s\n' "$owner|person|yes" "agent|all agents|yes" >"$LIST"
+  chmod 644 "$LIST"
+}
+
+run() { if [ "$cmd" = plan ]; then echo "+ $*"; else "$@"; fi; }
+exists() { getent passwd "$1" >/dev/null; }
+home_of() { getent passwd "$1" | cut -d: -f6; }
+in_group() { [[ " $(id -nG "$1") " == *" $2 "* ]]; }
+can_read() { runuser -u "$1" -- test -r "$2"; }
+pass() { echo "ok    $*"; }
+fail() { echo "FAIL  $*"; bad=1; }
+die() { echo "server-users: $*" >&2; exit 1; }
+
+main "$@"

@@ -15,7 +15,7 @@
 (deftest dry-run-step-sequences
   (fs/with-temp-dir [root {}]
     (let [linux-env (make-env root {:os "linux" :distro "arch" :host "janga"})]
-      (doseq [m ["unix_base" "zsh" "kitty" "emacs"]]
+      (doseq [m ["core/unix" "core/zsh" "extra/kitty" "dev/emacs"]]
         (testing (str "linux dry-run " m)
           (let [{:keys [exit err]} (cli linux-env "--dry-run" "--no-deps" "install" m)]
             (is (zero? exit) err)
@@ -23,9 +23,9 @@
 
     (let [mac-env (make-env root {:os "darwin" :distro "macos" :host "mac"})]
       (testing "darwin/macos dry-run macos"
-        (let [{:keys [exit err]} (cli mac-env "--dry-run" "--no-deps" "install" "macos")]
+        (let [{:keys [exit err]} (cli mac-env "--dry-run" "--no-deps" "install" "macos/desktop")]
           (is (zero? exit) err)
-          (is (str/includes? err "=== [ Module: macos ] ==="))
+          (is (str/includes? err "=== [ Module: macos/desktop ] ==="))
           (is (str/includes? err "com.apple.dock"))))
 
       (testing "darwin/macos dry-run macos/emacs-client"
@@ -42,10 +42,10 @@
 
 (deftest unix-base-restarts-services-only-when-resolv-newly-linked
   (fs/with-temp-dir [root {}]
-    (let [manifest (module/load-module (str (fs/path repo "unix_base")))
+    (let [manifest (module/load-module (str (fs/path repo "core/unix")))
           ctx (assoc (make-env root {:os "linux" :distro "arch" :host "janga"})
-                     :module "unix_base"
-                     :module-dir (str (fs/path repo "unix_base")))
+                     :module "core/unix"
+                     :module-dir (str (fs/path repo "core/unix")))
           ssh-dir (fs/path (get-in ctx [:dirs :home]) ".ssh")]
       ;; an existing key skips the interactive SSH key prompt
       (fs/create-dirs ssh-dir)
@@ -54,7 +54,7 @@
         (let [linked? (atom false)
               ran (atom [])]
           (with-redefs-fn
-            {(ns-resolve 'unix-base 'stub-linked?) (fn [_] @linked?)
+            {(ns-resolve 'core.unix 'stub-linked?) (fn [_] @linked?)
              #'systemd/unit-active? (fn ([_ unit] (= unit "tailscaled")) ([_ _ unit] (= unit "tailscaled")))
              #'proc/process (fn [{:keys [cmd]}]
                               (swap! ran conj cmd)
@@ -72,7 +72,7 @@
       (testing "skips restarts when /etc/resolv.conf was already linked"
         (let [ran (atom [])]
           (with-redefs-fn
-            {(ns-resolve 'unix-base 'stub-linked?) (constantly true)
+            {(ns-resolve 'core.unix 'stub-linked?) (constantly true)
              #'systemd/unit-active? (constantly true)
              #'proc/process (fn [{:keys [cmd]}]
                               (swap! ran conj cmd)
@@ -88,8 +88,8 @@
 
 (deftest starship-updates-even-when-the-binary-exists
   (fs/with-temp-dir [root {}]
-    (let [ctx (assoc (make-env root {:distro "debian"}) :module "zsh")
-          manifest (module/load-module (str (fs/path repo "zsh")))
+    (let [ctx (assoc (make-env root {:distro "debian"}) :module "core/zsh")
+          manifest (module/load-module (str (fs/path repo "core/zsh")))
           install (last ((:requires manifest) ctx))
           calls (atom [])]
       (with-redefs [fs/which (constantly "/usr/local/bin/starship")
