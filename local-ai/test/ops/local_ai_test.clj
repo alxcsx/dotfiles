@@ -1,11 +1,12 @@
 (ns ops.local-ai-test
   (:require [babashka.fs :as fs]
+            [babashka.process :as proc]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
             [dot.exec :as exec]
             [ops.local-ai-pull :as pull]))
 
-(declare capture put! ex-code)
+(declare capture put! ex-code local-ai-key)
 
 (deftest local-ai-pull-manifest-and-dry-run
   (let [global (str "# alias|profiles|hf_repo|filename|approx_gb\n"
@@ -149,6 +150,52 @@
         (is (= [["curl" "-fL" "-C" "-" "-o" (str models "/model.gguf.part")
                  "https://huggingface.co/r/f/resolve/main/model.gguf"]] calls))
         (is (= "data" (slurp (str (fs/path models "model.gguf")))))))))
+
+(deftest local-ai-key-adds-lists-and-revokes-client-keys
+  (fs/with-temp-dir [root {}]
+    (let [log (str (fs/path root "systemctl.log"))
+          fake (put! (fs/path root "bin/systemctl") (str "#!/bin/sh\necho \"$@\" >> '" log "'\n"))
+          _ (fs/set-posix-file-permissions fake "rwxr-xr-x")
+          file (fs/path root "llamacpp/api-keys")
+          run (fn [& args] (apply local-ai-key root args))
+          secret (fn [result] (str/trim (:out result)))
+          a (run "add" "laptop")
+          b (run "add" "phone.2")]
+      (is (= [0 0] [(:exit a) (:exit b)]))
+      (is (re-matches #"sk-[A-Za-z0-9_-]{43}" (secret a)))
+      (is (= "rw-------" (fs/posix->str (fs/posix-file-permissions file))))
+      (let [lines (str/split-lines (slurp (str file)))]
+        (is (= ["# local" "# laptop" "# phone.2"] (take-nth 2 lines)))
+        (is (= [(secret a) (secret b)] (take-nth 2 (drop 3 lines))))
+        (is (= 3 (count (distinct (take-nth 2 (rest lines)))))))
+      (is (= "laptop\nphone.2\n" (:out (run "list"))))
+      (is (= "laptop\n" (:out (run "list" "laptop"))))
+      (let [before (slurp (str file))]
+        (doseq [args [["add" "laptop"] ["add" "local"] ["revoke" "local"] ["add" "a b"] ["add" "x\n# y"]
+                      ["add" "-x"] ["revoke" "nobody"] ["list" "nobody"] ["add"] ["drop" "laptop"]]]
+          (is (pos? (:exit (apply run args))) (pr-str args)))
+        (is (= before (slurp (str file)))))
+      (is (= 0 (:exit (run "revoke" "laptop"))))
+      (is (not (str/includes? (slurp (str file)) (secret a))))
+      (is (str/includes? (slurp (str file)) (secret b)))
+      (is (= 0 (:exit (run "revoke" "phone.2"))))
+      (is (not (fs/exists? file)))
+      (is (= (repeat 4 "--user try-restart llamacpp-daemon") (str/split-lines (slurp log)))))))
+
+(deftest local-ai-key-refuses-to-rewrite-a-file-it-does-not-understand
+  (fs/with-temp-dir [root {}]
+    (let [file (put! (fs/path root "llamacpp/api-keys") "sk-handwritten\n")
+          result (local-ai-key root "add" "laptop")]
+      (is (= 1 (:exit result)))
+      (is (= "sk-handwritten\n" (slurp (str file)))))))
+
+(defn local-ai-key
+  "Run the script with `root` as XDG_CONFIG_HOME and its fake systemctl first on PATH."
+  [root & args]
+  (apply proc/shell {:out :string :err :string :continue true
+                     :extra-env {"XDG_CONFIG_HOME" (str root)
+                                 "PATH" (str (fs/path root "bin") ":" (System/getenv "PATH"))}}
+         "bb" "local-ai/bin/local-ai-key" args))
 
 (defn capture [f]
   (let [out (java.io.StringWriter.)

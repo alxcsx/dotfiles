@@ -1,0 +1,79 @@
+#!/usr/bin/env bb
+;; API keys for tailnet clients of the local llama.cpp router, one per client, in
+;; llama-server's --api-key-file format. The `local` key is the proxy's own.
+(require '[babashka.fs :as fs]
+         '[babashka.process :as proc]
+         '[clojure.string :as str])
+
+(def usage "usage: local-ai-key add <client> | revoke <client> | list [client]")
+
+(declare key-file read-keys write-keys! new-key restart! fail!)
+
+(defn run [[command client & more]]
+  (when (or more (not (#{"add" "revoke" "list"} command)) (and (not client) (not= "list" command)))
+    (fail! 2 usage))
+  (when (and client (not (re-matches #"[A-Za-z0-9][A-Za-z0-9._-]{0,63}" client)))
+    (fail! 1 (str "invalid client name: " client)))
+  (when (= "local" client)
+    (fail! 1 "`local` is reserved for the proxy"))
+  (let [keys (read-keys)
+        clients (dissoc keys "local")
+        known (contains? clients client)]
+    (case command
+      "list" (do (when (and client (not known)) (fail! 1 (str "no key for " client)))
+                 (run! println (if client [client] (clojure.core/keys clients))))
+      "add" (let [secret (new-key)]
+              (when known (fail! 1 (str client " already has a key; revoke it first")))
+              (write-keys! (assoc keys "local" (get keys "local" (new-key)) client secret))
+              (println secret)
+              (restart!))
+      "revoke" (do (when-not known (fail! 1 (str "no key for " client)))
+                   (if (= 1 (count clients))
+                     (fs/delete (key-file))
+                     (write-keys! (dissoc keys client)))
+                   (restart!)))))
+
+(defn- key-file []
+  (let [config (or (not-empty (System/getenv "XDG_CONFIG_HOME"))
+                   (str (fs/path (System/getenv "HOME") ".config")))]
+    (fs/path config "llamacpp" "api-keys")))
+
+(defn- read-keys
+  "Name to key, in file order. Lines this tool did not write are an error, so a rewrite never drops a key."
+  []
+  (if-not (fs/exists? (key-file))
+    (array-map)
+    (reduce (fn [keys [comment secret]]
+              (let [name (second (re-matches #"# (\S+)" comment))]
+                (when-not (and name secret (not (str/starts-with? secret "#")))
+                  (fail! 1 (str "unexpected lines in " (key-file) "; expected `# name` then the key")))
+                (assoc keys name secret)))
+            (array-map)
+            (partition-all 2 (remove str/blank? (fs/read-all-lines (key-file)))))))
+
+(defn- write-keys! [keys]
+  (let [file (key-file)
+        _ (fs/create-dirs (fs/parent file))
+        tmp (fs/create-temp-file {:dir (fs/parent file) :prefix ".api-keys" :posix-file-permissions "rw-------"})]
+    (spit (str tmp) (str/join (for [[name secret] keys] (str "# " name "\n" secret "\n"))))
+    (fs/move tmp file {:atomic-move true :replace-existing true})))
+
+(defn- new-key []
+  (let [bytes (byte-array 32)]
+    (.nextBytes (java.security.SecureRandom.) bytes)
+    (str "sk-" (.encodeToString (.withoutPadding (java.util.Base64/getUrlEncoder)) bytes))))
+
+(defn- restart!
+  "The daemon reads keys at start. try-restart leaves a stopped daemon stopped."
+  []
+  (let [ok (and (fs/which "systemctl")
+                (zero? (:exit @(proc/process {:cmd ["systemctl" "--user" "try-restart" "llamacpp-daemon"]
+                                              :out :inherit :err :inherit}))))]
+    (when-not ok
+      (fail! 1 "keys saved, but llamacpp-daemon was not restarted: restart the router to apply them"))))
+
+(defn- fail! [code message]
+  (binding [*out* *err*] (println message))
+  (System/exit code))
+
+(run *command-line-args*)

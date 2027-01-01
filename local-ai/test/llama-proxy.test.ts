@@ -1,5 +1,11 @@
-import { deepStrictEqual, equal, match } from "node:assert/strict";
-import { listenProxy } from "../llamacpp/llama-proxy.ts";
+import { deepStrictEqual, equal, match, throws } from "node:assert/strict";
+import {
+  type Access,
+  listenProxy,
+  parseKeys,
+  parseTailnetAddress,
+  serveTailnet,
+} from "../llamacpp/llama-proxy.ts";
 
 const hostname = "127.0.0.1";
 const decoder = new TextDecoder();
@@ -254,13 +260,207 @@ for (
   });
 }
 
+Deno.test("turns auth on only for client keys and never without a local key", () => {
+  equal(parseKeys(""), undefined);
+  equal(parseKeys("# local\nsk-l\n"), undefined);
+  deepStrictEqual(
+    parseKeys("# local\nsk-l\n# a\nsk-a\n\nsk-unnamed\n"),
+    { localKey: "sk-l", clientKeys: ["sk-a", "sk-unnamed"] },
+  );
+  throws(() => parseKeys("# a\nsk-a\n"), /local/);
+});
+
+Deno.test("binds only Tailscale addresses", () => {
+  equal(parseTailnetAddress("100.64.0.1\n"), "100.64.0.1");
+  equal(parseTailnetAddress("100.127.255.255"), "100.127.255.255");
+  for (
+    const other of [
+      "",
+      "0.0.0.0",
+      "127.0.0.1",
+      "192.168.1.2",
+      "100.63.0.1",
+      "100.128.0.1",
+      "100.64.0.256",
+      "::",
+    ]
+  ) equal(parseTailnetAddress(other), undefined, other);
+});
+
+const echo: Deno.ServeHandler = (req) =>
+  Response.json({
+    url: new URL(req.url).pathname + new URL(req.url).search,
+    auth: req.headers.get("authorization"),
+    apiKey: req.headers.get("x-api-key"),
+  });
+
+Deno.test("loopback replaces any client credentials with the local key", async () => {
+  await withProxy(echo, async (origin) => {
+    const response = await fetch(origin + "/slots", {
+      headers: { "Authorization": "Bearer none", "X-Api-Key": "none" },
+      signal: AbortSignal.timeout(2_000),
+    });
+    deepStrictEqual(await response.json(), {
+      url: "/slots",
+      auth: "Bearer sk-l",
+      apiKey: null,
+    });
+  }, { localKey: "sk-l" });
+});
+
+Deno.test("tailnet forwards only inference paths and guards the public ones", async () => {
+  let reached = 0;
+  await withProxy((req, info) => {
+    reached++;
+    return echo(req, info);
+  }, async (origin) => {
+    const call = async (method: string, path: string, auth?: string) => {
+      const response = await fetch(origin + path, {
+        method,
+        headers: auth ? { "Authorization": auth } : {},
+        signal: AbortSignal.timeout(2_000),
+      });
+      return { status: response.status, body: await response.text() };
+    };
+    const good = "Bearer sk-a";
+    for (
+      const [method, path] of [
+        ["GET", "/"],
+        ["GET", "/slots"],
+        ["GET", "/props"],
+        ["POST", "/models/load"],
+        ["POST", "/models/unload"],
+        ["GET", "/v1/chat/completions"],
+        ["DELETE", "/v1/models"],
+        ["POST", "/v1/models"],
+        ["POST", "/v1/chat/completions/../../models/unload%2F"],
+        ["POST", "//v1/chat/completions"],
+        ["OPTIONS", "/slots"],
+      ]
+    ) equal((await call(method, path, good)).status, 403, `${method} ${path}`);
+    for (
+      const [method, path, auth] of [
+        ["GET", "/v1/models"],
+        ["GET", "/models", "Bearer sk-l"],
+        ["GET", "/v1/models", "Bearer sk-ab"],
+        ["OPTIONS", "/v1/chat/completions"],
+      ]
+    ) equal((await call(method, path!, auth)).status, 401, `${method} ${path}`);
+    equal(reached, 0);
+
+    equal((await call("GET", "/health")).status, 200);
+    equal(
+      JSON.parse((await call("GET", "/v1/models?reload=1", good)).body).url,
+      "/v1/models",
+    );
+    // A bad key is refused before the body is read.
+    const before = reached;
+    for (const auth of [undefined, "Bearer wrong"]) {
+      equal((await call("POST", "/v1/messages", auth)).status, 401);
+    }
+    equal(reached, before);
+    const chunked = () =>
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("hi"));
+          controller.close();
+        },
+      });
+    const post = async (path: string) => {
+      const response = await fetch(origin + path, {
+        method: "POST",
+        headers: { "Authorization": good },
+        body: chunked(),
+      });
+      return { status: response.status, body: await response.text() };
+    };
+    equal((await post("/v1/completions")).status, 200);
+    equal((await post("/health")).status, 403);
+    const reply = await call("POST", "/v1/messages?beta=true", good);
+    deepStrictEqual(JSON.parse(reply.body), {
+      url: "/v1/messages?beta=true",
+      auth: good,
+      apiKey: null,
+    });
+  }, { clientKeys: ["sk-a"] });
+});
+
+Deno.test("retries the tailnet listener until an address is available", async () => {
+  const upstream = Deno.serve({ hostname, port: 0, onListen() {} }, echo);
+  const probe = Deno.listen({ hostname, port: 0 });
+  const port = (probe.addr as Deno.NetAddr).port;
+  probe.close();
+  let attempts = 0;
+  const tailnet = serveTailnet(
+    () => {
+      if (++attempts < 3) return Promise.resolve(undefined);
+      return Promise.resolve(hostname);
+    },
+    port,
+    upstream.addr.port,
+    ["sk-a"],
+    1,
+  );
+  try {
+    await tailnet.ready;
+    const response = await fetch(`http://${hostname}:${port}/slots`, {
+      signal: AbortSignal.timeout(2_000),
+    });
+    equal(response.status, 403);
+    await response.body?.cancel();
+    equal(attempts, 3);
+  } finally {
+    tailnet.close();
+    await upstream.shutdown();
+  }
+});
+
+for (const clients of [false, true]) {
+  Deno.test(`passes --api-key-file to the server only with client keys: ${clients}`, async () => {
+    const keys = clients ? "# local\nsk-l\n# a\nsk-a\n" : "# local\nsk-l\n";
+    const made = await new Deno.Command("deno", {
+      args: [
+        "eval",
+        `const f = Deno.makeTempFileSync(); Deno.writeTextFileSync(f, ${
+          JSON.stringify(keys)
+        }); console.log(f)`,
+      ],
+    }).output();
+    const file = decoder.decode(made.stdout).trim();
+    try {
+      const result = await proxyCommand([
+        hostname,
+        "0",
+        "0",
+        "--keys",
+        file,
+        "--",
+        "deno",
+        "eval",
+        "console.log(JSON.stringify(Deno.args))",
+        "--",
+      ], "piped").output();
+      equal(result.code, 0, decoder.decode(result.stderr));
+      deepStrictEqual(
+        JSON.parse(decoder.decode(result.stdout)),
+        clients ? ["--api-key-file", file] : [],
+      );
+    } finally {
+      await new Deno.Command("deno", {
+        args: ["eval", `Deno.removeSync(${JSON.stringify(file)})`],
+      }).output();
+    }
+  });
+}
+
 async function withProxy(
   handler: Deno.ServeHandler,
   test: (origin: string, upstreamPort: number) => Promise<void>,
+  access?: Access,
 ) {
   const upstream = Deno.serve({ hostname, port: 0, onListen() {} }, handler);
   try {
-    const proxy = await listenProxy(hostname, 0, upstream.addr.port);
+    const proxy = await listenProxy(hostname, 0, upstream.addr.port, access);
     try {
       const addr = proxy.address();
       if (!addr || typeof addr === "string") {
@@ -282,6 +482,7 @@ function proxyCommand(args: string[], stdout: "piped" | "null" = "null") {
       "run",
       "--allow-net=127.0.0.1",
       "--allow-run=deno",
+      "--allow-read",
       "--no-prompt",
       script,
       ...args,

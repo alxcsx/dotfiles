@@ -39,6 +39,7 @@
                               (str (config "llamacpp" "llamacpp-daemon.service"))
                               (str (config "llamacpp" ".gitignore")))
      (link "bin/local-ai-pull" :into (bin))
+     (link "bin/local-ai-key" :into (bin))
      (on :linux (link "bin/gpu-mode" :into (bin)))
      (on :linux (link/link-units (ctx) {:user? true} (here "llamacpp")))
      (step "Download local AI models"

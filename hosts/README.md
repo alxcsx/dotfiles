@@ -15,6 +15,7 @@ Module-specific overrides belong under `<module>/hosts/<host>/`.
   - `local-read`: `gemma-4-26B-A4B-it-MXFP4_MOE.gguf` (~15.4 GiB, `MXFP4`)
   - `local-general`: `gpt-oss-20b.gguf` (~11.3 GiB, `MXFP4`)
   - `local-fast`: `qwen3-8b.gguf` (~4.7 GiB, `Q4_K_M`)
+- **Tailnet access to local AI:** off until a client key exists ([local-ai/README.md](../local-ai/README.md))
 - **Quick check:**
   ```bash
   ./dot status
