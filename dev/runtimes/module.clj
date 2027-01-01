@@ -67,9 +67,10 @@
         target-dir (home ".config" "git")
         target (fs/path target-dir "config")]
     (step (str "Move Existing Git Config to " target-dir)
-      :when (fs/regular-file? old)
+      ;; An existing target wins: git reads both files, so the old one stays where it is.
+      :when (and (fs/regular-file? old) (not (fs/exists? target {:nofollow-links true})))
       (fs/create-dirs target-dir)
-      (fs/move old target {:replace-existing true})
+      (fs/move old target)
       true)))
 
 (defn- omnisharp-step []
