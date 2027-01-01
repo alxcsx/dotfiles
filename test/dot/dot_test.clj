@@ -15,12 +15,12 @@
   (fs/with-temp-dir [root {}]
     (let [env (make-env root)]
       (testing "hard dependencies are added transitively; order-only ones are not"
-        (expected-plan env ["install" "ai/local"] "dev/runtimes\nai/local\n"))
+        (expected-plan env ["install" "ai/local"] "dev/base\nai/local\n"))
       (testing "--no-deps skips hard dependencies"
         (expected-plan env ["install" "--no-deps" "ai/agents"] "ai/agents\n"))
       (testing "requested order wins where dependencies allow"
-        (expected-plan env ["install" "dev/runtimes"] "dev/runtimes\n")
-        (expected-plan env ["install" "dev/runtimes" "core/zsh"] "core/zsh\ndev/runtimes\n"))
+        (expected-plan env ["install" "dev/base"] "dev/base\n")
+        (expected-plan env ["install" "dev/base" "core/zsh"] "core/zsh\ndev/base\n"))
       (testing "unknown module"
         (expect-failure env ["install" "does-not-exist"] "Unknown module: does-not-exist")))))
 
@@ -28,10 +28,10 @@
   (fs/with-temp-dir [root {}]
     (testing "derby via normalized DOT_HOST"
       (expected-plan (make-env root {:host "DERBY.example"}) []
-                     "core/zsh\ndev/runtimes\nextra/syncthing\nai/agents\nai/local\ncore/unix\narch/server\n"))
+                     "core/zsh\ndev/base\nextra/syncthing\nai/agents\nai/local\ncore/unix\narch/server\n"))
     (testing "janga"
       (expected-plan (make-env root {:host "janga"}) ["install"]
-                     "core/zsh\ndev/runtimes\nextra/kitty\ndev/emacs\ncore/unix\narch/desktop\nextra/syncthing\nai/agents\nextra/herdr\nai/local\n"))
+                     "core/zsh\ndev/base\ndev/backend\ndev/gamedev\ndev/devops\nextra/kitty\ndev/emacs\ncore/unix\narch/desktop\nextra/syncthing\nai/agents\nextra/herdr\nai/local\n"))
     (testing "macos host"
       (expected-plan (make-env root {:host "mac" :os "darwin" :distro "macos/desktop"}) ["install" "macos/desktop"]
                      "core/unix\nmacos/emacs-client\nmacos/desktop\n"))
@@ -141,8 +141,17 @@
       (spit (:state-file env) "ai|installed\nunix_base|installed\ncore/unix|installed\n")
       (is (= ["ai/agents|installed" "core/unix|installed"] (state/read-state env)))
       (expected-plan env ["install" "arch/desktop"] "extra/kitty\narch/desktop\n")
-      (state/write-installed! env "dev/runtimes")
-      (is (= "ai/agents|installed\ncore/unix|installed\ndev/runtimes|installed\n" (slurp (:state-file env)))))))
+      (state/write-installed! env "dev/base")
+      (is (= "ai/agents|installed\ncore/unix|installed\ndev/base|installed\n" (slurp (:state-file env)))))))
+
+(deftest old-dev-state-marks-only-dev-base
+  (fs/with-temp-dir [root {}]
+    (let [env (make-env root)]
+      (fs/create-dirs (:state-dir env))
+      (spit (:state-file env) "dev|installed\n")
+      (is (= ["dev/base|installed"] (state/read-state env)))
+      (expected-plan env ["install" "dev/backend"] "dev/backend\n")
+      (expected-plan env ["install" "dev/devops" "ai/agents"] "dev/devops\nai/agents\n"))))
 
 (deftest old-and-dangling-shell-links-are-removed
   (fs/with-temp-dir [root {}]
@@ -199,7 +208,7 @@
 (deftest plan-leaves-state-file-absent
   (fs/with-temp-dir [root {}]
     (let [env (make-env root {:host "derby"})]
-      (expected-plan env ["install"] "core/zsh\ndev/runtimes\nextra/syncthing\nai/agents\nai/local\ncore/unix\narch/server\n")
+      (expected-plan env ["install"] "core/zsh\ndev/base\nextra/syncthing\nai/agents\nai/local\ncore/unix\narch/server\n")
       (is (not (fs/exists? (:state-dir env))))
       (fs/create-dirs (:state-dir env))
       (spit (:state-file env) "dev|installed\n")
@@ -220,7 +229,7 @@
                                              "DOT_DISTRO" "arch"
                                              "DOT_NO_BOOTSTRAP" "1"}})]
       (is (zero? (:exit result)) (:err result))
-      (is (= "core/zsh\ndev/runtimes\nextra/syncthing\nai/agents\nai/local\ncore/unix\narch/server\n" (:out result)))
+      (is (= "core/zsh\ndev/base\nextra/syncthing\nai/agents\nai/local\ncore/unix\narch/server\n" (:out result)))
       (is (not (fs/exists? state))))))
 
 (def ^:private repo (str (fs/canonicalize ".")))

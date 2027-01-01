@@ -1,5 +1,5 @@
 (dot.module/defmodule ai.agents
-  {:needs [dev/runtimes]
+  {:needs [dev/base]
    :after [core/zsh]
    :require [[babashka.fs :as fs]
              [babashka.process :as proc]
@@ -25,8 +25,7 @@
   (mise "github:duckdb/duckdb")
   (mise "github:boyter/scc")
   (uv "pgcli" "sqlfluff" "check-jsonschema")
-  (packages "jq" "arch:bubblewrap" "arch:socat" "arch:chromium" "arch:firefox" "arch:imagemagick" "arch:poppler")
-  (uv "gdtoolkit==4.*"))
+  (packages "jq" "arch:bubblewrap" "arch:socat" "arch:chromium" "arch:firefox" "arch:imagemagick" "arch:poppler"))
 
 (install
   (let [omp-home (home ".omp" "agent")

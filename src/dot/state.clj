@@ -5,7 +5,7 @@
 
 (def renamed
   "Module names before modules moved into group folders."
-  {"ai" "ai/agents", "arch_desktop" "arch/desktop", "arch_server" "arch/server", "dev" "dev/runtimes",
+  {"ai" "ai/agents", "arch_desktop" "arch/desktop", "arch_server" "arch/server", "dev" "dev/base",
    "emacs" "dev/emacs", "kitty" "extra/kitty", "local-ai" "ai/local", "macos" "macos/desktop",
    "syncthing" "extra/syncthing", "unix_base" "core/unix", "zsh" "core/zsh"})
 

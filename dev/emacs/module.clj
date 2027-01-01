@@ -1,5 +1,5 @@
 (dot.module/defmodule dev.emacs
-  {:needs [dev/runtimes]
+  {:needs [dev/base dev/backend]
    :after [core/zsh]
    :require [[babashka.fs :as fs]
              [clojure.string :as str]

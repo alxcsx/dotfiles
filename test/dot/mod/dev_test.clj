@@ -8,12 +8,14 @@
             [dot.step :as step]
             [dot.ui :as ui]))
 
-(declare repo dev-manifest local-ai-manifest make-ctx dry-run! refuse-execution find-step run-local!)
+(declare dev-module repo dev-manifest backend-manifest gamedev-manifest devops-manifest local-ai-manifest make-ctx dry-run! refuse-execution find-step run-local!)
 
 (deftest platform-specific-packages-and-steps
   (fs/with-temp-dir [root {}]
-    (let [dev-linux (make-ctx root "dev/runtimes" :os-name "linux")
-          dev-mac (make-ctx root "dev/runtimes" :os-name "darwin")
+    (let [dev-linux (make-ctx root "dev/base" :os-name "linux")
+          dev-mac (make-ctx root "dev/base" :os-name "darwin")
+          back-linux (make-ctx root "dev/backend" :os-name "linux")
+          back-mac (make-ctx root "dev/backend" :os-name "darwin")
           ai-linux (make-ctx root "ai/local" :os-name "linux")
           ai-mac (make-ctx root "ai/local" :os-name "darwin")
           dev-linux-steps ((:install dev-manifest) dev-linux)
@@ -21,8 +23,8 @@
           ai-linux-steps ((:install local-ai-manifest) ai-linux)
           ai-mac-steps ((:install local-ai-manifest) ai-mac)]
       (with-redefs [fs/which (constantly nil)]
-        (is (str/includes? (:desc (first ((:requires dev-manifest) dev-linux))) "inotify-tools"))
-        (is (not (str/includes? (:desc (first ((:requires dev-manifest) dev-mac))) "inotify-tools")))
+        (is (str/includes? (:desc (first ((:requires backend-manifest) back-linux))) "inotify-tools"))
+        (is (not (str/includes? (:desc (first ((:requires backend-manifest) back-mac))) "inotify-tools")))
         (is (= "Install packages: jq curl llama.cpp deno"
                (:desc (first ((:requires local-ai-manifest) ai-linux)))))
         (is (= "Install packages: jq curl llama.cpp deno"
@@ -30,7 +32,7 @@
         (is (= "Install or update huggingface-hub (uv)"
                (:desc (last ((:requires local-ai-manifest) ai-linux))))))
       (is (some #(= "Enable podman.socket (user)" (:desc %)) dev-linux-steps))
-      (is (some #(= "Create Elixir runner work directory" (:desc %)) dev-linux-steps))
+      (is (some #(= "Create Elixir runner work directory" (:desc %)) ((:install backend-manifest) back-linux)))
       (is (nil? (find-step dev-mac-steps "Enable podman.socket (user)")))
       (is (nil? (find-step dev-linux-steps "Init Podman Machine")))
       (is (= ["mise" "exec" "podman" "--" "podman" "machine" "init"]
@@ -47,7 +49,8 @@
 
 (deftest languages-install-before-what-builds-on-them
   (fs/with-temp-dir [root {}]
-    (let [descs (mapv :desc ((:install dev-manifest) (make-ctx root "dev/runtimes")))
+    (let [descs (mapv :desc (concat ((:install dev-manifest) (make-ctx root "dev/base"))
+                                    ((:install backend-manifest) (make-ctx root "dev/backend"))))
           chain ["Install python@latest through mise" "Install erlang@29.0.4 through mise"
                  "Install elixir@latest through mise" "Link mise's current Elixir"
                  "Symlink Elixir runner path for elixir-ls"]]
@@ -55,7 +58,7 @@
 
 (deftest gitconfig-move-never-overwrites
   (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "dev/runtimes")
+    (let [ctx (make-ctx root "dev/base")
           home (:home (:dirs ctx))
           old (fs/file home ".gitconfig")
           target (fs/file home ".config" "git" "config")
@@ -73,8 +76,12 @@
       (with-redefs [fs/which (constantly nil)
                     ui/ask-input unexpected
                     ui/ask-yn unexpected]
-        (doseq [[module manifest os-name] [["dev/runtimes" dev-manifest "linux"]
-                                           ["dev/runtimes" dev-manifest "darwin"]
+        (doseq [[module manifest os-name] [["dev/base" dev-manifest "linux"]
+                                           ["dev/base" dev-manifest "darwin"]
+                                           ["dev/backend" backend-manifest "linux"]
+                                           ["dev/backend" backend-manifest "darwin"]
+                                           ["dev/gamedev" gamedev-manifest "linux"]
+                                           ["dev/devops" devops-manifest "darwin"]
                                            ["ai/local" local-ai-manifest "linux"]
                                            ["ai/local" local-ai-manifest "darwin"]]]
           (let [ctx (make-ctx root module :os-name os-name)
@@ -85,12 +92,12 @@
 
 (deftest elixir-link-resolves-at-runtime
   (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "dev/runtimes")
+    (let [ctx (make-ctx root "dev/backend")
           dest (fs/path (:home (:dirs ctx)) ".local/share/mise/current-elixir")
           target (fs/path root "elixir version ")
           result (atom nil)
           probes (atom [])
-          steps [(find-step ((:install dev-manifest) ctx) "Link mise's current Elixir")]]
+          steps [(find-step ((:install backend-manifest) ctx) "Link mise's current Elixir")]]
       (with-redefs [exec/probe (fn [cmd out]
                                  (swap! probes conj [cmd out])
                                  @result)]
@@ -200,8 +207,8 @@
 
 (deftest omnisharp-downloads-to-temp-file
   (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "dev/runtimes" :os-name "linux")
-          step (find-step ((:install dev-manifest) ctx)
+    (let [ctx (make-ctx root "dev/gamedev" :os-name "linux")
+          step (find-step ((:install gamedev-manifest) ctx)
                           "Install or update OmniSharp language server")
           payload (byte-array (map unchecked-byte [0x1f 0x8b 0x08 0x00 0xff 0xfe 0x80 0x00 0x9c]))
           tmp-file (atom nil)
@@ -241,7 +248,7 @@
 
 (deftest requires-skips-mise-when-pacman-managed
   (fs/with-temp-dir [root {}]
-    (let [ctx (make-ctx root "dev/runtimes" :os-name "linux" :distro "arch")]
+    (let [ctx (make-ctx root "dev/base" :os-name "linux" :distro "arch")]
       (with-redefs [fs/which (fn [cmd] (when (= cmd "pacman") "/usr/bin/pacman"))
                     proc/process (fn [{:keys [cmd]}]
                                    (delay (if (= cmd ["pacman" "-Qq" "mise"])
@@ -252,8 +259,13 @@
 
 (def ^:private repo (str (fs/canonicalize ".")))
 
-(def ^:private dev-manifest
-  (module/load-module (str (fs/path repo "dev/runtimes"))))
+(defn- dev-module [module]
+  (module/load-module (str (fs/path repo "dev" module))))
+
+(def ^:private dev-manifest (dev-module "base"))
+(def ^:private backend-manifest (dev-module "backend"))
+(def ^:private gamedev-manifest (dev-module "gamedev"))
+(def ^:private devops-manifest (dev-module "devops"))
 
 (def ^:private local-ai-manifest
   (module/load-module (str (fs/path repo "ai/local"))))

@@ -1,5 +1,5 @@
 (dot.module/defmodule ai.local
-  {:needs [dev/runtimes]
+  {:needs [dev/base]
    :after [core/zsh]
    :os #{:linux :macos}
    :packages ["jq" "curl" "arch:llama.cpp" "macos:llama.cpp" "arch:deno" "macos:deno"]

@@ -16,7 +16,7 @@
     (doseq [host ["janga" "derby"]]
       (let [{:keys [exit out err]} (cli (make-env root {:host host}) "--plan" "install" "ai/agents")]
         (is (zero? exit) err)
-        (is (= "dev/runtimes\nai/agents\n" out))))))
+        (is (= "dev/base\nai/agents\n" out))))))
 
 (deftest dry-run-covers-ai-steps-without-side-effects
   (doseq [host ["janga" "derby"]]
@@ -29,7 +29,6 @@
           (doseq [text ["Install packages: claude-code cc-switch"
                         "Install ast-grep@latest through mise"
                         "Install or update pgcli (uv)"
-                        "Install or update gdtoolkit==4.* (uv)"
                         "Install or update omp"
                         "Merge Claude Code settings"
                         "Install Claude Code plugins"

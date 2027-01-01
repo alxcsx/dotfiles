@@ -1,7 +1,7 @@
 ;; Peer-to-peer file sync over the LAN (or Tailscale): no cloud, no relays.
 ;; What syncs is in folders.edn, who syncs is in devices.edn.
 (dot.module/defmodule extra.syncthing
-  {:needs [dev/runtimes]
+  {:needs [dev/base]
    :after [core/zsh]
    :os #{:linux :macos}
    :packages ["syncthing"]

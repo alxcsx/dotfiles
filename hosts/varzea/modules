@@ -1,4 +1,7 @@
-dev/runtimes
+dev/base
+dev/backend
+dev/gamedev
+dev/devops
 core/zsh
 extra/kitty
 dev/emacs

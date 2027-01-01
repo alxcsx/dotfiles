@@ -1,0 +1,63 @@
+;; What every machine gets: Git, containers, search tools and the everyday language toolchains.
+(dot.module/defmodule dev.base
+  {:after [core/zsh]
+   :os #{:linux :macos}
+   :packages ["git" "podman" "podman-compose" "direnv" "fd" "ripgrep"
+              "openssl" "pkgconf" "xh" "bash-language-server"]
+   :require [[babashka.fs :as fs]
+             [clojure.string :as str]
+             [dot.systemd :as systemd]]})
+
+(declare git-identity-step migrate-gitconfig-step npm-typescript-step macos-podman-step)
+
+(install
+  (git-identity-step "Set default Git name" "user.name" "full name")
+  (git-identity-step "Set global Git email" "user.email" "email")
+  (migrate-gitconfig-step)
+  (mise "python")
+  (mise "uv")
+  (mise "ruff")
+  (mise "node" "lts")
+  (mise "deno")
+  (mise "pnpm")
+  (npm-typescript-step)
+  (mise "lua")
+  (mise "lua-language-server")
+  (mise "babashka")
+  ;; Desktop apps (Herdr GUI mods) start without mise's PATH; `env bb` must still resolve.
+  (link (data "mise" "installs" "babashka" "latest" "bb") :to (bin "bb"))
+  (mise "clj-kondo")
+  (mise "github:weavejester/cljfmt")
+  (mise "github:clojure-lsp/clojure-lsp")
+  (mise "shellcheck")
+  (mise "shfmt")
+  (on :linux (systemd/systemd-enable (ctx) {:user? true} "podman.socket"))
+  (on :macos (macos-podman-step)))
+
+(defn- git-identity-step [desc key prompt]
+  (step desc
+    :when (str/blank? (out "git" "config" "--global" key))
+    :interactive true
+    (sh "bash" "-c" "read -r -p \"$1\" value && git config --global \"$2\" \"$value\""
+        "bash" (str "  -> Enter your " prompt " for Git: ") key)))
+
+(defn- migrate-gitconfig-step []
+  (let [old (home ".gitconfig")
+        target-dir (home ".config" "git")
+        target (fs/path target-dir "config")]
+    (step (str "Move Existing Git Config to " target-dir)
+      ;; An existing target wins: git reads both files, so the old one stays where it is.
+      :when (and (fs/regular-file? old) (not (fs/exists? target {:nofollow-links true})))
+      (fs/create-dirs target-dir)
+      (fs/move old target)
+      true)))
+
+(defn- npm-typescript-step []
+  (step "Install typescript-language-server (npm)"
+    :unless (which "typescript-language-server")
+    (sh "npm" "install" "-g" "typescript-language-server" "typescript")))
+
+(defn- macos-podman-step []
+  (step "Init Podman Machine"
+    :unless (str/includes? (or (out "podman" "machine" "list") "") "podman-machine-default")
+    (sh "mise" "exec" "podman" "--" "podman" "machine" "init")))

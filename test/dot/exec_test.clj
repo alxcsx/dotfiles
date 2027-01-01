@@ -13,8 +13,9 @@
   (fs/with-temp-dir [root {}]
     (let [ctx (fixture root)
           report (str (fs/path root "report"))]
-      (fs/create-dirs (fs/path root "dev" "shell"))
-      (fs/copy "dev/runtimes/shell/env.zsh" (fs/path root "dev" "shell" "env.zsh"))
+      (doseq [module ["base" "backend"]]
+        (fs/create-dirs (fs/path root module "shell"))
+        (fs/copy (fs/path "dev" module "shell" "env.zsh") (fs/path root module "shell" "env.zsh")))
       (put! (fs/path root "tools" "module.clj")
             (str "(dot.module/defmodule tools {})\n"
                  "(install (step \"Install mise and a shim\" (sh \"/bin/sh\" \"setup.sh\"))\n"
