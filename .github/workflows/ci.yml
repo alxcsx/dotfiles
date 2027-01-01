@@ -78,3 +78,31 @@ jobs:
       - uses: actions/checkout@v4
       - name: Preview the varzea install
         run: DOT_HOST=varzea ./dot --dry-run install
+
+  # The Clojure and Deno suites again on macOS. Lint and format do not depend on the platform,
+  # and test:sh covers Linux server scripts only.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ["test", "test:deno"]
+    steps:
+      - name: Install packages
+        run: brew install mise deno shfmt socat
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2
+          key: m2-macos-${{ hashFiles('bb.edn') }}
+      - name: Run bb ${{ matrix.task }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # mise reads GitHub releases
+          TASK: ${{ matrix.task }}
+        run: |
+          mise use -g babashka clj-kondo github:weavejester/cljfmt
+          unset GITHUB_TOKEN
+          export PATH="$HOME/.local/share/mise/shims:$PATH"
+          for wait in 10 20 40; do bb -e nil && break; sleep $wait; done
+          bb "$TASK"
