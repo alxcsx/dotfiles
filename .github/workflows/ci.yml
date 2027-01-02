@@ -1,4 +1,4 @@
-# Runs every part of `bb ci` after a push, each as its own job, on Arch like the real machines.
+# After a push: `bb ci` on Arch like the real machines, a real install, and the macOS side.
 name: ci
 on:
   push:
@@ -12,29 +12,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  bb:
+  linux:
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        task: ["test", "test:deno", "test:sh", "lint", "fmt:check", "fmt:width"]
     steps:
       # The design kit tests take and compare real screenshots.
       - name: Install packages
-        run: pacman -Syu --noconfirm --needed git mise zsh bubblewrap socat jq deno shfmt which diffutils ${{ matrix.task == 'test' && 'firefox chromium imagemagick poppler' || '' }}
+        run: >
+          pacman -Syu --noconfirm --needed git mise zsh bubblewrap socat jq deno shfmt which diffutils
+          firefox chromium imagemagick poppler
       - uses: actions/checkout@v4
-      # Maven Central throttles (429) when every job downloads at once.
+      # Maven Central throttles (429) repeated downloads.
       - uses: actions/cache@v4
         with:
           path: /home/ci/.m2
           key: m2-${{ hashFiles('bb.edn') }}
       # Some tests check file permissions, which root ignores.
-      - name: Run bb ${{ matrix.task }} as a normal user
+      - name: Run bb ci as a normal user
         env:
           GITHUB_TOKEN: ${{ github.token }} # mise reads GitHub releases
-          TASK: ${{ matrix.task }}
         run: |
           useradd --create-home --shell /bin/zsh ci
           chown -R ci: . /home/ci
@@ -43,9 +40,9 @@ jobs:
             unset GITHUB_TOKEN
             export PATH="$HOME/.local/share/mise/shims:$PATH"
             for wait in 10 20 40; do bb -e nil && break; sleep $wait; done
-            bb "$TASK"'
+            bb ci'
 
-  # Really installs on a fresh Arch, twice. No bb beforehand, so ./dot has to fetch it.
+  # Really installs on a fresh Arch, twice, then previews the Linux hosts. No bb beforehand, so ./dot has to fetch it.
   install:
     runs-on: ubuntu-latest
     container: archlinux:latest
@@ -69,48 +66,39 @@ jobs:
             # The second run sees what a new login would: zsh as the shell.
             SHELL=/usr/bin/zsh ./dot install dev/base core/zsh
             diff /tmp/first-state ~/.local/state/dotfiles/state.txt
-            getent passwd ci | grep "/zsh$"'
+            getent passwd ci | grep "/zsh$"
+            test/dry_run.sh janga derby'
 
-  macos-dry-run:
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Preview the varzea install
-        run: DOT_HOST=varzea ./dot --dry-run install
-
-  # The Clojure and Deno suites again on macOS. Lint and format do not depend on the platform,
-  # and test:sh covers Linux server scripts only.
+  # The varzea preview, then the Clojure and Deno suites again. Lint and format do not depend on
+  # the platform, and test:sh covers Linux server scripts only.
   macos:
     runs-on: macos-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        task: ["test", "test:deno"]
     steps:
+      - uses: actions/checkout@v4
+      # Before anything is installed, so ./dot has to fetch bb.
+      - name: Preview the varzea install
+        run: test/dry_run.sh varzea
       - name: Install packages
-        run: brew install mise deno shfmt socat ${{ matrix.task == 'test' && 'imagemagick poppler' || '' }}
+        run: brew install mise deno shfmt socat imagemagick poppler
       # The design kit tests drive Chromium; the runner ships Google Chrome, off PATH.
       - name: Put Chrome on PATH as chromium
-        if: matrix.task == 'test'
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
           printf '#!/bin/sh\nexec "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "$@"\n' > "$RUNNER_TEMP/bin/chromium"
           chmod +x "$RUNNER_TEMP/bin/chromium"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
           path: ~/.m2
           key: m2-macos-${{ hashFiles('bb.edn') }}
-      - name: Run bb ${{ matrix.task }}
+      - name: Run the suites
         env:
           GITHUB_TOKEN: ${{ github.token }} # mise reads GitHub releases
-          TASK: ${{ matrix.task }}
         run: |
           mise use -g babashka clj-kondo github:weavejester/cljfmt
           unset GITHUB_TOKEN
           export PATH="$HOME/.local/share/mise/shims:$PATH"
           for wait in 10 20 40; do bb -e nil && break; sleep $wait; done
-          bb "$TASK"
+          bb test
+          bb test:deno
