@@ -3,9 +3,13 @@
             [babashka.process :as proc]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [dot.module :as module]
             [dot.step :as step]))
 
-(declare run)
+(declare run hook-verbs)
+
+(deftest the-linter-hook-knows-every-module-verb
+  (is (= module/verbs (hook-verbs ".clj-kondo/hooks/dot/module.clj"))))
 
 (deftest plan-and-dry-run
   (fs/with-temp-dir [root {}]
@@ -146,3 +150,9 @@
       (is (zero? @calls))
       (step/run-steps! :run {:module "m" :repo "."} [{:desc "runs" :cmd cmd}]))
     (is (= 1 @calls))))
+
+(defn- hook-verbs
+  "The quoted vector that the clj-kondo hook defines as `verbs`."
+  [file]
+  (->> (read-string (str "[" (slurp file) "]"))
+       (some (fn [form] (when (= '(def ^:private verbs) (take 2 form)) (second (last form)))))))

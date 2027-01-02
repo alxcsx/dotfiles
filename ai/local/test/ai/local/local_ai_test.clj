@@ -52,7 +52,7 @@
                                                                                :requires (constantly [])
                                                                                :install install}}})))))))
 
-(deftest local-ai-pull-manifest-and-dry-run
+(deftest manifests-parse-and-profiles-match
   (let [global (str "# alias|profiles|hf_repo|filename|approx_gb\n"
                     "local-fast|gpu-16gb,gpu-8gb,cpu|Qwen/Qwen3-8B-GGUF|qwen3-8b.gguf|5\n\n"
                     "local-code|gpu-16gb|b/q|q.gguf|35\n")
@@ -67,7 +67,9 @@
             :size-gb 5 :size "5"}
            (first (pull/parse-manifest host :host)))))
   (is (pull/profile-matches? "gpu-16gb,gpu-8gb" "gpu-8gb"))
-  (is (not (pull/profile-matches? "gpu-16gb,gpu-8gb" "gpu")))
+  (is (not (pull/profile-matches? "gpu-16gb,gpu-8gb" "gpu"))))
+
+(deftest the-host-is-detected-from-env-state-or-scutil
   (is (= "janga" (pull/detect-host {"DOT_HOST" "Janga.local"
                                     "DOT_OS" "linux" "HOME" "/tmp"})))
   (fs/with-temp-dir [root {}]
@@ -80,7 +82,9 @@
                     (when (= argv ["scutil" "--get" "LocalHostName"])
                       "MacBook-Pro.local"))]
       (is (= "macbook-pro" (pull/detect-host {"HOME" (str root) "DOT_OS" "darwin"} command)))
-      (is (some #(= ["scutil" "--get" "LocalHostName"] %) @calls))))
+      (is (some #(= ["scutil" "--get" "LocalHostName"] %) @calls)))))
+
+(deftest pull-commands-follow-the-available-downloader
   (let [entry {:alias "local-fast" :repo "Qwen/Qwen3-8B-GGUF"
                :remote-file "Qwen3-8B-Q4_K_M.gguf" :local-file "qwen3-8b.gguf"
                :size-gb 5 :size "5"}
@@ -98,7 +102,9 @@
              "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf"]
             ["mv" "/tmp/models/Qwen3-8B-Q4_K_M.gguf.part" "/tmp/models/Qwen3-8B-Q4_K_M.gguf"]
             ["mv" "/tmp/models/Qwen3-8B-Q4_K_M.gguf" "/tmp/models/qwen3-8b.gguf"]]
-           (pull/pull-commands entry (assoc opts :which (constantly false))))))
+           (pull/pull-commands entry (assoc opts :which (constantly false)))))))
+
+(deftest arguments-parse-into-a-mode-and-targets
   (is (= {:do-list true :dry-run false :help false :mode nil :profile nil
           :host-name nil :targets [] :empty false}
          (pull/parse-args ["--list"])))
@@ -118,7 +124,9 @@
     (is (= ["local-fast" "local-code"] (:targets p))))
   (is (:help (pull/parse-args ["--dry-run" "--help"])))
   (is (:error (pull/parse-args [])))
-  (is (:error (pull/parse-args ["--bogus"])))
+  (is (:error (pull/parse-args ["--bogus"]))))
+
+(deftest run-cli-dry-runs-lists-and-refuses-low-disk
   (fs/with-temp-dir [root {}]
     (let [mdir (fs/path root "ai" "local")
           models (fs/path root "models")
