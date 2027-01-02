@@ -253,10 +253,10 @@
       (str "cannot load " (str/join ", " failed) " (see agent-doctor); other models ready")
       "llama.cpp models ready")))
 
-(defn llamacpp []
+(defn llamacpp [env]
   (try
     (let [{:keys [status body]}
-          (http/get "http://127.0.0.1:58000/v1/models"
+          (http/get (str (state/llama-url env) "/v1/models")
                     {:client @llama-client :timeout 1000 :throw false
                      :as :stream :decompress-body false})]
       (with-open [_ body]
@@ -377,7 +377,7 @@
                       (when (seq tight) (str "; tight: " tight)))]))]
         (if (= argv ["economy"])
           (do (println (str economy " (" why ")")) 0)
-          (let [[lstate lroute lnote] (llamacpp)
+          (let [[lstate lroute lnote] (llamacpp env)
                 rows (conj rows (pool-row "llamacpp" lstate lroute lnote []))]
             (if (= argv ["--json"])
               (do (println (state/json-string

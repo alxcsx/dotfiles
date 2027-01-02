@@ -23,7 +23,6 @@
                                     ["XDG_CONFIG_HOME" state/config-home "/home/alice/.config"]
                                     ["XDG_DATA_HOME" state/data-home "/home/alice/.local/share"]
                                     ["XDG_CACHE_HOME" state/cache-home "/home/alice/.cache"]
-                                    ["XDG_BIN_HOME" state/bin-home "/home/alice/.local/bin"]
                                     ["CLAUDE_CONFIG_DIR" state/claude-config-dir "/home/alice/.config/claude"]
                                     ["OMP_AGENT_DIR" state/omp-agent-dir "/home/alice/.omp/agent"]]
           :let [env {"HOME" "/home/alice"}]]
@@ -56,9 +55,12 @@
       (is (true? (state/append-jsonl! file a)))
       (is (true? (state/append-jsonl! file b)))
       (spit file "not json\n\n[1,2]\n{\"at\":3}\n" :append true)
-      (is (= [a b [1 2] {"at" 3}] (state/read-jsonl file)))
       (is (= [a b {"at" 3}] (state/read-journal file)))
       (is (false? (state/append-jsonl! (str root) {"x" 1})) "a directory target fails without throwing"))))
+
+(deftest llama-address-follows-its-setting
+  (is (= "http://127.0.0.1:58000" (state/llama-url {})))
+  (is (= "http://127.0.0.1:9000" (state/llama-url {"LLAMA_CPP_BASE_URL" "http://localhost:9000/"}))))
 
 (deftest run-id-and-real-path-boundaries
   (is (state/valid-run-id? "run-0123456789abcdef"))

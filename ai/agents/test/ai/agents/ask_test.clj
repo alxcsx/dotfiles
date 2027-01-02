@@ -1,6 +1,7 @@
 (ns ai.agents.ask-test
   "Child lifecycle, report delivery, and parent-owned permission decisions."
   (:require [ai.agents.ask :as ask]
+            [ai.agents.ask.report :as report]
             [ai.agents.cooldown :as cooldown]
             [ai.agents.kit :as kit]
             [ai.agents.proc :as agent-proc]
@@ -42,7 +43,7 @@
                                                    (reset! launched opts)
                                                    (is (pos? (:delay opts)))
                                                    (detach! (assoc opts :delay 0)))]
-                  (#'ask/close-later ctx "worker"))
+                  (#'report/close-later ctx "worker"))
               result (deref p 8000 nil)]
           (when-not result (proc/destroy-tree p {:force true}))
           (is (= [(str hc) "kill" "worker"] (:cmd @launched)))
@@ -166,7 +167,7 @@
       (with-redefs-fn {#'spec/run (fn [_ [_ command & args] & _]
                                     (when (= "send" command) (swap! sent conj (vec args)))
                                     {:exit 0 :out (json/generate-string child)})
-                       #'ask/close-later (fn [_ address] (swap! respawned conj address))
+                       #'report/close-later (fn [_ address] (swap! respawned conj address))
                        #'spawn/respawn (fn [_ parent launch]
                                          (when-not @usable (spec/die "no candidate"))
                                          (swap! respawned conj [parent (get launch "target")])
@@ -235,8 +236,8 @@
       (with-redefs [spec/run (fn [_ [_ command & args] & _]
                                (when (= "send" command) (swap! sent conj (last args)))
                                {:exit 0 :out (json/generate-string child)})
-                    ask/close-later (fn [& _] nil)
-                    ask/refresh-quota (fn [& _] nil)]
+                    report/close-later (fn [& _] nil)
+                    report/refresh-quota (fn [& _] nil)]
         ;; Bounces 1 and 2 exit 5 and do not deliver
         (let [w1 (java.io.StringWriter.)
               c1 (binding [*out* w1] (ask/report ctx "Broken ref missing.clj:9"))]
@@ -271,8 +272,8 @@
                                    (do (when (= "send" (second argv)) (swap! sent2 conj (last argv)))
                                        {:exit 0 :out (json/generate-string child2)})
                                    :else {:exit 1 :out "failed" :err ""}))
-                      ask/close-later (fn [& _] nil)
-                      ask/refresh-quota (fn [& _] nil)]
+                      report/close-later (fn [& _] nil)
+                      report/refresh-quota (fn [& _] nil)]
           (is (= 0 (ask/report ctx2 "Broken missing.clj:9")))
           (is (= 1 (count @sent2)))
           (is (str/includes? (first @sent2) "CHECKS 0/1"))
@@ -324,8 +325,8 @@
       (with-redefs [spec/run (fn [_ [_ command & args] & _]
                                (when (= "send" command) (swap! sent conj (vec args)))
                                {:exit 0 :out (json/generate-string child)})
-                    ask/close-later (fn [& _] nil)
-                    ask/refresh-quota (fn [& _] nil)]
+                    report/close-later (fn [& _] nil)
+                    report/refresh-quota (fn [& _] nil)]
         (is (= 5 (binding [*out* (java.io.StringWriter.)]
                    (ask/report ctx "Missing missing.clj:9"))))
         (is (= 5 (binding [*out* (java.io.StringWriter.)]

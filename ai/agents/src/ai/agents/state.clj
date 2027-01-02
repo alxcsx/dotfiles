@@ -39,8 +39,6 @@
 
 (defn cache-home [env] (xdg-dir :cache env))
 
-(defn bin-home [env] (xdg-dir :bin env))
-
 (defn agents-dir [env]
   (join-path (state-home env) "agents"))
 
@@ -102,21 +100,19 @@
   (or (value/present (get env "CLAUDE_CONFIG_DIR"))
       (join-path (config-home env) "claude")))
 
-(defn claude-projects-dir [env]
-  (join-path (claude-config-dir env) "projects"))
-
 (defn omp-agent-dir [env]
   (or (value/present (get env "OMP_AGENT_DIR"))
       (join-path (home env) ".omp" "agent")))
 
-(defn roles-path [repo]
-  (join-path repo "ai" "agents" "config" "roles.json"))
-
 (defn handoff-dir [repo]
   (join-path repo ".agents" "handoff"))
 
-(defn specs-dir [repo]
-  (join-path repo ".agents" "specs"))
+(defn llama-url
+  "Where llama.cpp answers: LLAMA_CPP_BASE_URL, with localhost as 127.0.0.1."
+  [env]
+  (-> (or (value/present (get env "LLAMA_CPP_BASE_URL")) "http://127.0.0.1:58000")
+      (str/replace #"/+$" "")
+      (str/replace "//localhost" "//127.0.0.1")))
 
 (defn parse-json
   "Parse JSON text into Clojure data, or return fallback on blank or invalid input."
@@ -196,12 +192,6 @@
         (.write out (.getBytes (str (json-string entry) "\n") "UTF-8")))
       true)
     (catch Exception _ false)))
-
-(defn read-jsonl
-  "Read newline-delimited JSON values, skipping blank and malformed lines.
-  Returns a vector; missing or unreadable files yield []."
-  [path]
-  (read-jsonl-with path identity))
 
 (defn read-journal
   "Read JSONL and keep only object entries, like the board/analytics journals."

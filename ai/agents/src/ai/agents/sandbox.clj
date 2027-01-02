@@ -100,16 +100,21 @@
       (catch Exception _
         (str (fs/normalize (fs/absolutize p)))))))
 
-(def ^:private model-port 58000)
+(defn- model-address
+  "[host port] of llama.cpp."
+  [env]
+  (let [uri (java.net.URI. (state/llama-url env))
+        port (.getPort uri)]
+    [(.getHost uri) (cond (pos? port) port (= "https" (.getScheme uri)) 443 :else 80)]))
 
 (defn- model-socket [outbox] (pjoin (str outbox) "llama.sock"))
 
 (defn- behind-bridge
   "`command`, with llama.cpp's usual address served from the outbox socket: a
   sandbox without network has a loopback of its own."
-  [outbox command]
+  [env outbox command]
   (into ["sh" "-c" "socat \"$1\" \"$2\" 2>/dev/null & shift 2; exec \"$@\"" "sh"
-         (str "TCP-LISTEN:" model-port ",bind=127.0.0.1,fork,reuseaddr")
+         (str "TCP-LISTEN:" (second (model-address env)) ",bind=127.0.0.1,fork,reuseaddr")
          (str "UNIX-CONNECT:" (model-socket outbox))]
         command))
 
@@ -148,7 +153,7 @@
             ["--unsetenv" "SSH_AUTH_SOCK"]
             ["--unsetenv" "DBUS_SESSION_BUS_ADDRESS"]
             ["--chdir" (or (:cwd ctx) (current-cwd)) "--"]
-            (if offline (behind-bridge outbox command) command)]))))
+            (if offline (behind-bridge env outbox command) command)]))))
 
 ;; ---------------------------------------------------------------------------
 ;; JSON normalization
@@ -622,5 +627,5 @@
   "Outside the sandbox: hand connections on the outbox socket to llama.cpp, nothing else."
   [env outbox]
   (bp/process {:cmd ["socat" (str "UNIX-LISTEN:" (model-socket outbox) ",fork,mode=600")
-                     (str "TCP:127.0.0.1:" model-port)]
+                     (str "TCP:" (str/join ":" (model-address env)))]
                :in "" :out :discard :err :discard :env env :shutdown bp/destroy-tree}))

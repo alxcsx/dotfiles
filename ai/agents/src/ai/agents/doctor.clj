@@ -47,7 +47,7 @@
           (when-not json (System/exit 1)))))))
 
 (defn report [ctx]
-  (let [status (local-status)
+  (let [status (local-status (:env ctx))
         history (state/read-journal (state/history-path (:env ctx)))]
     (state/omap
      "host" (or (value/present (:host ctx)) "this machine")
@@ -172,9 +172,9 @@
 (defn- local-model [model]
   (second (re-matches #"(?:llamacpp/)?(local-.+)" (or model ""))))
 
-(defn- local-status []
+(defn- local-status [env]
   (try
-    (get (state/parse-json (:body (http/get "http://127.0.0.1:58000/v1/models" {:timeout 2000 :throw false}))) "data")
+    (get (state/parse-json (:body (http/get (str (state/llama-url env) "/v1/models") {:timeout 2000 :throw false}))) "data")
     (catch Exception _ nil)))
 
 (defn- median [xs]
