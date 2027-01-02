@@ -139,15 +139,6 @@ ui_scale = 1.05
 [calendar]
 enabled = true
 
-    [calendar.account.account1]
-    name = "account1"
-    type = "google"
-
-    [calendar.account.account2]
-    color = "primary"
-    name = "Main"
-    type = "google"
-
 [desktop_widgets]
 enabled = false
 schema_version = 2

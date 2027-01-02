@@ -381,9 +381,7 @@
   "Find the Exil executable if available."
   (or exil-executable
       (executable-find "exil")
-      (executable-find "typed_lisp")
-      (let ((known (expand-file-name "~/projects/typed_lisp/exil")))
-        (when (file-executable-p known) known))))
+      (executable-find "typed_lisp")))
 
 (provide 'lang/exil)
 (provide 'exil-mode)
