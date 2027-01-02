@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img">
+  <title>dotsh: Dotfile stack</title>
+  <path d="M18 7h26l13 13v37H18Z" fill="#9e95c7" stroke="#181818" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M7 15h26l13 13v29H7Z" fill="#282828" stroke="#e4e4ef" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M33 15v13h13" fill="#e4e4ef"/>
+  <circle cx="19" cy="42" r="5" fill="#ffdd33"/>
+  <path d="M29 42h8" stroke="#e4e4ef" stroke-width="4"/>
+</svg>

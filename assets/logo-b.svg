@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img">
+  <title>dotsh: Folded prompt</title>
+  <path d="M8 10h18l23 22-23 22H8l23-22Z" fill="#96a6c8" stroke="#181818" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M31 32h18L26 54H8Z" fill="#565f73" stroke="#181818" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M44 45h13v9H35Z" fill="#ffdd33" stroke="#181818" stroke-width="2" stroke-linejoin="round"/>
+</svg>

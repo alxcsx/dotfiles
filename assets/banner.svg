@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-labelledby="title desc">
+  <title id="title">dotsh</title>
+  <desc id="desc">Dotfile manager for Arch Linux and macOS, with a diagram of the module tree.</desc>
+  <path fill="#181818" d="M0 0h1280v320H0Z"/>
+  <path fill="#282828" d="M867 0h413v320H839V28Z"/>
+  <path fill="none" stroke="#453d41" d="M866.5.5l-28 28v291M.5.5h1279v319H.5Z"/>
+
+  <!-- Swap this nested SVG's contents with another logo's artwork; retain the 64 × 64 viewBox. -->
+  <svg id="banner-mark" x="55" y="82" width="146" height="146" viewBox="0 0 64 64">
+    <path d="M5 5h44l10 10v44H15L5 49Z" fill="#ffdd33" stroke="#181818" stroke-width="2"/>
+    <circle cx="18" cy="32" r="5" fill="#181818"/>
+    <path d="M28 32h7m12-12H35v24h12" fill="none" stroke="#181818" stroke-width="6" stroke-linecap="square" stroke-linejoin="bevel"/>
+  </svg>
+
+  <!-- Lowercase lettering on a common baseline, with the same cut as the mark. -->
+  <g transform="translate(231 88)" fill="#e4e4ef" fill-rule="evenodd">
+    <path d="M63 0h19v104H15L0 89V43l15-15h48ZM19 52v28l6 6h38V46H25Z"/>
+    <path transform="translate(97)" d="M15 28h52l15 15v46l-15 15H15L0 89V43Zm10 18-6 6v28l6 6h32l6-6V52l-6-6Z"/>
+    <path transform="translate(194)" d="M15 8h19v20h40v18H34v34l6 6h34v18H30L15 89V46H0V28h15Z"/>
+    <path transform="translate(282)" d="M14 28h64v18H24l-5 5v2l5 5h42l14 14v18l-14 14H0V86h56l5-5v-2l-5-5H14L0 60V42Z"/>
+    <path transform="translate(377)" d="M0 0h19v28h48l15 15v61H63V52l-6-6H19v58H0Z"/>
+  </g>
+  <text x="232" y="233" fill="#95a99f" font-family="DejaVu Sans Mono, monospace" font-size="23">Dotfile manager for Arch Linux and macOS</text>
+
+  <g font-family="DejaVu Sans Mono, monospace" font-size="21">
+    <path d="M894 87v114h36m-36-100h36m14 18v51h35m-35-33h35m-35 80v16h35"
+          fill="none" stroke="#565f73" stroke-width="2"/>
+    <text x="889" y="77" fill="#95a99f">modules</text>
+    <text x="938" y="108" fill="#96a6c8">core/</text>
+    <text x="993" y="144" fill="#e4e4ef">unix</text>
+    <circle cx="978" cy="170" r="4" fill="#ffdd33"/>
+    <text x="993" y="177" fill="#ffdd33">zsh</text>
+    <text x="938" y="208" fill="#96a6c8">dev/</text>
+    <text x="993" y="240" fill="#e4e4ef">base</text>
+  </g>
+</svg>

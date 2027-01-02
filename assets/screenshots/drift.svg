@@ -1,0 +1,99 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1174' height='555' viewBox='0 0 1174 555'>
+<title>dotsh: Drift</title>
+<rect x='0' y='0' width='1174' height='555' fill='rgb(24,24,24)'/>
+<g font-family='DejaVu Sans Mono, monospace' font-size='18.27' xml:space='preserve'>
+<text x='15' y='32' fill='rgb(255,221,51)' font-weight='bold'>◆ dotsh</text>
+<text x='92' y='32' fill='rgb(149,169,159)'>  host </text>
+<text x='169' y='32' fill='rgb(228,228,239)' font-weight='bold'>atlas-demo</text>
+<text x='279' y='32' fill='rgb(149,169,159)'>  os </text>
+<text x='334' y='32' fill='rgb(150,166,200)'>Arch Linux</text>
+<text x='444' y='32' fill='rgb(149,169,159)'>  ticked 12</text>
+<rect x='20.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='26' y='36' width='121' height='21' fill='rgb(40,40,40)'/>
+<text x='26' y='53' fill='rgb(228,228,239)'> 1 Modules </text>
+<rect x='147' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='174.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='180' y='36' width='110' height='21' fill='rgb(40,40,40)'/>
+<text x='180' y='53' fill='rgb(228,228,239)'> 2 Doctor </text>
+<rect x='290' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='317.5' y='36' width='5.5' height='21' fill='rgb(255,221,51)'/>
+<rect x='323' y='36' width='99' height='21' fill='rgb(255,221,51)'/>
+<text x='323' y='53' fill='rgb(24,24,24)' font-weight='bold'> 3 Drift </text>
+<rect x='422' y='36' width='5.5' height='21' fill='rgb(255,221,51)'/>
+<rect x='449.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='455' y='36' width='77' height='21' fill='rgb(40,40,40)'/>
+<text x='455' y='53' fill='rgb(228,228,239)'> 4 Log </text>
+<rect x='532' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<path transform='translate(15 57)' d='M5.5 21v-5.5q0-5 5-5h0.5' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(26 57)' d='M0 10.5h11' fill='none' stroke='rgb(255,221,51)'/>
+<text x='48' y='74' fill='rgb(150,166,200)' font-weight='bold'>Drift · 15 undeclared</text>
+<path transform='translate(290 57)' d='M0 10.5h858' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(1148 57)' d='M0 10.5h0.5q5 0 5 5V21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 78)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='95' fill='rgb(228,228,239)' font-weight='bold'>Packages installed by hand that no module declares, so a fresh install would not have them.</text>
+<path transform='translate(1148 78)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 99)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='116' fill='rgb(150,166,200)'>To keep one, add it to :packages in a module's module.clj. To drop it, uninstall it with your</text>
+<path transform='translate(1148 99)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 120)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='137' fill='rgb(150,166,200)'>package manager. Press r to check again.</text>
+<path transform='translate(1148 120)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 141)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(1148 141)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 162)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='179' fill='rgb(228,228,239)'>ascii-image-converter                                                                               </text>
+<path transform='translate(1148 162)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 183)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='200' fill='rgb(228,228,239)'>broot                                                                                               </text>
+<path transform='translate(1148 183)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 204)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='221' fill='rgb(228,228,239)'>calcurse                                                                                            </text>
+<path transform='translate(1148 204)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 225)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='242' fill='rgb(228,228,239)'>catimg                                                                                              </text>
+<path transform='translate(1148 225)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 246)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='263' fill='rgb(228,228,239)'>ddgr                                                                                                </text>
+<path transform='translate(1148 246)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 267)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='284' fill='rgb(228,228,239)'>gdu                                                                                                 </text>
+<path transform='translate(1148 267)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 288)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='305' fill='rgb(228,228,239)'>hexyl                                                                                               </text>
+<path transform='translate(1148 288)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 309)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='326' fill='rgb(228,228,239)'>hledger                                                                                             </text>
+<path transform='translate(1148 309)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 330)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='347' fill='rgb(228,228,239)'>miniserve                                                                                           </text>
+<path transform='translate(1148 330)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 351)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='368' fill='rgb(228,228,239)'>ncdu                                                                                                </text>
+<path transform='translate(1148 351)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 372)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='389' fill='rgb(228,228,239)'>pastel                                                                                              </text>
+<path transform='translate(1148 372)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 393)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='410' fill='rgb(228,228,239)'>pueue                                                                                               </text>
+<path transform='translate(1148 393)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 414)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='431' fill='rgb(228,228,239)'>taskwarrior                                                                                         </text>
+<path transform='translate(1148 414)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 435)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='452' fill='rgb(228,228,239)'>visidata                                                                                            </text>
+<path transform='translate(1148 435)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 456)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='473' fill='rgb(228,228,239)'>w3m                                                                                                 </text>
+<path transform='translate(1148 456)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 477)' d='M5.5 0v5.5q0 5 5 5h0.5' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(26 477)' d='M0 10.5h1122' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(1148 477)' d='M0 10.5h0.5q5 0 5-5V0' fill='none' stroke='rgb(255,221,51)'/>
+<text x='15' y='536' fill='rgb(255,221,51)' font-weight='bold'>↑↓</text>
+<text x='37' y='536' fill='rgb(149,169,159)'> scroll</text>
+<text x='136' y='536' fill='rgb(255,221,51)' font-weight='bold'>r</text>
+<text x='147' y='536' fill='rgb(149,169,159)'> run again</text>
+<text x='279' y='536' fill='rgb(255,221,51)' font-weight='bold'>tab/1-4</text>
+<text x='356' y='536' fill='rgb(149,169,159)'> tabs</text>
+<text x='433' y='536' fill='rgb(255,221,51)' font-weight='bold'>q</text>
+<text x='444' y='536' fill='rgb(149,169,159)'> quit</text>
+</g></svg>

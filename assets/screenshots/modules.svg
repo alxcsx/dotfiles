@@ -1,0 +1,226 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1174' height='555' viewBox='0 0 1174 555'>
+<title>dotsh: Modules</title>
+<rect x='0' y='0' width='1174' height='555' fill='rgb(24,24,24)'/>
+<g font-family='DejaVu Sans Mono, monospace' font-size='18.27' xml:space='preserve'>
+<text x='15' y='32' fill='rgb(255,221,51)' font-weight='bold'>◆ dotsh</text>
+<text x='92' y='32' fill='rgb(149,169,159)'>  host </text>
+<text x='169' y='32' fill='rgb(228,228,239)' font-weight='bold'>atlas-demo</text>
+<text x='279' y='32' fill='rgb(149,169,159)'>  os </text>
+<text x='334' y='32' fill='rgb(150,166,200)'>Arch Linux</text>
+<text x='444' y='32' fill='rgb(149,169,159)'>  ticked 12</text>
+<rect x='20.5' y='36' width='5.5' height='21' fill='rgb(255,221,51)'/>
+<rect x='26' y='36' width='121' height='21' fill='rgb(255,221,51)'/>
+<text x='26' y='53' fill='rgb(24,24,24)' font-weight='bold'> 1 Modules </text>
+<rect x='147' y='36' width='5.5' height='21' fill='rgb(255,221,51)'/>
+<rect x='174.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='180' y='36' width='110' height='21' fill='rgb(40,40,40)'/>
+<text x='180' y='53' fill='rgb(228,228,239)'> 2 Doctor </text>
+<rect x='290' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='317.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='323' y='36' width='99' height='21' fill='rgb(40,40,40)'/>
+<text x='323' y='53' fill='rgb(228,228,239)'> 3 Drift </text>
+<rect x='422' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='449.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='455' y='36' width='77' height='21' fill='rgb(40,40,40)'/>
+<text x='455' y='53' fill='rgb(228,228,239)'> 4 Log </text>
+<rect x='532' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<path transform='translate(15 57)' d='M5.5 21v-5.5q0-5 5-5h0.5' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(26 57)' d='M0 10.5h11' fill='none' stroke='rgb(255,221,51)'/>
+<text x='48' y='74' fill='rgb(150,166,200)' font-weight='bold'>Modules · 12 of 16 ticked</text>
+<path transform='translate(334 57)' d='M0 10.5h88' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(422 57)' d='M0 10.5h0.5q5 0 5 5V21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 57)' d='M5.5 21v-5.5q0-5 5-5h0.5' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(455 57)' d='M0 10.5h11' fill='none' stroke='rgb(82,73,78)'/>
+<text x='477' y='74' fill='rgb(150,166,200)' font-weight='bold'>Details</text>
+<path transform='translate(565 57)' d='M0 10.5h583' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(1148 57)' d='M0 10.5h0.5q5 0 5 5V21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 78)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='59' y='95' fill='rgb(204,140,60)'>[-]</text>
+<text x='92' y='95' fill='rgb(150,166,200)' font-weight='bold'> ▾ core       </text>
+<text x='246' y='95' fill='rgb(150,166,200)'>1/2 ticked</text>
+<path transform='translate(422 78)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 78)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='466' y='95' fill='rgb(255,221,51)' font-weight='bold'>dev/base</text>
+<path transform='translate(1148 78)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 99)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='116' fill='rgb(149,169,159)'>[ ]</text>
+<text x='114' y='116' fill='rgb(228,228,239)'> unix       </text>
+<text x='246' y='116' fill='rgb(150,166,200)'>◆ dependency</text>
+<path transform='translate(422 99)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 99)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='466' y='116' fill='rgb(204,140,60)'>◐ changed</text>
+<path transform='translate(1148 99)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 120)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='137' fill='rgb(115,201,54)'>[x]</text>
+<text x='114' y='137' fill='rgb(228,228,239)'> zsh        </text>
+<text x='246' y='137' fill='rgb(115,201,54)'>● installed</text>
+<path transform='translate(422 120)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 120)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='466' y='137' fill='rgb(150,166,200)'>ticked · in the host list</text>
+<path transform='translate(1148 120)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 141)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='59' y='158' fill='rgb(204,140,60)'>[-]</text>
+<text x='92' y='158' fill='rgb(150,166,200)' font-weight='bold'> ▾ dev        </text>
+<text x='246' y='158' fill='rgb(150,166,200)'>4/5 ticked</text>
+<path transform='translate(422 141)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 141)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='466' y='158' fill='rgb(150,166,200)'>no options</text>
+<path transform='translate(1148 141)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 162)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<rect x='37' y='162' width='374' height='21' fill='rgb(255,221,51)'/>
+<text x='37' y='179' fill='rgb(24,24,24)' font-weight='bold'>&gt;   [x] base       ◐ changed      </text>
+<path transform='translate(422 162)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 162)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(1148 162)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 183)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='200' fill='rgb(115,201,54)'>[x]</text>
+<text x='114' y='200' fill='rgb(228,228,239)'> backend    </text>
+<text x='246' y='200' fill='rgb(115,201,54)'>● installed</text>
+<path transform='translate(422 183)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 183)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='466' y='200' fill='rgb(255,221,51)' font-weight='bold'># Base development tools</text>
+<path transform='translate(1148 183)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 204)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='221' fill='rgb(115,201,54)'>[x]</text>
+<text x='114' y='221' fill='rgb(228,228,239)'> devops     </text>
+<text x='246' y='221' fill='rgb(115,201,54)'>● installed</text>
+<path transform='translate(422 204)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 204)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(1148 204)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 225)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='242' fill='rgb(115,201,54)'>[x]</text>
+<text x='114' y='242' fill='rgb(228,228,239)'> emacs      </text>
+<text x='246' y='242' fill='rgb(115,201,54)'>● installed</text>
+<path transform='translate(422 225)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 225)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='466' y='242' fill='rgb(228,228,239)'>What every host gets: Git, containers, search tools and the  </text>
+<path transform='translate(1148 225)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 246)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='263' fill='rgb(149,169,159)'>[ ]</text>
+<text x='114' y='263' fill='rgb(228,228,239)'> gamedev    </text>
+<text x='246' y='263' fill='rgb(255,79,88)'>✗ missing</text>
+<path transform='translate(422 246)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 246)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='466' y='263' fill='rgb(228,228,239)'>everyday language toolchains, mostly through </text>
+<text x='961' y='263' fill='rgb(115,201,54)'>mise</text>
+<text x='1005' y='263' fill='rgb(228,228,239)'>. Asks for  </text>
+<path transform='translate(1148 246)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 267)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='59' y='284' fill='rgb(115,201,54)'>[x]</text>
+<text x='92' y='284' fill='rgb(150,166,200)' font-weight='bold'> ▾ ai         </text>
+<text x='246' y='284' fill='rgb(150,166,200)'>2/2 ticked</text>
+<path transform='translate(422 267)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 267)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='466' y='284' fill='rgb(228,228,239)'>your Git name and email if unset. If </text>
+<text x='873' y='284' fill='rgb(115,201,54)'>~/.gitconfig</text>
+<text x='1005' y='284' fill='rgb(228,228,239)'> exists and </text>
+<path transform='translate(1148 267)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 288)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='305' fill='rgb(115,201,54)'>[x]</text>
+<text x='114' y='305' fill='rgb(228,228,239)'> agents     </text>
+<text x='246' y='305' fill='rgb(115,201,54)'>● installed</text>
+<path transform='translate(422 288)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 288)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='466' y='305' fill='rgb(115,201,54)'>~/.config/git/config</text>
+<text x='686' y='305' fill='rgb(228,228,239)'> does not, install moves </text>
+<text x='961' y='305' fill='rgb(115,201,54)'>~/.gitconfig</text>
+<text x='1093' y='305' fill='rgb(228,228,239)'> to </text>
+<path transform='translate(1148 288)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 309)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='326' fill='rgb(115,201,54)'>[x]</text>
+<text x='114' y='326' fill='rgb(228,228,239)'> local      </text>
+<text x='246' y='326' fill='rgb(255,79,88)'>✗ missing</text>
+<path transform='translate(422 309)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 309)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='466' y='326' fill='rgb(115,201,54)'>~/.config/git/config</text>
+<text x='686' y='326' fill='rgb(228,228,239)'>; an existing target wins and the old    </text>
+<path transform='translate(1148 309)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 330)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='59' y='347' fill='rgb(204,140,60)'>[-]</text>
+<text x='92' y='347' fill='rgb(150,166,200)' font-weight='bold'> ▸ arch       </text>
+<text x='246' y='347' fill='rgb(150,166,200)'>1/2 ticked</text>
+<path transform='translate(422 330)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 330)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='466' y='347' fill='rgb(150,166,200)' font-weight='bold'>Options</text>
+<path transform='translate(1148 330)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 351)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='59' y='368' fill='rgb(204,140,60)'>[-]</text>
+<text x='92' y='368' fill='rgb(150,166,200)' font-weight='bold'> ▾ extra      </text>
+<text x='246' y='368' fill='rgb(150,166,200)'>4/5 ticked</text>
+<path transform='translate(422 351)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 351)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='488' y='368' fill='rgb(149,169,159)'>[ ]</text>
+<text x='521' y='368' fill='rgb(228,228,239)'> llama-models: Download models (cpu) now?</text>
+<text x='972' y='368' fill='rgb(149,169,159)'> (ai/local)</text>
+<path transform='translate(1148 351)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 372)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='389' fill='rgb(115,201,54)'>[x]</text>
+<text x='114' y='389' fill='rgb(228,228,239)'> backup     </text>
+<text x='246' y='389' fill='rgb(204,140,60)'>◐ changed</text>
+<path transform='translate(422 372)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 372)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='488' y='389' fill='rgb(149,169,159)'>[ ]</text>
+<text x='521' y='389' fill='rgb(228,228,239)'> llama-preset: Replace the CPU preset?</text>
+<text x='939' y='389' fill='rgb(149,169,159)'> (ai/local)</text>
+<path transform='translate(1148 372)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 393)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='410' fill='rgb(115,201,54)'>[x]</text>
+<text x='114' y='410' fill='rgb(228,228,239)'> herdr      </text>
+<text x='246' y='410' fill='rgb(115,201,54)'>● installed</text>
+<path transform='translate(422 393)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 393)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(1148 393)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 414)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='431' fill='rgb(115,201,54)'>[x]</text>
+<text x='114' y='431' fill='rgb(228,228,239)'> kitty      </text>
+<text x='246' y='431' fill='rgb(115,201,54)'>● installed</text>
+<path transform='translate(422 414)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 414)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='488' y='431' fill='rgb(149,169,159)'>[ ]</text>
+<text x='521' y='431' fill='rgb(228,228,239)'> Dry run                                                </text>
+<path transform='translate(1148 414)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 435)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='452' fill='rgb(149,169,159)'>[ ]</text>
+<text x='114' y='452' fill='rgb(228,228,239)'> mntssh     </text>
+<text x='246' y='452' fill='rgb(149,169,159)'>○ not installed</text>
+<path transform='translate(422 435)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 435)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<rect x='493.5' y='435' width='5.5' height='21' fill='rgb(150,166,200)'/>
+<rect x='499' y='435' width='99' height='21' fill='rgb(150,166,200)'/>
+<text x='499' y='452' fill='rgb(24,24,24)' font-weight='bold'> Install </text>
+<rect x='598' y='435' width='5.5' height='21' fill='rgb(150,166,200)'/>
+<path transform='translate(1148 435)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 456)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='81' y='473' fill='rgb(115,201,54)'>[x]</text>
+<text x='114' y='473' fill='rgb(228,228,239)'> syncthing  </text>
+<text x='246' y='473' fill='rgb(115,201,54)'>● installed</text>
+<path transform='translate(422 456)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 456)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<rect x='493.5' y='456' width='5.5' height='21' fill='rgb(150,166,200)'/>
+<rect x='499' y='456' width='88' height='21' fill='rgb(150,166,200)'/>
+<text x='499' y='473' fill='rgb(24,24,24)' font-weight='bold'> Doctor </text>
+<rect x='587' y='456' width='5.5' height='21' fill='rgb(150,166,200)'/>
+<path transform='translate(1148 456)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 477)' d='M5.5 0v5.5q0 5 5 5h0.5' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(26 477)' d='M0 10.5h396' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(422 477)' d='M0 10.5h0.5q5 0 5-5V0' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(444 477)' d='M5.5 0v5.5q0 5 5 5h0.5' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(455 477)' d='M0 10.5h11' fill='none' stroke='rgb(82,73,78)'/>
+<text x='477' y='494' fill='rgb(149,169,159)'>README 1-7 of 8 · PgUp/PgDn</text>
+<path transform='translate(785 477)' d='M0 10.5h363' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(1148 477)' d='M0 10.5h0.5q5 0 5-5V0' fill='none' stroke='rgb(82,73,78)'/>
+<text x='15' y='536' fill='rgb(255,221,51)' font-weight='bold'>↑↓</text>
+<text x='37' y='536' fill='rgb(149,169,159)'> move</text>
+<text x='114' y='536' fill='rgb(255,221,51)' font-weight='bold'>←→</text>
+<text x='136' y='536' fill='rgb(149,169,159)'> fold</text>
+<text x='213' y='536' fill='rgb(255,221,51)' font-weight='bold'>space</text>
+<text x='268' y='536' fill='rgb(149,169,159)'> tick</text>
+<text x='345' y='536' fill='rgb(255,221,51)' font-weight='bold'>enter</text>
+<text x='400' y='536' fill='rgb(149,169,159)'> open</text>
+<text x='477' y='536' fill='rgb(255,221,51)' font-weight='bold'>pgup/dn</text>
+<text x='554' y='536' fill='rgb(149,169,159)'> readme</text>
+<text x='653' y='536' fill='rgb(255,221,51)' font-weight='bold'>tab/1-4</text>
+<text x='730' y='536' fill='rgb(149,169,159)'> tabs</text>
+<text x='807' y='536' fill='rgb(255,221,51)' font-weight='bold'>q</text>
+<text x='818' y='536' fill='rgb(149,169,159)'> quit</text>
+</g></svg>

@@ -1,0 +1,157 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1174' height='555' viewBox='0 0 1174 555'>
+<title>dotsh: Install</title>
+<rect x='0' y='0' width='1174' height='555' fill='rgb(24,24,24)'/>
+<g font-family='DejaVu Sans Mono, monospace' font-size='18.27' xml:space='preserve'>
+<text x='15' y='32' fill='rgb(255,221,51)' font-weight='bold'>◆ dotsh</text>
+<text x='92' y='32' fill='rgb(149,169,159)'>  host </text>
+<text x='169' y='32' fill='rgb(228,228,239)' font-weight='bold'>atlas-demo</text>
+<text x='279' y='32' fill='rgb(149,169,159)'>  os </text>
+<text x='334' y='32' fill='rgb(150,166,200)'>Arch Linux</text>
+<text x='444' y='32' fill='rgb(149,169,159)'>  ticked 12</text>
+<rect x='20.5' y='36' width='5.5' height='21' fill='rgb(255,221,51)'/>
+<rect x='26' y='36' width='121' height='21' fill='rgb(255,221,51)'/>
+<text x='26' y='53' fill='rgb(24,24,24)' font-weight='bold'> 1 Modules </text>
+<rect x='147' y='36' width='5.5' height='21' fill='rgb(255,221,51)'/>
+<rect x='174.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='180' y='36' width='110' height='21' fill='rgb(40,40,40)'/>
+<text x='180' y='53' fill='rgb(228,228,239)'> 2 Doctor </text>
+<rect x='290' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='317.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='323' y='36' width='99' height='21' fill='rgb(40,40,40)'/>
+<text x='323' y='53' fill='rgb(228,228,239)'> 3 Drift </text>
+<rect x='422' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='449.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='455' y='36' width='77' height='21' fill='rgb(40,40,40)'/>
+<text x='455' y='53' fill='rgb(228,228,239)'> 4 Log </text>
+<rect x='532' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<path transform='translate(15 57)' d='M5.5 21v-5.5q0-5 5-5h0.5' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(26 57)' d='M0 10.5h11' fill='none' stroke='rgb(82,73,78)'/>
+<text x='48' y='74' fill='rgb(150,166,200)' font-weight='bold'>Modules · 13</text>
+<path transform='translate(191 57)' d='M0 10.5h957' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(1148 57)' d='M0 10.5h0.5q5 0 5 5V21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 78)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='95' fill='rgb(150,166,200)' font-weight='bold'>module</text>
+<text x='1027' y='95' fill='rgb(150,166,200)' font-weight='bold'>state</text>
+<path transform='translate(1148 78)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 99)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='116' fill='rgb(228,228,239)'>core/unix                                                                                 </text>
+<text x='1027' y='116' fill='rgb(115,201,54)'>✓ done</text>
+<path transform='translate(1148 99)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 120)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='137' fill='rgb(228,228,239)'>dev/base                                                                                  </text>
+<text x='1027' y='137' fill='rgb(115,201,54)'>✓ done</text>
+<path transform='translate(1148 120)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 141)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='158' fill='rgb(228,228,239)'>core/zsh                                                                                  </text>
+<text x='1027' y='158' fill='rgb(115,201,54)'>✓ done</text>
+<path transform='translate(1148 141)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 162)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='179' fill='rgb(228,228,239)'>dev/backend                                                                               </text>
+<text x='1027' y='179' fill='rgb(115,201,54)'>✓ done</text>
+<path transform='translate(1148 162)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 183)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='200' fill='rgb(228,228,239)'>dev/devops                                                                                </text>
+<text x='1027' y='200' fill='rgb(115,201,54)'>✓ done</text>
+<path transform='translate(1148 183)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 204)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='221' fill='rgb(228,228,239)'>dev/emacs                                                                                 </text>
+<text x='1027' y='221' fill='rgb(115,201,54)'>✓ done</text>
+<path transform='translate(1148 204)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 225)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='242' fill='rgb(228,228,239)'>ai/agents                                                                                 </text>
+<text x='1027' y='242' fill='rgb(115,201,54)'>✓ done</text>
+<path transform='translate(1148 225)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 246)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='263' fill='rgb(228,228,239)'>ai/local                                                                                  </text>
+<text x='1027' y='263' fill='rgb(115,201,54)'>✓ done</text>
+<path transform='translate(1148 246)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 267)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='284' fill='rgb(228,228,239)'>arch/desktop                                                                              </text>
+<text x='1027' y='284' fill='rgb(115,201,54)'>✓ done</text>
+<path transform='translate(1148 267)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 288)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='305' fill='rgb(228,228,239)'>extra/backup                                                                              </text>
+<text x='1027' y='305' fill='rgb(204,140,60)'>▶ running</text>
+<path transform='translate(1148 288)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 309)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='326' fill='rgb(228,228,239)'>extra/herdr                                                                               </text>
+<text x='1027' y='326' fill='rgb(149,169,159)'>○ pending</text>
+<path transform='translate(1148 309)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 330)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='347' fill='rgb(228,228,239)'>extra/kitty                                                                               </text>
+<text x='1027' y='347' fill='rgb(149,169,159)'>○ pending</text>
+<path transform='translate(1148 330)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 351)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<text x='37' y='368' fill='rgb(228,228,239)'>extra/syncthing                                                                           </text>
+<text x='1027' y='368' fill='rgb(149,169,159)'>○ pending</text>
+<path transform='translate(1148 351)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 372)' d='M5.5 0v5.5q0 5 5 5h0.5' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(26 372)' d='M0 10.5h1122' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(1148 372)' d='M0 10.5h0.5q5 0 5-5V0' fill='none' stroke='rgb(82,73,78)'/>
+<path transform='translate(15 393)' d='M5.5 21v-5.5q0-5 5-5h0.5' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(26 393)' d='M0 10.5h11' fill='none' stroke='rgb(255,221,51)'/>
+<text x='48' y='410' fill='rgb(150,166,200)' font-weight='bold'>Installing…</text>
+<path transform='translate(180 393)' d='M0 10.5h968' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(1148 393)' d='M0 10.5h0.5q5 0 5 5V21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 414)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='431' fill='rgb(149,169,159)'>[</text>
+<rect x='48' y='414' width='11' height='21' fill='rgb(150,166,200)'/>
+<rect x='59' y='414' width='11' height='21' fill='rgb(150,165,200)'/>
+<rect x='70' y='414' width='11' height='21' fill='rgb(151,164,200)'/>
+<rect x='81' y='414' width='11' height='21' fill='rgb(151,163,200)'/>
+<rect x='92' y='414' width='11' height='21' fill='rgb(152,163,200)'/>
+<rect x='103' y='414' width='11' height='21' fill='rgb(152,162,200)'/>
+<rect x='114' y='414' width='11' height='21' fill='rgb(152,161,200)'/>
+<rect x='125' y='414' width='11' height='21' fill='rgb(153,160,200)'/>
+<rect x='136' y='414' width='11' height='21' fill='rgb(153,159,200)'/>
+<rect x='147' y='414' width='11' height='21' fill='rgb(154,158,200)'/>
+<rect x='158' y='414' width='11' height='21' fill='rgb(154,157,199)'/>
+<rect x='169' y='414' width='11' height='21' fill='rgb(154,156,199)'/>
+<rect x='180' y='414' width='11' height='21' fill='rgb(155,156,199)'/>
+<rect x='191' y='414' width='11' height='21' fill='rgb(155,155,199)'/>
+<rect x='202' y='414' width='11' height='21' fill='rgb(156,154,199)'/>
+<rect x='213' y='414' width='11' height='21' fill='rgb(156,153,199)'/>
+<rect x='224' y='414' width='11' height='21' fill='rgb(157,152,199)'/>
+<rect x='235' y='414' width='11' height='21' fill='rgb(157,151,199)'/>
+<rect x='246' y='414' width='11' height='21' fill='rgb(157,150,199)'/>
+<rect x='257' y='414' width='11' height='21' fill='rgb(158,150,199)'/>
+<rect x='268' y='414' width='11' height='21' fill='rgb(160,150,196)'/>
+<rect x='279' y='414' width='11' height='21' fill='rgb(165,154,189)'/>
+<rect x='290' y='414' width='11' height='21' fill='rgb(170,158,181)'/>
+<rect x='301' y='414' width='11' height='21' fill='rgb(174,161,174)'/>
+<rect x='312' y='414' width='11' height='21' fill='rgb(179,165,166)'/>
+<rect x='323' y='414' width='11' height='21' fill='rgb(184,169,159)'/>
+<rect x='334' y='414' width='11' height='21' fill='rgb(189,172,151)'/>
+<rect x='345' y='414' width='11' height='21' fill='rgb(194,176,144)'/>
+<rect x='356' y='414' width='11' height='21' fill='rgb(199,180,136)'/>
+<rect x='367' y='414' width='11' height='21' fill='rgb(204,183,129)'/>
+<rect x='378' y='414' width='11' height='21' fill='rgb(209,187,121)'/>
+<rect x='389' y='414' width='11' height='21' fill='rgb(214,190,114)'/>
+<rect x='400' y='414' width='11' height='21' fill='rgb(219,194,106)'/>
+<rect x='411' y='414' width='11' height='21' fill='rgb(224,198,99)'/>
+<rect x='422' y='414' width='11' height='21' fill='rgb(229,201,91)'/>
+<rect x='433' y='414' width='11' height='21' fill='rgb(234,205,84)'/>
+<rect x='444' y='414' width='11' height='21' fill='rgb(239,209,76)'/>
+<rect x='455' y='414' width='11' height='21' fill='rgb(243,212,69)'/>
+<rect x='466' y='414' width='11' height='21' fill='rgb(248,216,61)'/>
+<rect x='477' y='414' width='11' height='21' fill='rgb(253,220,54)'/>
+<rect x='488' y='414' width='11' height='21' fill='rgb(250,220,51)'/>
+<rect x='499' y='414' width='11' height='21' fill='rgb(243,219,51)'/>
+<text x='510' y='431' fill='rgb(149,169,159)'>░░░░░░░░░░░░░░░░░░]</text>
+<text x='719' y='431' fill='rgb(228,228,239)' font-weight='bold'> 48/67</text>
+<text x='785' y='431' fill='rgb(149,169,159)'>  0:28</text>
+<path transform='translate(1148 414)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 435)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='452' fill='rgb(228,228,239)' font-weight='bold'>extra/backup: Enable backup.timer: systemctl --user enable --now backup.timer</text>
+<path transform='translate(1148 435)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 456)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<text x='37' y='473' fill='rgb(149,169,159)'>  [OK] Linked backup.timer</text>
+<path transform='translate(1148 456)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(15 477)' d='M5.5 0v5.5q0 5 5 5h0.5' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(26 477)' d='M0 10.5h1122' fill='none' stroke='rgb(255,221,51)'/>
+<path transform='translate(1148 477)' d='M0 10.5h0.5q5 0 5-5V0' fill='none' stroke='rgb(255,221,51)'/>
+<text x='15' y='536' fill='rgb(255,221,51)' font-weight='bold'>tab/1-4</text>
+<text x='92' y='536' fill='rgb(149,169,159)'> tabs</text>
+<text x='169' y='536' fill='rgb(255,221,51)' font-weight='bold'>ctrl-c</text>
+<text x='235' y='536' fill='rgb(149,169,159)'> stop</text>
+</g></svg>
