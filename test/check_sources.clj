@@ -17,9 +17,13 @@
 (defn- package-exists? [macos? package]
   (let [[_ kind name] (re-matches #"(?:(aur|cask):)?(.*)" package)]
     (cond
-      macos? (let [[owner tap formula] (str/split name #"/")]
-               (when formula (found? "brew" "tap" (str owner "/" tap)))
-               (found? "brew" "info" (if (= kind "cask") "--cask" "--formula") name))
+      macos? (let [[owner tap formula] (str/split name #"/")
+                   flag (if (= kind "cask") "--cask" "--formula")]
+               ;; brew only reads a third-party item once it is trusted; a full-name install does that itself.
+               (when formula
+                 (found? "brew" "tap" (str owner "/" tap))
+                 (found? "brew" "trust" flag name))
+               (found? "brew" "info" flag name))
       ;; The AUR answers 200 for any name, so look for a result in the reply.
       (= kind "aur") (str/includes? (:out (proc/sh "curl" "-fsSL" "--retry" "3" "-G" "https://aur.archlinux.org/rpc/v5/info"
                                                    "--data-urlencode" (str "arg[]=" name)))
