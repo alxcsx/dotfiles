@@ -7,9 +7,27 @@
             [dot.main :as main]
             [dot.resolve :as resolve]
             [dot.state :as state]
-            [dot.tui.state :as screen]))
+            [dot.tui.markdown :as markdown]
+            [dot.tui.state :as screen]
+            [dot.tui.view.details :as details]))
 
-(declare installable? module-state captured)
+(declare model-row load-error module-state captured readme-lines select-ticked)
+
+(defn with-readme
+  "The screen with the README it is about to show, rendered once for each module and width."
+  [env screen]
+  (if-let [[name width :as wanted] (details/readme-request screen)]
+    (assoc-in screen [:readmes wanted] (readme-lines env name width))
+    screen))
+
+(defn- readme-lines
+  "The module's README.md at width."
+  [{:keys [repo]} name width]
+  (let [file (fs/path repo name "README.md")]
+    (markdown/render (if (fs/regular-file? file)
+                       (slurp (str file))
+                       (str "No README.md in " name "."))
+                     width)))
 
 (defn load-model
   "Every module this host can install with its status, and the host's list."
@@ -19,11 +37,9 @@
           rows (state/read-state env)
           needed (binding [*err* (java.io.StringWriter.)]
                    (main/dependencies env listed))
-          names (->> (drift/module-dirs env)
-                     (map #(str (fs/relativize repo %)))
-                     (filter #(installable? env %)))]
+          names (map #(str (fs/relativize repo %)) (drift/module-dirs env))]
       {:listed listed
-       :modules (mapv (fn [name] {:name name :state (module-state env rows (set listed) needed name)}) names)})
+       :modules (into [] (keep #(model-row env rows (set listed) needed %)) names)})
     (catch Exception e
       {:listed [] :modules [] :error (ex-message e)})))
 
@@ -46,7 +62,7 @@
     :drift {:type :drift :lines (captured #(drift/run! env))}))
 
 (defn install
-  "Keep the ticked modules as this host's selection and install them with the ticked answers, as
+  "Keep the ticked modules as this host's selection, unless they are its tracked list, and install them with the ticked answers, as
    ./dot would. A dry run only previews. Returns the exit status."
   [env {:keys [modules answers dry-run?]}]
   (let [cli (fn [args] (main/run-cli! (vec args) (constantly env)))
@@ -58,31 +74,48 @@
         install-args (concat ["install"] flags modules)]
     (if dry-run?
       (cli (cons "--dry-run" install-args))
-      (let [selected (cli (cons "select" modules))]
+      (let [selected (select-ticked env cli modules)]
         (if (zero? selected)
           (cli install-args)
           selected)))))
 
-(defn step-total
-  "How many steps installing the modules goes through, or 0 when that cannot be told."
+(defn- select-ticked
+  "Drop the selection when the ticks are the tracked list, so that later changes to it still apply."
+  [env cli modules]
+  (if (= (set modules) (some-> (resolve/tracked-modules env) set))
+    (if (fs/exists? (resolve/selection-file env))
+      (cli ["select" "--reset"])
+      0)
+    (cli (cons "select" modules))))
+
+(defn step-plan
+  "The modules an install goes through, dependencies included, and its number of steps; nothing and 0
+   when that cannot be told."
   [env modules]
   (try
     (binding [*out* (java.io.StringWriter.)
               *err* (java.io.StringWriter.)]
       (let [{:keys [modules definitions]} (resolve/plan env modules)]
-        (reduce + (for [module modules
-                        :let [{:keys [module-dir requires install]} (definitions module)
-                              ctx (assoc env :module module :module-dir module-dir)]]
-                    (+ (count (requires ctx)) (count (install ctx)))))))
-    (catch Exception _ 0)))
+        {:order (vec modules)
+         :total (reduce + (for [module modules
+                                :let [{:keys [module-dir requires install]} (definitions module)
+                                      ctx (assoc env :module module :module-dir module-dir)]]
+                            (+ (count (requires ctx)) (count (install ctx)))))}))
+    (catch Exception _ {:order [] :total 0})))
 
-(defn- installable?
-  "False for a module made for another OS."
-  [env module]
+(defn- model-row
+  "The module's row, nil for one made for another OS. One that does not load is shown as broken."
+  [env rows listed needed module]
+  (if-let [e (load-error env module)]
+    (when-not (:other-os (ex-data e))
+      {:name module :state "broken" :error (ex-message e)})
+    {:name module :state (module-state env rows listed needed module)}))
+
+(defn- load-error [env module]
   (try
     (resolve/plan (assoc env :no-deps true) [module])
-    true
-    (catch clojure.lang.ExceptionInfo _ false)))
+    nil
+    (catch Exception e e)))
 
 (defn- module-state [env rows listed needed module]
   (cond

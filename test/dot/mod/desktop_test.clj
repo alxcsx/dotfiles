@@ -3,6 +3,7 @@
             [babashka.process :as proc]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [dot.exec :as exec]
             [dot.main :as main]
             [dot.module :as module]
             [dot.os :as os]
@@ -10,7 +11,7 @@
             [dot.step :as step]
             [dot.ui :as ui]))
 
-(declare manifest context unexpected ordered? write!)
+(declare manifest context unexpected ordered? write! run-steps)
 
 (deftest manifest-and-plan
   (fs/with-temp-dir [root {}]
@@ -85,6 +86,41 @@
         (doseq [dest destinations]
           (is (= "managed" (slurp dest)))
           (is (= "local" (slurp (str (:state-dir ctx) "/backups" dest)))))))))
+
+(deftest aerospace-config-is-backed-up-not-deleted
+  (fs/with-temp-dir [root {}]
+    (let [ctx (context root "mac" "macos/desktop")
+          home (:home (:dirs ctx))
+          steps (filter #(str/starts-with? (:desc %) "Back up ~/.aerospace.toml") ((:install (manifest "macos/desktop")) ctx))]
+      (write! home ".aerospace.toml" "mine")
+      (is (zero? (:exit (run-steps ctx steps))))
+      (is (= ["mine"] (mapv (comp slurp fs/file) (fs/glob home ".aerospace.toml.bak-*" {:hidden true}))))
+      (is (not (fs/exists? (fs/path home ".aerospace.toml")))))))
+
+(deftest services-restart-only-after-a-change
+  (fs/with-temp-dir [root {}]
+    (doseq [[current restarted?] [["current" false] ["stale" true] ["window-stale" true]]]
+      (let [ctx (context root "mac" "macos/desktop")
+            steps (filter #(re-find #"^(Set macOS default|Disable Window Recover|Restart affected)" (:desc %))
+                          ((:install (manifest "macos/desktop")) ctx))
+            wanted (into {} (for [s steps
+                                  :let [[_ _ domain key type value] (step/command s ctx)]
+                                  :when key]
+                              [[domain key] (case [type value] ["-bool" "true"] "1" ["-bool" "false"] "0" value)]))
+            ran (atom [])]
+        (with-redefs [exec/probe (fn [[_ _ domain key] & _] {:exit 0 :out (case current
+                                                                            "current" (wanted [domain key])
+                                                                            "window-stale" (if (= "-g" domain) "1" (wanted [domain key]))
+                                                                            "stale")})
+                      exec/process (fn [{:keys [cmd]}]
+                                     (swap! ran conj (vec cmd))
+                                     (delay {:exit 0 :out "" :err ""}))]
+          (is (zero? (:exit (run-steps ctx steps))))
+          (is (= restarted?
+                 (= :dry-run (:status (last (:results (binding [*err* (java.io.StringWriter.)]
+                                                        (step/run-steps! :dry-run ctx steps)))))))
+              current))
+        (is (= restarted? (boolean (some #(= "killall" (first %)) @ran))) current)))))
 
 (deftest hypr-build-stages-and-publishes
   (fs/with-temp-dir [root {}]
@@ -183,3 +219,7 @@
     (fs/create-dirs (fs/parent file))
     (spit (str file) contents)
     file))
+
+(defn- run-steps [ctx steps]
+  (binding [*err* (java.io.StringWriter.)]
+    (step/run-steps! :run ctx steps)))

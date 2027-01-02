@@ -18,13 +18,15 @@
            [java.time Instant]))
 
 (declare agy-stop! agy-last-reply
-         json-value print-json parse-args agy-output report-stop! report-failure! record-todo! evaluate-pre emit! tool-name)
+         json-value print-json parse-args hook! deny-unevaluated!
+         agy-output report-stop! report-failure! record-todo! evaluate-pre emit! tool-name)
 
 (def ^:private agent-uri-re #"(?d)^agent://[A-Za-z0-9._:/-]+$")
 (def ^:private patch-path-re #"(?dm)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$")
 (def ^:private noisy-read-names
   #{"package-lock.json" "pnpm-lock.yaml" "yarn.lock" "Cargo.lock" "uv.lock" "poetry.lock" "composer.lock"})
 (def ^:private noisy-read-dirs ["/node_modules/" "/dist/" "/build/"])
+(def ^:private todo-tools #{"todo" "todowrite" "todoread" "todo_write" "todo_read"})
 
 (def ^:private value-text state/value-text)
 
@@ -37,23 +39,40 @@
       help? (println usage)
       error (do (binding [*out* *err*] (println error)) (System/exit 2))
       :else
-      (let [payload (json-value (slurp *in*) nil)
-            client (:client opts)
-            event (:event opts)]
-        (when (map? payload)
-          (if (= client "agy")
-            (print-json (agy-output env payload event))
-            (let [hook (or (value/present (get payload "hook_event_name")) (value/present (get payload "hookEventName")))
-                  stop? (or (= "stop" event) (and (= "auto" event) (#{"Stop" "SubagentStop"} hook)))]
-              (cond
-                stop? (when-let [{:keys [reason]} (report-stop! env payload)]
-                        (print-json {"decision" "block" "reason" reason}))
-                (= "stop-failure" event) (report-failure! env payload)
-                :else
-                (do
-                  (record-todo! env (tool-name payload) (get payload "tool_input"))
-                  (when-let [decision (evaluate-pre env payload client)]
-                    (emit! env client (tool-name payload) decision)))))))))))
+      (let [client (:client opts)
+            event (:event opts)
+            ;; Only these can be a PreToolUse call, which must not pass unchecked.
+            gating? (contains? #{"auto" "pre"} event)]
+        (try
+          (let [payload (json-value (slurp *in*) nil)]
+            (cond
+              (map? payload) (hook! env client event payload)
+              gating? (deny-unevaluated! client)))
+          (catch Throwable e
+            (if gating? (deny-unevaluated! client) (throw e))))))))
+
+(defn- hook! [env client event payload]
+  (if (= client "agy")
+    (print-json (agy-output env payload event))
+    (let [hook (or (value/present (get payload "hook_event_name")) (value/present (get payload "hookEventName")))
+          stop? (or (= "stop" event) (and (= "auto" event) (#{"Stop" "SubagentStop"} hook)))]
+      (cond
+        stop? (when-let [{:keys [reason]} (report-stop! env payload)]
+                (print-json {"decision" "block" "reason" reason}))
+        (= "stop-failure" event) (report-failure! env payload)
+        :else
+        (do
+          (record-todo! env (tool-name payload) (get payload "tool_input"))
+          (when-let [decision (evaluate-pre env payload client)]
+            (emit! env client (tool-name payload) decision)))))))
+
+(def ^:private unevaluated "agent-gate could not evaluate this call")
+
+(defn- deny-unevaluated! [client]
+  (print-json (if (= client "agy")
+                {"decision" "deny" "reason" unevaluated}
+                {"hookSpecificOutput" {"hookEventName" "PreToolUse" "permissionDecision" "deny"
+                                       "permissionDecisionReason" unevaluated}})))
 
 (defn- json-value [text fallback]
   (try
@@ -262,7 +281,8 @@
         tool-lc (.toLowerCase ^String tool java.util.Locale/ROOT)
         has-kind? (fn [kinds] (some #(str/includes? tool-lc %) kinds))
         shell? (has-kind? ["bash" "shell" "exec" "terminal" "command"])
-        write? (has-kind? ["write" "edit" "patch" "create" "replace" "delete" "remove"])
+        write? (and (not (todo-tools tool-lc))
+                    (has-kind? ["write" "edit" "patch" "create" "replace" "delete" "remove"]))
         read? (and (not shell?) (not write?) (has-kind? ["read" "view" "cat"]))
         raw-args (get payload "tool_input" (get payload "toolArgs"))
         args (if (string? raw-args) (json-value raw-args {"patch" raw-args}) raw-args)
@@ -279,7 +299,7 @@
           (let [cwd (path-text (get payload "cwd"))
                 cwd (shell/real-path (if (and cwd (fs/directory? cwd)) cwd (fs/cwd)))
                 path (or (some #(path-text (get args %))
-                               ["file_path" "path" "target_file"]) "")
+                               ["file_path" "notebook_path" "path" "target_file"]) "")
                 patch (some #(value/present (get args %)) ["patch" "input" "command"])
                 targets (into (if (seq path) [path] [])
                               (when (and patch (str/includes? patch "*** Begin Patch"))
@@ -321,7 +341,7 @@
             [decision reason] (evaluate-pre env {"tool_name" (if shell? "bash" tool) "tool_input" input "cwd" cwd} "omp")]
         (cond-> (array-map "decision" (case decision "allow" "auto_approve" "deny" "deny" "allow"))
           (seq reason) (assoc "reason" reason)))
-      (catch Exception _ {"decision" "deny" "reason" "agent-gate could not evaluate this call"}))))
+      (catch Throwable _ {"decision" "deny" "reason" unevaluated}))))
 
 (defn- record-todo!
   "Journal a delegated agy or opencode child's native todo list as progress.

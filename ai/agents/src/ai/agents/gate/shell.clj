@@ -10,7 +10,8 @@
   (:import [java.io IOException]))
 
 (declare mask-data matches unquoted grants-commit? commit-dirs pathlib-text expand-home dirname join-raw other-project strip-safe-quotes
-         trusted-call? ast-lit has-cmd-subst? run-timed trusted-ast? safe-internal-command? shfmt-path)
+         trusted-call? ast-lit has-cmd-subst? run-timed trusted-ast? safe-internal-command? shfmt-path
+         parse-command invocations root-delete? invoked-tags word-text)
 
 (def ^:private heredoc-re #"(?U)<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*$")
 (def ^:private unsafe-shell-re #"[;&|`<>]|\$\(")
@@ -57,6 +58,21 @@
                    ")")))
 (def ^:private rm-rec-re #"(?U)(^|[;&|(`\s])rm\s+-[a-zA-Z]*r")
 (def ^:private net-cmd-re #"(?U)(^|[;&|(`\s])(curl|wget|ssh|scp|rsync)\s")
+(def ^:private net-cmds #{"curl" "wget" "ssh" "scp" "rsync"})
+(def ^:private shells #{"sh" "bash" "zsh" "dash"})
+(def ^:private wrapper-options
+  {"command" #{} "nohup" #{}
+   "env" #{"-u" "--unset" "-C" "--chdir" "-a" "--argv0"}
+   "exec" #{"-a"}
+   "nice" #{"-n" "--adjustment"}
+   "time" #{"-o" "--output" "-f" "--format"}
+   "timeout" #{"-s" "--signal" "-k" "--kill-after"}
+   "stdbuf" #{"-i" "-o" "-e" "--input" "--output" "--error"}
+   "xargs" #{"-I" "-L" "-n" "-P" "-s" "-a" "-d" "-E" "--arg-file" "--delimiter" "--max-args"
+             "--max-chars" "--max-procs" "--process-slot-var"}})
+
+(def ^:private git-options
+  #{"-C" "-c" "--git-dir" "--work-tree" "--namespace" "--exec-path" "--config-env" "--super-prefix"})
 
 (defn deny [reason] ["deny" reason 0])
 (defn allow [reason] ["allow" reason 0])
@@ -101,22 +117,25 @@
             (str/split cmd #"(?U)[\s\"'=<>;|&()]+"))))
 
 (defn hard-boundary [env cmd parent]
-  (if (safe-internal-command? env cmd parent)
-    (allow "Trusted internal tool.")
-    (cond
-      (re-find sudo-re cmd)
-      (deny "Never run sudo directly. Declare sudo need at task start and use: privileged-request run \"reason and rollback\"")
-      (re-find rm-root-re cmd)
-      (deny "Catastrophic recursive delete of root or home is blocked.")
-      :else
-      (let [stripped (strip-safe-quotes cmd)]
-        (cond
-          (and (seq (env "HC_TERMINAL_ID")) (re-find hc-control-re stripped))
-          (deny "Use ask: --to <child>, --reply, --done <child>. Direct terminal control is blocked.")
-          (re-find git-hook-bypass-re stripped) (deny "Agents do not skip or redirect git hooks.")
-          (grants-commit? cmd) (deny "Only the person grants commit permission.")
-          (re-find ext-toggle-re stripped)
-          (deny "Only the person toggles skills, plugins and MCP servers (Herdr: Extensions)."))))))
+  (let [ast (parse-command env cmd)
+        calls (invocations env cmd ast)]
+    (if (safe-internal-command? env cmd parent ast)
+      (allow "Trusted internal tool.")
+      (cond
+        ;; The regexes on the whole command are a floor: no wrapper list is complete.
+        (or (re-find sudo-re cmd) (some #(= "sudo" (first %)) calls))
+        (deny "Never run sudo directly. Declare sudo need at task start and use: privileged-request run \"reason and rollback\"")
+        (or (re-find rm-root-re cmd) (root-delete? env calls))
+        (deny "Catastrophic recursive delete of root or home is blocked.")
+        :else
+        (let [stripped (strip-safe-quotes cmd)]
+          (cond
+            (and (seq (env "HC_TERMINAL_ID")) (re-find hc-control-re stripped))
+            (deny "Use ask: --to <child>, --reply, --done <child>. Direct terminal control is blocked.")
+            (re-find git-hook-bypass-re stripped) (deny "Agents do not skip or redirect git hooks.")
+            (grants-commit? cmd) (deny "Only the person grants commit permission.")
+            (re-find ext-toggle-re stripped)
+            (deny "Only the person toggles skills, plugins and MCP servers (Herdr: Extensions).")))))))
 
 (defn- git-local [env dir & args]
   (try (proc/run-capture {:env env :err :discard :cmd (into ["git" "-C" dir] args)} 5000)
@@ -157,9 +176,11 @@
   "Kind of review that cmd needs, or nil. `own-cleanup?` tells whether its recursive
   deletes are harmless; it is asked only when there are any."
   [cmd own-cleanup?]
-  (cond (re-find git-write-re cmd) "git-write"
-        (and (re-find rm-rec-re cmd) (not (own-cleanup?))) "recursive-rm"
-        (re-find net-cmd-re cmd) "network-cmd"))
+  (let [env {"PATH" (System/getenv "PATH")}
+        tags (into #{} (mapcat invoked-tags) (invocations env cmd (parse-command env cmd)))]
+    (cond (or (re-find git-write-re cmd) (tags "git-write")) "git-write"
+          (and (or (re-find rm-rec-re cmd) (tags "recursive-rm")) (not (own-cleanup?))) "recursive-rm"
+          (or (re-find net-cmd-re cmd) (tags "network-cmd")) "network-cmd")))
 
 (defn parse-command
   "The shfmt syntax tree of cmd; nil when it does not parse or shfmt is missing."
@@ -257,10 +278,9 @@
 (defn- shfmt-path [env]
   (some-> (fs/which "shfmt" {:paths (str/split (get env "PATH" "") #":")}) str))
 
-(defn- safe-internal-command? [env cmd parent]
-  (if (shfmt-path env)
-    (when-let [ast (parse-command env cmd)]
-      (trusted-ast? env ast parent))
+(defn- safe-internal-command? [env cmd parent ast]
+  (if (or ast (shfmt-path env))
+    (trusted-ast? env ast parent)
     (let [stripped (strip-safe-quotes cmd)]
       (if-let [nl (str/index-of stripped "\n")]
         (let [line (subs stripped 0 nl)]
@@ -355,3 +375,158 @@
               (or (= c \') (= c \")) (recur (inc i) c)
               :else (recur (inc i) quote))))))
     (str out)))
+
+(defn- recursive-rm?
+  "Whether the words after `rm` ask for a recursive delete."
+  [args]
+  (some #(or (re-matches #"-[a-zA-Z]*[rR][a-zA-Z]*" %)
+             (and (< 2 (count %)) (str/starts-with? "--recursive" %)))
+        (take-while #(not= "--" %) args)))
+
+(defn- absolute-target [env cwd raw]
+  (let [path (expand-home env raw)]
+    (when-let [absolute (cond (str/starts-with? path "/") path
+                              cwd (join-raw cwd path))]
+      (str (fs/normalize absolute)))))
+
+(defn- root-or-home? [env cwd target]
+  (when-let [path (absolute-target env cwd target)]
+    (let [base (str/replace path #"(?:/\.?\*)+$" "")]
+      (or (empty? base) (= "/" base) (= (home env) base)))))
+
+(defn- root-delete? [env calls]
+  (loop [[[binary & args] & more] calls, cwd nil]
+    (case binary
+      nil false
+      ("cd" "pushd") (recur more (absolute-target env cwd (or (last (remove #(str/starts-with? % "-") args)) "~")))
+      "rm" (or (and (recursive-rm? args)
+                    (some #(root-or-home? env cwd %) (remove #(str/starts-with? % "-") args)))
+               (recur more cwd))
+      (recur more cwd))))
+
+(defn- skip-options [value-flags args]
+  (loop [[flag & tail :as all] args]
+    (cond
+      (= "--" flag) tail
+      (value-flags flag) (recur (rest tail))
+      (some-> flag (str/starts-with? "-")) (recur tail)
+      :else all)))
+
+(defn- git-write? [args]
+  (let [[sub & more] (skip-options git-options args)
+        flag? (fn [letter long-name]
+                (some #(or (= long-name %) (and (re-matches #"-[a-zA-Z]+" %) (str/includes? % letter))) more))]
+    (case sub
+      "push" true
+      "reset" (some #{"--hard"} more)
+      "clean" (flag? "f" "--force")
+      "branch" (or (some #(re-matches #"-[a-zA-Z]*D[a-zA-Z]*" %) more)
+                   (and (flag? "d" "--delete") (flag? "f" "--force")))
+      "checkout" (some #{"."} more)
+      false)))
+
+(defn- invoked-tags [[binary & args]]
+  (cond
+    (and (= "git" binary) (git-write? args)) ["git-write"]
+    (and (= "rm" binary) (recursive-rm? args)) ["recursive-rm"]
+    (net-cmds binary) ["network-cmd"]))
+
+(defn- unwrapped [words]
+  (loop [[program & args :as all] words]
+    (when program
+      (let [binary (basename program)]
+        (cond
+          (re-find #"^[A-Za-z_]\w*\+?=" program) (recur args)
+          (wrapper-options binary)
+          (let [tail (skip-options (wrapper-options binary) args)]
+            (recur (if (= "timeout" binary) (rest tail) tail)))
+          :else all)))))
+
+(defn- shell-script [args]
+  (loop [[flag & tail] args]
+    (cond
+      (#{"-o" "-O" "--rcfile" "--init-file"} flag) (recur (rest tail))
+      (or (nil? flag) (= "--" flag) (not (str/starts-with? flag "-"))) nil
+      (re-matches #"-[a-zA-Z]*c[a-zA-Z]*" flag) (first (drop-while #{"--"} tail))
+      :else (recur tail))))
+
+(defn- script-calls [env script]
+  (invocations env script (parse-command env script)))
+
+(defn- expand-call [env words]
+  (when-let [[program & args] (unwrapped words)]
+    (let [binary (basename program)
+          script (cond
+                   (= "eval" binary) (str/join " " args)
+                   (shells binary) (shell-script args))]
+      (concat [(cons binary args)]
+              (when (= "sudo" binary) (expand-call env (skip-options #{"-u" "-g" "--user" "--group"} args)))
+              (when (seq script) (script-calls env script))
+              (when (= "find" binary)
+                (mapcat (fn [[flag & tail]]
+                          (when (#{"-exec" "-execdir"} flag)
+                            (expand-call env (take-while #(not (#{";" "+"} %)) tail))))
+                        (take-while seq (iterate rest args))))))))
+
+(defn- nodes [tree]
+  (filter map? (tree-seq #(or (map? %) (sequential? %)) #(if (map? %) (vals %) %) tree)))
+
+(defn- ansi-text [s]
+  (str/replace s #"\\(x[\da-fA-F]{1,2}|[0-7]{1,3}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|.)"
+               (fn [[raw code]]
+                 (case (first code)
+                   (\x \u \U) (String. (Character/toChars (Integer/parseInt (subs code 1) 16)))
+                   (if (re-matches #"[0-7]+" code)
+                     (str (char (Integer/parseInt code 8)))
+                     (get {"n" "\n" "t" "\t" "r" "\r" "\\" "\\" "'" "'" "\"" "\""} code raw))))))
+
+(defn- input-text [redir]
+  (if-let [body (get redir "Hdoc")]
+    (apply str (map #(or (get % "Value") (word-text {"Parts" [%]})) (get body "Parts")))
+    (when (= "<<<" (get redir "Op")) (word-text (get redir "Word")))))
+
+(defn- word-text [word]
+  (letfn [(part [node quoted?]
+            (let [s (get node "Value" "")]
+              (case (get node "Type")
+                "Lit" (str/replace s (if quoted? #"\\([\\\"$`])" #"\\(.)") "$1")
+                "SglQuoted" (if (get node "Dollar") (ansi-text s) s)
+                "DblQuoted" (apply str (map #(part % true) (get node "Parts")))
+                "ParamExp" (str "$" (get-in node ["Param" "Value"]))
+                ;; eval and sh -c can consume the output of $(cat <<EOF ...).
+                "CmdSubst" (or (some input-text (nodes node)) "$?")
+                "$?")))]
+    (apply str (map #(part % false) (get word "Parts")))))
+
+(defn- call-words [stmt]
+  (map word-text (get-in stmt ["Cmd" "Args"])))
+
+(defn- reads-script? [words]
+  (when-let [[program & args] (unwrapped words)]
+    (and (shells (basename program)) (not (shell-script args)))))
+
+(defn- ast-calls [env ast]
+  ;; Walk substitutions even in quoted arguments and expandable heredocs. Literal
+  ;; heredoc text is code only when it feeds an interpreter, directly or by pipe.
+  (mapcat
+   (fn [stmt]
+     (let [cmd (get stmt "Cmd")]
+       (case (get cmd "Type")
+         "CallExpr"
+         (let [words (call-words stmt)]
+           (concat (expand-call env words)
+                   (when (and (seq (get stmt "Redirs")) (reads-script? words))
+                     (mapcat #(script-calls env %) (keep input-text (get stmt "Redirs"))))))
+         "BinaryCmd"
+         (when (and (#{"|" "|&"} (get cmd "Op")) (reads-script? (call-words (get cmd "Y"))))
+           (mapcat #(script-calls env %) (keep input-text (nodes (get cmd "X")))))
+         nil)))
+   (nodes ast)))
+
+(defn- invocations [env cmd ast]
+  (if ast
+    (ast-calls env ast)
+    ;; Without a tree, never mask potential code: inspect obvious calls even when
+    ;; the quotes or redirects are malformed.
+    (for [[_ binary tail] (re-seq #"(?:^|[\s/;|&(`])(?:\$?['\"])?(rm|git|curl|wget|ssh|scp|rsync|cd)\b([^;|&)\n]*)" cmd)]
+      (cons binary (text/split-whitespace (str/replace tail #"\$?'|\"" ""))))))

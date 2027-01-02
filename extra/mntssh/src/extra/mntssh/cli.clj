@@ -9,7 +9,7 @@
 (def usage-text
   (str "Usage:\n"
        "  mntssh <user@host[:path]> [--ro | --rw]   Mount remote dir at ~/mnt/<host> (default: --ro)\n"
-       "  mntssh -u | --umount <host|user@host|dir>  Unmount ~/mnt/<host> (or given path)\n"
+       "  mntssh -u | --umount <host|user@host|dir>  Unmount ~/mnt/<host> (or a path with a /)\n"
        "  mntssh -l | --list                         List active mounts under ~/mnt\n"
        "  mntssh -h | --help                         Show this help"))
 
@@ -78,7 +78,7 @@
     (first (str/split after-at #":" 2))))
 
 (defn resolve-mount-dir [base target]
-  (if (fs/directory? target)
+  (if (and (str/includes? target "/") (fs/directory? target))
     (str (fs/canonicalize target))
     (str base "/" (host-from-target target))))
 

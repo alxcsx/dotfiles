@@ -71,6 +71,39 @@
       (is (zero? (:exit (run-local! ctx steps))))
       (is (= ["newer" "old"] [(slurp old) (slurp target)])))))
 
+(deftest existing-emacs-d-is-backed-up-not-deleted
+  (fs/with-temp-dir [root {}]
+    (let [ctx (make-ctx root "dev/emacs")
+          home (:home (:dirs ctx))
+          module-dir (str (fs/path repo "dev/emacs"))
+          manifest (module/load-module module-dir)
+          steps (filter #(= "Back up existing ~/.emacs.d" (:desc %))
+                        ((:install manifest) (assoc ctx :module-dir module-dir)))]
+      (fs/create-dirs (fs/path home ".emacs.d"))
+      (spit (str (fs/path home ".emacs.d" "init.el")) "mine")
+      (is (zero? (:exit (run-local! ctx steps))))
+      (is (not (fs/exists? (fs/path home ".emacs.d"))))
+      (is (= ["mine"] (mapv #(slurp (fs/file % "init.el")) (fs/glob home ".emacs.d.bak-*" {:hidden true})))))))
+
+(deftest markdown-preview-cannot-break-out-of-its-script
+  (when (fs/which "emacs")
+    (fs/with-temp-dir [root {}]
+      (let [script (str (fs/path root "preview.el"))
+            source (str (fs/path repo "dev/emacs/config/lisp/lang/docs.el"))]
+        (spit script (str "(defvar my/markdown-wrapped-tables nil)\n"
+                          "(defun my/markdown-unwrap-tables ())\n"
+                          "(defun browse-url (url) (with-temp-buffer (insert-file-contents (substring url 7))"
+                          " (princ (buffer-string))))\n"
+                          "(with-temp-buffer (insert-file-contents " (pr-str source) ")\n"
+                          " (search-forward \"(defun my/markdown-preview-browser\") (goto-char (match-beginning 0))\n"
+                          " (eval (read (current-buffer))))\n"
+                          "(with-temp-buffer (insert \"</script><img src=x onerror=alert(1)>\") (my/markdown-preview-browser))\n"))
+        (let [{:keys [exit out err]} @(proc/process {:cmd ["emacs" "-Q" "--batch" "-l" script]
+                                                     :extra-env {"TMPDIR" (str root)} :out :string :err :string})]
+          (is (zero? exit) err)
+          (is (str/includes? out "const raw = \"\\u003c/script>\\u003cimg src=x onerror=alert(1)>\";"))
+          (is (str/includes? out "DOMPurify.sanitize(marked.parse(raw))")))))))
+
 (deftest dry-runs-stay-read-only
   (fs/with-temp-dir [root {}]
     (let [unexpected (fn [& _] (throw (ex-info "Prompted outside runtime" {})))]

@@ -45,7 +45,7 @@
      :config (under :config)
      :cache (under :cache)
      :data (under :data)
-     :units (str home "/.config/systemd/user")
+     :units (str (under :config) "/systemd/user")
      :state-home state-home
      :state (str state-home "/dotfiles")}))
 

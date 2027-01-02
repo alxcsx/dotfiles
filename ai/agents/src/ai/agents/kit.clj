@@ -654,6 +654,11 @@
           false)))
     (catch Exception _ true)))
 
+(defn- diff-path
+  "The path of a `--- a/` or `+++ b/` line; git ends one that has a space with a tab."
+  [line]
+  (str/replace (subs line 6) #"\t$" ""))
+
 (defn- parse-unified-diff [text]
   (loop [lines (text/split-lines-or-empty text)
          prev-a nil
@@ -667,10 +672,10 @@
             more (rest lines)]
         (cond
           (str/starts-with? line "--- a/")
-          (recur more (subs line 6) cur-file cur-line changed added)
+          (recur more (diff-path line) cur-file cur-line changed added)
 
           (str/starts-with? line "+++ b/")
-          (let [rel (subs line 6)]
+          (let [rel (diff-path line)]
             (recur more nil rel 0 (conj changed rel) added))
 
           (str/starts-with? line "+++ /dev/null")

@@ -49,10 +49,12 @@
           action (or action (when plan "install"))]
       (cond
         help (do (run! println usage) 0)
+        (and (nil? action) (seq requested))
+        (fail (str "Unknown command: " (first requested) " (see ./dot help)"))
         (nil? action) (do (run! ui/line! usage) 1)
         (and (= action "update") (seq requested))
         (fail "update does not accept module names; use install instead.")
-        (and (#{"doctor" "drift"} action) (seq requested))
+        (and (#{"status" "doctor" "drift"} action) (seq requested))
         (fail (str action " does not accept module names."))
         (and (#{"status" "init" "doctor" "drift" "select" "options"} action) plan)
         (fail "--plan requires install or update.")
@@ -113,7 +115,10 @@
     "--reset" (assoc opts :reset true)
     "--save-host" (assoc opts :save-host true)
     ("-h" "--help" "help") (assoc opts :help true)
-    ("install" "update" "status" "init" "doctor" "drift" "select" "options") (assoc opts :action arg)
+    ("install" "update" "status" "init" "doctor" "drift" "select" "options")
+    (if (:action opts)
+      (fail (str "Unexpected argument: " arg " (the command is already " (:action opts) ")"))
+      (assoc opts :action arg))
     (if (str/starts-with? arg "-")
       (fail (str "Unknown global flag: " arg))
       (update opts :requested conj arg))))
@@ -231,19 +236,25 @@
       (ui/line! "[!] " (ex-message e))
       1)))
 
-(defn- setup! [{:keys [dry-run halt?] :as env}]
-  (let [mode (if dry-run :dry-run :run)
-        run-phase! (fn [module title steps]
-                     (ui/line! (ui/paint env :blue (str "=== [ " title " ] ===")))
-                     (let [ctx (assoc env :module module)]
-                       (when (and (pos? (:exit (step/run-steps! mode ctx (steps ctx)))) halt?)
-                         (fail (str title " failed; halting.")))))]
-    (when (os/is-os env "macos")
-      (run-phase! "core" "macOS Requirements" compat/compat-ensure-deps))
-    (ui/line! (ui/paint env :blue "=== [ Migrations ] ==="))
-    (let [ctx (assoc env :module "migrations")]
-      (when (and (pos? (:exit (migrate/run-pending! ctx 1 (migrate/global-migrations ctx)))) halt?)
-        (fail "Migrations failed; halting.")))))
+(defn- setup!
+  "The macOS requirements and global migrations. Returns the titles of the failed ones."
+  [{:keys [dry-run halt?] :as env}]
+  (let [phase! (fn [title exit]
+                 (when (pos? exit)
+                   (when halt? (fail (str title " failed; halting.")))
+                   title))
+        banner! (fn [title] (ui/line! (ui/paint env :blue (str "=== [ " title " ] ==="))))
+        requirements (when (os/is-os env "macos")
+                       (banner! "macOS Requirements")
+                       (let [ctx (assoc env :module "core")]
+                         (phase! "macOS Requirements"
+                                 (:exit (step/run-steps! (if dry-run :dry-run :run) ctx
+                                                         (compat/compat-ensure-deps ctx))))))
+        _ (banner! "Migrations")
+        ctx (assoc env :module "migrations")
+        migrations (phase! "Migrations"
+                           (:exit (migrate/run-pending! ctx 1 (migrate/global-migrations ctx))))]
+    (filterv some? [requirements migrations])))
 
 (defn- install! [{:keys [dry-run halt? state-dir state-file] :as env} {:keys [modules definitions]}]
   (let [env (cond-> env
@@ -254,8 +265,7 @@
            (catch java.io.IOException _ (fail (str "Cannot write " (fs/file state-dir "host")))))
       (answers/save! env))
     (ui/begin! env)
-    (when (seq modules) (setup! env))
-    (loop [pending (seq modules), failed []]
+    (loop [pending (seq modules), failed [], failed-setup (if (seq modules) (setup! env) [])]
       (if-let [module (first pending)]
         (let [{:keys [module-dir] :as definition} (definitions module)
               exit (install-module! (assoc env :module module :module-dir module-dir) definition)]
@@ -264,14 +274,18 @@
                 (when-not dry-run
                   (try (state/write-installed! env module)
                        (catch java.io.IOException _ (fail (str "Cannot update " state-file)))))
-                (recur (next pending) failed))
+                (recur (next pending) failed failed-setup))
             (let [message (str "Module '" module "' failed (exit status " exit "); ")]
               (if halt?
                 (fail (str message "halting."))
                 (do (ui/line! "[WARNING] " message "continuing.")
-                    (recur (next pending) (conj failed module)))))))
-        (if (seq failed)
-          (do (ui/line! (ui/paint env :red "[!]") " Failed modules: " (str/join " " failed)) 1)
+                    (recur (next pending) (conj failed module) failed-setup))))))
+        (if (or (seq failed) (seq failed-setup))
+          (do (when (seq failed-setup)
+                (ui/line! (ui/paint env :red "[!]") " Failed setup: " (str/join ", " failed-setup)))
+              (when (seq failed)
+                (ui/line! (ui/paint env :red "[!]") " Failed modules: " (str/join " " failed)))
+              1)
           (do (ui/line! (ui/paint env :green "[OK]") " All tasks complete! 🎉\n") 0))))))
 
 (defn cli-env

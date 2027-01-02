@@ -85,7 +85,8 @@
                     (buffer-name)))
          (out (expand-file-name (format "emacs-md-preview-%s.html" (sha1 title))
                                 temporary-file-directory))
-         (json-md (json-serialize md)))
+         ;; A literal "</script>" in the file would otherwise end the script.
+         (json-md (replace-regexp-in-string "<" "\\u003c" (json-serialize md) t t)))
     (with-temp-file out
       (insert (format "<!doctype html>
 <html><head><meta charset='utf-8'><title>%s</title>
@@ -104,11 +105,12 @@
   .mermaid { background:#1e1e1e; padding:1rem; border-radius:6px; text-align:center; margin:1.25rem 0; }
 </style>
 <script src='https://cdn.jsdelivr.net/npm/marked/marked.min.js'></script>
+<script src='https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js'></script>
 <script src='https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js'></script>
 </head><body><div id='content'></div>
 <script>
   const raw = %s;
-  document.getElementById('content').innerHTML = marked.parse(raw);
+  document.getElementById('content').innerHTML = DOMPurify.sanitize(marked.parse(raw));
   document.querySelectorAll('pre code.language-mermaid').forEach(el => {
     const div = document.createElement('div');
     div.className = 'mermaid';

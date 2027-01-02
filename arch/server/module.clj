@@ -11,7 +11,7 @@
              [dot.os :as os]
              [dot.systemd :as systemd]]})
 
-(declare configure-tailscale! kernel-steps submodule-step)
+(declare configure-tailscale! tailscale-up! kernel-steps submodule-step)
 
 ;; What the installer leaves to be linked by hand. See README.md.
 (dot.module/checks
@@ -55,10 +55,18 @@
           (sh-interactive "sudo" "tailscale" "set" flags)))
       (let [args (conj (into ["sudo" "tailscale" "up"] flags)
                        (str "--hostname=" (:host (ctx))))]
-        (sh-interactive
-         (if-let [key (not-empty (os/env (ctx) "TAILSCALE_AUTHKEY"))]
-           (conj args (str "--auth-key=" key))
-           args))))))
+        (tailscale-up! args (not-empty (os/env (ctx) "TAILSCALE_AUTHKEY")))))))
+
+(defn- tailscale-up!
+  "Hand the auth key over in a private temp file: argv is visible to every user in ps."
+  [args auth-key]
+  (if-not auth-key
+    (sh-interactive args)
+    (let [file (fs/create-temp-file {:prefix "ts-authkey" :posix-file-permissions "rw-------"})]
+      (try
+        (spit (fs/file file) auth-key)
+        (sh-interactive (conj args (str "--auth-key=file:" file)))
+        (finally (fs/delete-if-exists file))))))
 
 (defn- kernel-steps []
   (let [path "/etc/kernel/cmdline"]

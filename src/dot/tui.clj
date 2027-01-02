@@ -3,10 +3,13 @@
    to a running install in between. charm.clj is fetched and loaded here only, so ./dot never needs it."
   (:require [babashka.deps :as deps]
             [dot.main :as main]
+            [dot.os :as os]
             [dot.tui.aside :as aside]
             [dot.tui.effects :as effects]
             [dot.tui.state :as state]
             [dot.ui :as ui]))
+
+(declare screen-of)
 
 (def ^:private charm {'de.timokramer/charm.clj {:mvn/version "0.2.126"}})
 
@@ -19,7 +22,7 @@
     (let [run (requiring-resolve 'dot.tui.program/run)
           cancel! (requiring-resolve 'dot.tui.install/cancel!)
           job (atom nil)]
-      (loop [screen (state/initial (effects/load-model env) (ui/tty?))]
+      (loop [screen (screen-of env)]
         (let [screen (run env job screen)
               effect (:effect screen)]
           (if (= :aside (:kind effect))
@@ -30,3 +33,10 @@
               (let [stopped? (not (realized? (:worker running)))]
                 (cancel! running)
                 (System/exit (if stopped? 130 0))))))))))
+
+(defn- screen-of
+  "The first screen: coloured on a terminal unless NO_COLOR is set, with the host for the header."
+  [{:keys [host distro] :as env}]
+  (assoc (state/initial (effects/load-model env) (and (ui/tty?) (empty? (System/getenv "NO_COLOR"))))
+         :truecolor? (contains? #{"truecolor" "24bit"} (System/getenv "COLORTERM"))
+         :info {:host host :system (str distro " · " (os/arch))}))

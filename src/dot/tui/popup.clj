@@ -9,6 +9,11 @@
   [questions]
   {:kind :form :questions (vec questions) :index 0 :value (:default (first questions)) :answers {}})
 
+(defn edit
+  "Change one text answer, starting from its value."
+  [question value]
+  (assoc (form [(assoc question :default value)]) :edit? true))
+
 (defn password [retry?]
   {:kind :password :value "" :retry? retry?})
 

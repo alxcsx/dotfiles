@@ -85,6 +85,12 @@
         (is (= 0 (:exit r)))
         (is (str/includes? (:out r) (str "mntssh: not mounted: " base "/host")))))))
 
+(deftest host-is-not-mistaken-for-a-folder
+  ;; "src" is a folder of the working directory the suite runs from.
+  (is (fs/directory? "src"))
+  (is (= "/mnt/src" (mntssh/resolve-mount-dir "/mnt" "src")))
+  (is (= (str (fs/canonicalize "src")) (mntssh/resolve-mount-dir "/mnt" "./src"))))
+
 (deftest mntssh-cli-errors-and-live-commands
   (fs/with-temp-dir [root {}]
     (let [base (fs/path root "mnt")

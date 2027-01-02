@@ -6,7 +6,8 @@
             [dot.tui.effects :as effects]
             [dot.tui.install :as install]
             [dot.tui.state :as state]
-            [dot.tui.view :as view]))
+            [dot.tui.view :as view]
+            [dot.tui.view.details :as details]))
 
 (declare command event->message)
 
@@ -19,9 +20,12 @@
     ;; charm leaves its terminal open, and its reader would take keys typed at a prompt later.
     (with-redefs [terminal/create-terminal #(reset! opened (create))]
       (try
-        (charm/run {:init (fn [] (command env job (state/start screen)))
+        (charm/run {:init (fn [] (command env job (effects/with-readme env (state/start screen))))
                     :update (fn [current event]
-                              (command env job (state/update-state current (event->message current event))))
+                              (->> (event->message current event)
+                                   (state/update-state current)
+                                   (effects/with-readme env)
+                                   (command env job)))
                     :view view/view
                     :alt-screen true
                     :mouse :normal
@@ -38,8 +42,9 @@
     (cond
       ;; The terminal counts cells from 1.
       (and (= action :press) (= button :left)) {:type :click :target (view/hit screen (dec x) (dec y))}
-      (= action :wheel-up) {:type :wheel :step -1}
-      (= action :wheel-down) {:type :wheel :step 1}
+      (#{:wheel-up :wheel-down} action) {:type :wheel
+                                         :step (if (= action :wheel-up) -1 1)
+                                         :details? (details/over? screen (dec x) (dec y))}
       :else {:type :ignored})
     event))
 

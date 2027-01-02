@@ -89,6 +89,26 @@
         (is (= (set (map #(str "git -C " (fs/path dest %) " pull --ff-only") plugins))
                (set (filter #(str/starts-with? % "git ") (run! "zplugin-update")))))))))
 
+(deftest editor-and-vim-need-their-commands
+  (when-let [zsh (fs/which "zsh")]
+    (fs/with-temp-dir [root {}]
+      (let [bin (fs/create-dirs (fs/path root "bin"))
+            run! (fn []
+                   (:out @(proc/process
+                           {:cmd [(str zsh) "-fc"
+                                  (str "unset EDITOR VISUAL; path=($1); source core/zsh/.zshenv; compdef() { :; };"
+                                       " source core/zsh/modules/aliases.zsh; print -r -- \"[$EDITOR][${aliases[vim]}]\"")
+                                  "zsh" (str bin)]
+                            :extra-env {"HOME" (str root) "ZDOTDIR" (str root)}
+                            :out :string :err :string})))]
+        ;; .zshenv also accepts Homebrew's emacs, which exists outside PATH.
+        (when-not (fs/exists? "/opt/homebrew/bin/emacs")
+          (is (= "[][]\n" (run!))))
+        (doseq [command ["emacs" "nvim"]]
+          (spit (str (fs/path bin command)) "#!/bin/sh\n")
+          (.setExecutable (fs/file bin command) true))
+        (is (= "[emacs -nw][nvim]\n" (run!)))))))
+
 (def ^:private plugins
   ["zsh-autosuggestions" "zsh-history-substring-search" "fast-syntax-highlighting"])
 

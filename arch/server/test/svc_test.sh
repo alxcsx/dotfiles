@@ -313,6 +313,26 @@ else
   ok "failed ingress did not restart cloudflared"
 fi
 
+# --- link keeps ~/dotfiles backed up; link/unlink leave others' units alone ---
+rm -r "$HOME/.config/restic"
+"$SVC" new empty external >/dev/null
+sed -i 's/^BACKUP=.*/BACKUP=""/' "$SVC_ROOT/empty/service.conf"
+assert_ok "link creates the missing restic directory" "$SVC" link empty
+assert_grep "link keeps ~/dotfiles in restic paths" '^~/dotfiles$' "$HOME/.config/restic/paths"
+
+"$SVC" new own systemd >/dev/null
+unit="$HOME/.config/systemd/user/own.service"
+echo "hand written" >"$unit"
+assert_fail "link refuses a real unit file" "$SVC" link own
+assert_grep "link leaves the real file" '^hand written$' "$unit"
+"$SVC" unlink own >/dev/null
+assert_grep "unlink leaves the real file" '^hand written$' "$unit"
+echo other >"$TMP/other.service"
+ln -sfn "$TMP/other.service" "$unit"
+assert_fail "link refuses another service's link" "$SVC" link own
+"$SVC" unlink own >/dev/null
+[ "$(readlink "$unit")" = "$TMP/other.service" ] && ok "unlink leaves another link" || bad "unlink removed another link"
+
 echo ""
 echo "Summary: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

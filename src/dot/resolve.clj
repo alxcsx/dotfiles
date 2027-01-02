@@ -23,6 +23,13 @@
   (when-let [file (first (filter fs/regular-file? [(selection-file env) (host-file env)]))]
     (read-list file file)))
 
+(defn tracked-modules
+  "This host's tracked list, or nil when it has none."
+  [env]
+  (let [file (host-file env)]
+    (when (fs/regular-file? file)
+      (read-list file file))))
+
 (defn select!
   "Keep a module list in the state directory that replaces the tracked one. Returns its path."
   [env modules]
@@ -73,7 +80,8 @@
     (doseq [constraint constraints]
       (when-not (valid-name? constraint) (invalid-entry module (str "@" constraint))))
     (when (and (seq constraints) (not (apply os/is-os env constraints)))
-      (fail (str "Module " module " only works on " (str/join " or " constraints))))
+      (throw (ex-info (str "Module " module " only works on " (str/join " or " constraints))
+                      {:other-os true})))
     (assoc manifest :module-dir dir)))
 
 (defn- discover [{:keys [repo no-deps] :as env} modules announce!]

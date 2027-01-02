@@ -358,3 +358,54 @@
 
 (defn- analyze [events]
   (analytics/analyze {"HOME" "/nonexistent"} events))
+
+(deftest cli-refuses-unknown-and-bad-flags-and-takes-equals-values
+  (let [err (java.io.StringWriter.)
+        run (fn [& args] (binding [*err* err] (analytics/run-cli (vec args) {"HOME" "/nonexistent"})))]
+    (is (= [2 2 2] [(run "--dayz" "7") (run "--days" "abc") (run "--json=1")]))
+    (doseq [days ["-5" "NaN" "Infinity" "1e999"]]
+      (is (= 2 (run "--days" days)) days))
+    (with-out-str (is (= 0 (run "--days" "0" "--json"))))
+    (is (str/includes? (str err) "unknown argument --dayz"))
+    (with-out-str (is (= 0 (run "--days=7" "--json"))))))
+
+(deftest sync-keeps-events-appended-while-it-runs
+  (fs/with-temp-dir [root {}]
+    (let [file (str (fs/path root "history.jsonl"))
+          env {"AGENT_ANALYTICS_HISTORY" file}]
+      (spit file "{\"at\":1}\n")
+      (with-redefs [proc/run-process (fn [{:keys [cmd]} _]
+                                       (if (str/includes? (last cmd) "/history.jsonl")
+                                         (do (spit file "{\"at\":2}\n" :append true)
+                                             {:exit 0 :out "{\"at\":1}\n{\"at\":3}\n"})
+                                         {:exit 0 :out ""}))]
+        (with-out-str (is (= 0 (analytics/sync-remote env "u@h")))))
+      (is (= "{\"at\":1}\n{\"at\":2}\n{\"at\":3}\n" (slurp file))))))
+
+(deftest journals-synced-out-of-order-are-read-in-time-order
+  (fs/with-temp-dir [root {}]
+    (let [history (str (fs/path root "history.jsonl"))
+          env {"HOME" (str root) "AGENT_ANALYTICS_HISTORY" history}
+          sample (fn [at left] {"at" at "windows" {"omp" [["5h" left]]}})
+          lines #(str/join "\n" (map json/generate-string %))]
+      (write-lines! history [(report-event "a" 110 {}) (start-event "b" "implement" "omp:m" 200 {})])
+      (write-lines! (str (fs/path root "quota-history.jsonl")) [(sample 200 0.95) (sample 210 0.9)])
+      (with-redefs [proc/run-process
+                    (fn [{:keys [cmd]} _]
+                      {:exit 0 :out (if (str/includes? (last cmd) "/history.jsonl")
+                                      (lines [(start-event "a" "implement" "omp:m" 100 {}) (grade-event "a" "pass")])
+                                      (lines [(sample 100 0.4)]))})]
+        (with-out-str (is (= 0 (analytics/sync-remote env "u@h")))))
+      (let [events (analytics/load-events env)]
+        (is (= [["start" "a"] ["grade" "a"] ["report" "a"] ["start" "b"]]
+               (map (juxt #(get % "event") #(get % "name")) events))
+            "an undated event stays behind the one it follows")
+        (is (= [2 1] (pick (first (get (analytics/analyze env events) "models")) ["started" "reported"]))))
+      (is (= {"omp" {"5h" 5.0}} (analytics/quota-history env)) "a jump back in time is not burn"))))
+
+(deftest only-runs-already-started-share-quota
+  (let [run (fn [name at] (start-event name "implement" "omp:m" at {"pool" "omp" "quota" {"5h" 1.0}}))
+        done (fn [name at] (report-event name at {"quota" {"5h" 0.9}}))
+        shared #(get (first (get (analyze %) "models")) "shared_quota_reports")]
+    (is (= 2 (shared [(run "a" 100) (run "b" 150) (done "a" 200) (done "b" 210)])))
+    (is (= 0 (shared [(run "late" 9000) (run "early" 8000) (done "early" 8100) (done "late" 9100)])))))

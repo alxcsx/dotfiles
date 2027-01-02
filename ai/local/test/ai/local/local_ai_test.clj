@@ -3,10 +3,54 @@
             [babashka.process :as proc]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
+            [dot.answers :as answers]
             [dot.exec :as exec]
+            [dot.module :as module]
+            [dot.os :as os]
+            [dot.step :as step]
+            [dot.ui :as ui]
             [ai.local.local-ai-pull :as pull]))
 
 (declare capture put! ex-code local-ai-key)
+
+(deftest hardware-profile-must-have-a-preset
+  (fs/with-temp-dir [root {}]
+    (put! (fs/path root "cpu.ini") "")
+    (put! (fs/path root "gpu-8gb.ini") "")
+    (is (= "cpu" (pull/known-profile (str root) " cpu ")))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Choose one of: cpu, gpu-8gb"
+                          (pull/known-profile (str root) "gpu-8g")))))
+
+(deftest mistyped-hardware-profile-is-not-kept-or-replaced-by-the-detected-one
+  (fs/with-temp-dir [root {}]
+    (let [env (assoc (os/platform {"HOME" (str (fs/path root "home"))
+                                   "XDG_CONFIG_HOME" (str (fs/path root "config"))
+                                   "XDG_STATE_HOME" (str (fs/path root "state"))
+                                   "DOT_OS" "linux" "DOT_DISTRO" "arch"})
+                     :host "testhost" :repo (str (fs/absolutize ".")) :env {} :color? false
+                     :module "ai/local" :module-dir (str (fs/absolutize "ai/local")) :halt? false)
+          preset (fs/path root "config" "llamacpp" "models-preset.ini")
+          flags (fn [value] (assoc env :answer-flags {"llama-profile" value}))
+          install (:install (module/load-module (:module-dir env)))
+          run (fn []
+                (let [steps (filter #(re-find #"hardware profile|llama.cpp preset|Download local" (:desc %))
+                                    (install env))]
+                  (binding [*out* (java.io.StringWriter.) *err* (java.io.StringWriter.)]
+                    (with-in-str "gpu-8g\n" (step/run-steps! :run env steps)))))]
+      (fs/create-dirs (fs/parent preset))
+      (with-redefs [exec/probe (fn [& _] {:exit 1 :out ""})
+                    ui/console? (constantly true)]
+        (is (= 1 (:exit (run))))
+        (is (not (fs/exists? preset)))
+        (is (= {} (answers/saved env)))
+        (answers/save! (flags "old-typo"))
+        (is (= 1 (:exit (run))) "a bad saved answer asks again")
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"llama-profile takes one of: cpu, gpu-16gb, gpu-8gb"
+                              (answers/check-flags! (flags "gpu-8g")
+                                                    {:modules ["ai/local"]
+                                                     :definitions {"ai/local" {:module-dir (:module-dir env)
+                                                                               :requires (constantly [])
+                                                                               :install install}}})))))))
 
 (deftest local-ai-pull-manifest-and-dry-run
   (let [global (str "# alias|profiles|hf_repo|filename|approx_gb\n"

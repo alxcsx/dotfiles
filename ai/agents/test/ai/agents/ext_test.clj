@@ -1,5 +1,6 @@
 (ns ai.agents.ext-test
-  (:require [babashka.fs :as fs]
+  (:require [ai.agents.ext :as ext]
+            [babashka.fs :as fs]
             [babashka.process :as proc]
             [cheshire.core :as json]
             [clj-yaml.core :as yaml]
@@ -115,3 +116,7 @@
 
 (defn- read-yaml [path]
   (yaml/parse-string (slurp path) :keywords false :allow-duplicate-keys false))
+
+(deftest join-mcp-keeps-a-string-whole
+  (is (= "abc" (#'ext/join-mcp "abc")))
+  (is (= "a, b" (#'ext/join-mcp ["a" "b"]))))

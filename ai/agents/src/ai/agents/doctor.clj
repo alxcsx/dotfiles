@@ -62,7 +62,7 @@
 
 (defn check-tools [ctx]
   (for [tool tools :when (nil? ((:which-fn ctx) tool))]
-    (finding "tools" "bad" (str tool " is not on PATH") "./dot --no-deps install ai")))
+    (finding "tools" "bad" (str tool " is not on PATH") "./dot --no-deps install ai/agents")))
 
 (defn check-roles
   "A cloud role warns for each model its agent dropped; a local one only when no alias is left."
@@ -102,7 +102,7 @@
         behind (parse-long (text/trim-whitespace (:out (git "rev-list" "--count" "HEAD..@{upstream}"))))]
     (when (and behind (pos? behind))
       [(finding "repo" "warn" (str "dotfiles are " behind " commits behind")
-                "git pull, then ./dot --no-deps install ai")])))
+                "git pull, then ./dot --no-deps install ai/agents")])))
 
 (defn check-rules [ctx]
   (let [file (fs/path (spec/project-root ctx) "AGENTS.md")

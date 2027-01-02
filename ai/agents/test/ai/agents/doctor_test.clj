@@ -35,3 +35,7 @@
     (is (= 1 (count (doctor/check-habits (runs 10 "implement") 200))) "roles used, still ungraded")
     (is (empty? (doctor/check-habits (into (runs 10 "implement") (graded "implement")) 200))
         "graded runs are not ungraded")))
+
+(deftest tool-fix-hint-names-the-module
+  (is (= #{"./dot --no-deps install ai/agents"}
+         (set (map #(get % "fix") (doctor/check-tools {:which-fn (constantly nil)}))))))

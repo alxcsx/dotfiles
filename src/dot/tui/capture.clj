@@ -3,7 +3,7 @@
   (:require [babashka.fs :as fs]
             [babashka.process :as proc]
             [clojure.string :as str]
-            [dot.tui.state :as state]))
+            [dot.tui.ansi :as ansi]))
 
 (declare add-byte! append! redirect recordable? recorded quoted)
 
@@ -32,8 +32,10 @@
   "The log so far, the unfinished line included."
   [{:keys [text]}]
   (locking text
-    (let [{:keys [lines ^java.io.ByteArrayOutputStream pending]} @text]
-      (into lines (state/clean-lines (.toString pending "UTF-8"))))))
+    (let [{:keys [lines sgr ^java.io.ByteArrayOutputStream pending]} @text]
+      (if (pos? (.size pending))
+        (conj lines (first (ansi/sanitise sgr (.toString pending "UTF-8"))))
+        lines))))
 
 (defn capturing
   "Call f with *out*, *err* and the inherited output of every command it starts going to the sink.
@@ -63,11 +65,11 @@
   [text b]
   (let [{:keys [^java.io.ByteArrayOutputStream pending returned?]} @text]
     (case (int b)
-      10 (let [line (or (first (state/clean-lines (.toString pending "UTF-8"))) "")]
+      10 (let [[line sgr] (ansi/sanitise (:sgr @text) (.toString pending "UTF-8"))]
            (.reset pending)
            (swap! text (fn [{:keys [lines] :as log}]
                          (let [all (conj lines line)]
-                           (assoc log :returned? false :lines (subvec all (max 0 (- (count all) max-lines))))))))
+                           (assoc log :returned? false :sgr sgr :lines (subvec all (max 0 (- (count all) max-lines))))))))
       13 (swap! text assoc :returned? true)
       (do (when returned?
             (.reset pending)

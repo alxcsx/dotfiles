@@ -39,7 +39,9 @@
                        rows)]
     (boolean (and recorded (not= recorded (content-hash (fs/file repo module)))))))
 
-(defn write-installed! [{:keys [repo state-file] :as env} module]
+(defn write-installed!
+  "Record the module's row. Other rows stay, even for modules this checkout does not have."
+  [{:keys [repo state-file] :as env} module]
   (let [parent (fs/parent (fs/absolutize state-file))
         rows (read-state env)]
     (fs/create-dirs parent)
@@ -48,7 +50,7 @@
         (with-open [out (io/writer (fs/file tmp))]
           (doseq [row rows
                   :let [name (row-module row)]
-                  :when (and (not= module name) (fs/directory? (str repo "/" name)))]
+                  :when (not= module name)]
             (.write out (str row "\n")))
           (.write out (str module "|installed|" (content-hash (fs/file repo module)) "\n")))
         (fs/move tmp state-file {:replace-existing true :atomic-move true})

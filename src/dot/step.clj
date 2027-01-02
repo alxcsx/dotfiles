@@ -53,7 +53,7 @@
             backup (str state-dir "/backups" absolute)]
         (fs/create-dirs (fs/parent backup))
         (fs/copy (fs/real-path path) backup {:replace-existing true})
-        (ui/line! (ui/paint ctx :blue "[BACKUP]") " Saved " (ui/paint ctx :yellow target) " to .backups/")))))
+        (ui/line! (ui/paint ctx :blue "[BACKUP]") " Saved " (ui/paint ctx :yellow target) " to " backup)))))
 
 (defn- run-action! [{:keys [verbose repo] :as ctx} {:keys [cmd backup interactive] action :fn}]
   (let [quiet? (not (or interactive verbose)), verbose? (and verbose (not interactive))]

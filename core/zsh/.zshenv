@@ -3,13 +3,16 @@ export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_CACHE_HOME="$HOME/.cache"
 export XDG_DATA_HOME="$HOME/.local/share"
 export XDG_STATE_HOME="$HOME/.local/state"
-#-------Editor------
-export VISUAL="emacs -nw"
-export EDITOR="emacs -nw"
 #------ PATH-------
 typeset -U path # nested shells don't stack duplicate entries
 export PATH="$HOME/.local/bin:$PATH"
 export PATH="$HOME/bin:$PATH"
+#-------Editor------
+# /opt/homebrew/bin reaches PATH only later, in .zprofile.
+if (( $+commands[emacs] )) || [[ -x /opt/homebrew/bin/emacs ]]; then
+  export VISUAL="emacs -nw"
+  export EDITOR="emacs -nw"
+fi
 #------ PAGER ------
 export MANPAGER="sh -c 'col -bx | bat -l man -p'"
 export MANROFFOPT="-c"

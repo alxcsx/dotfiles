@@ -86,6 +86,13 @@ C
   if [ -n "$h" ]; then echo "DNS: A record $h -> ${TAILNET_IP:-<tailnet ip>} (Cloudflare, DNS only) if not wildcard"; fi
 }
 
+owned_link() { # owned_link <path> -> true when it is a symlink into this service's units/
+  [ -L "$1" ] || return 1
+  local target; target=$(readlink "$1")
+  case $target in /*) ;; *) target=$(dirname "$1")/$target;; esac
+  [ "$(readlink -f "$(dirname "$target")")" = "$(readlink -f "$DIR/units")" ]
+}
+
 cmd_link() { # link <name>: symlink units & drop-ins, fix env* perms, register backup, validate caddy
   load "$1"; mkdir -p "$QUADLET" "$UNITS"
   local f u t b l
@@ -93,14 +100,21 @@ cmd_link() { # link <name>: symlink units & drop-ins, fix env* perms, register b
     [ -f "$f" ] || continue
     [ "$(stat -c %a "$f")" = 600 ] || { chmod 600 "$f"; echo "$(basename "$f") -> 0600"; }
   done
+  for u in "$DIR"/units/*; do # refuse before linking anything
+    [ -e "$u" ] || continue
+    l=$(unit_dest "$u")/$(basename "$u")
+    [ ! -e "$l" ] && [ ! -L "$l" ] || owned_link "$l" || die "$l exists and is not a link of $NAME"
+  done
   for u in "$DIR"/units/*; do
     [ -e "$u" ] || continue
     t=$(unit_dest "$u")
     ln -sfn "$u" "$t/$(basename "$u")"; echo "linked $(basename "$u") -> $t"
   done
-  touch "$RESTIC_PATHS"
-  for b in $BACKUP; do
-    l="~/services/$NAME/$b"
+  mkdir -p "$(dirname "$RESTIC_PATHS")"; touch "$RESTIC_PATHS"
+  # A paths file replaces backup.sh's ~/dotfiles default, so keep it listed.
+  local paths=("~/dotfiles")
+  for b in $BACKUP; do paths+=("~/services/$NAME/$b"); done
+  for l in "${paths[@]}"; do
     grep -qxF "$l" "$RESTIC_PATHS" || { echo "$l" >> "$RESTIC_PATHS"; echo "backup += $l"; }
   done
   systemctl --user daemon-reload
@@ -112,10 +126,12 @@ cmd_link() { # link <name>: symlink units & drop-ins, fix env* perms, register b
 
 cmd_unlink() {
   load "$1"
-  local u
+  local u l
   for u in "$DIR"/units/*; do
     [ -e "$u" ] || [ -L "$u" ] || continue
-    rm -f "$QUADLET/$(basename "$u")" "$UNITS/$(basename "$u")"
+    for l in "$QUADLET/$(basename "$u")" "$UNITS/$(basename "$u")"; do
+      if owned_link "$l"; then rm -f "$l"; fi
+    done
   done
   systemctl --user daemon-reload
   echo "unlinked $NAME (data and backup entries kept)"

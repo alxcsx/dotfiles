@@ -44,6 +44,17 @@
       (is (= 1 (:exit (cli (make-env root "linux" "arch") "drift")))))
     (is (str/includes? (:err (cli (make-env root "linux" "fedora") "drift")) "drift supports arch and macos"))))
 
+(deftest a-broken-module-is-skipped-with-its-name
+  (fs/with-temp-dir [root {}]
+    (let [env (make-env root "linux" "arch")]
+      (module! (:repo env) "good" {:packages ["header"]} "(install)")
+      (module! (:repo env) "bad" {} "(install (nope))")
+      (with-redefs [exec/probe (fn [_ _] {:exit 0 :out "header\neditor\n"})]
+        (let [{:keys [exit out err]} (cli env "drift")]
+          (is (zero? exit))
+          (is (= "editor\n" out))
+          (is (str/includes? err "[WARNING] bad: skipped: ")))))))
+
 (defn- fixture! [repo]
   (module! repo "base" {:packages ["header" "linux:scoped" "aur:aur-one" "jetbrains-mono" "cask:editor"
                                    "macos:someone/tap/tapped"]}

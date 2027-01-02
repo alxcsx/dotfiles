@@ -9,7 +9,7 @@
             [dot.os :as os]
             [dot.pkg :as pkg]))
 
-(declare manager installed declared module-packages module-dirs query package-key declared?)
+(declare manager installed declared module-packages load-packages module-dirs query package-key declared?)
 
 (defn run!
   "Print the undeclared packages, one per line. Returns 0; throws when they cannot be listed."
@@ -61,10 +61,17 @@
        sort))
 
 (defn- module-packages
-  "The steps of one module, or none when it does not support this OS."
+  "The steps of one module, or none when it does not support this OS or cannot be loaded."
   [env dir]
+  (let [name (str (fs/relativize (:repo env) dir))]
+    (try
+      (load-packages env name dir)
+      (catch Exception e
+        (binding [*out* *err*]
+          (println (str "[WARNING] " name ": skipped: " (ex-message e))))))))
+
+(defn- load-packages [env name dir]
   (let [{:keys [requires install] constraints :os} (module/load-module dir)
-        name (str (fs/relativize (:repo env) dir))
         ctx (assoc env :module name :module-dir dir)]
     (when (or (empty? constraints) (apply os/is-os env constraints))
       (concat (requires ctx)

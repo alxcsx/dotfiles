@@ -3,10 +3,15 @@
    :effect, a map with a :kind of :options, :doctor, :drift, :install, :next (read the install),
    :password, :aside or :quit."
   (:require [clojure.string :as str]
-            [dot.tui.popup :as popup]))
+            [dot.tui.ansi :as ansi]
+            [dot.tui.popup :as popup]
+            [dot.tui.tree :as tree]
+            [dot.tui.view.details :as details]
+            [dot.tui.view.report :as report]))
 
-(declare rows ticked-modules body-height press click scroll finished refresh request run-report
-         switch-tab activate installed follow popup-result start-install)
+(declare rows ticked-modules press click scroll finished refresh request run-report
+         switch-tab activate installed follow popup-result start-install fold go-to scroll-readme
+         tree-key log-key type-search to-line)
 
 (def tabs [:modules :doctor :drift :log])
 
@@ -23,8 +28,14 @@
    :answers {}
    :dry-run? false
    :cursor 0
+   :folded #{}
+   :readmes {}
+   :readme-scroll 0
    :scroll 0
+   :follow? true
+   :search nil
    :doctor nil
+   :doctor-scope nil
    :drift nil
    :log []
    :busy nil
@@ -33,7 +44,9 @@
    :message (or error "")
    :width 80
    :height 24
-   :color? color?})
+   :color? color?
+   :truecolor? false
+   :info nil})
 
 (defn start
   "The screen with the effect it needs when it opens."
@@ -56,7 +69,9 @@
       (case type
         :key-press (press (assoc screen :message "") message)
         :click (click (assoc screen :message "") (:target message))
-        :wheel (scroll screen (:step message))
+        :wheel (if (:details? message)
+                 (scroll-readme screen (* 3 (:step message)))
+                 (scroll screen (:step message)))
         :window-size (assoc screen :width (:width message) :height (:height message))
         (:options :doctor :drift) (refresh (finished screen message))
         (:progress :password :aside :done) (follow screen message)
@@ -82,9 +97,9 @@
                          "; see the Log tab."))))
 
 (defn rows
-  "The selectable rows of the Modules tab, as [kind id]."
-  [{:keys [modules options]}]
-  (-> (mapv (fn [{:keys [name]}] [:module name]) modules)
+  "The selectable rows of the Modules tab, as [kind id]: the visible tree, options and buttons."
+  [{:keys [options] :as screen}]
+  (-> (mapv (juxt :kind :id) (tree/nodes screen))
       (into (map (fn [{:keys [id]}] [:option id])) options)
       (conj [:dry-run nil] [:install nil] [:doctor nil])))
 
@@ -94,17 +109,12 @@
   (vec (filter ticked (distinct (concat listed (map :name modules))))))
 
 (defn checked?
-  "Whether the option is ticked: the choice made here, else the saved answer, else the default."
+  "The option's answer: the choice made here, else the saved answer, else the default."
   [{:keys [answers]} {:keys [id saved default]}]
   (get answers id (if (some? saved) saved default)))
 
 (defn running? [screen]
   (= :running (get-in screen [:run :status])))
-
-(defn body-height
-  "The lines left for a tab's content under the tabs and above the message and hints."
-  [{:keys [height]}]
-  (max 1 (- height 4)))
 
 (defn- request [screen kind]
   (assoc screen :busy kind :effect {:kind kind :modules (ticked-modules screen)}))
@@ -121,7 +131,7 @@
     (if (= type :options)
       (let [text? #(= :text (:type %))
             screen (cond-> (assoc screen
-                                  :options (vec (remove text? options))
+                                  :options (vec (remove #(and (text? %) (nil? (:saved %))) options))
                                   :prompts (filterv #(and (text? %) (nil? (:saved %))) options)
                                   :options-for modules)
                      error (assoc :message error))]
@@ -138,8 +148,8 @@
                      :effect {:kind :next})
     :password (assoc screen :popup (popup/password (:retry? message)))
     :aside (assoc screen :effect (assoc message :kind :aside))
-    :done (let [{:keys [exit log model modules]} message]
-            (refresh (installed screen exit log model modules)))))
+    :done (let [{:keys [exit log model modules run]} message]
+            (refresh (installed (update screen :run merge run) exit log model modules)))))
 
 (defn- run-report
   "Run doctor or drift, unless something is already running. Doctor covers the given modules, or
@@ -148,7 +158,8 @@
   ([screen kind modules]
    (if (:busy screen)
      (assoc screen :message "Still working; try again in a moment.")
-     (assoc screen :busy kind :effect (cond-> {:kind kind} modules (assoc :modules modules))))))
+     (cond-> (assoc screen :busy kind :effect (cond-> {:kind kind} modules (assoc :modules modules)))
+       (= kind :doctor) (assoc :doctor-scope modules)))))
 
 (defn- start-install
   "Ask for the install, with the answer of every option and the typed ones."
@@ -158,11 +169,15 @@
          :busy :install
          :run {:status :running :done 0 :total 0}
          :log []
+         :follow? true
+         :search nil
          :effect {:kind :install
                   :modules (ticked-modules screen)
+                  ;; An untouched saved text is left to the install, which reads it itself.
                   :answers (into (sorted-map)
-                                 (concat (for [option (:options screen)]
-                                           [(:id option) (checked? screen option)])
+                                 (concat (for [{:keys [id type] :as option} (:options screen)
+                                               :when (or (not= :text type) (contains? (:answers screen) id))]
+                                           [id (checked? screen option)])
                                          typed))
                   :dry-run? (:dry-run? screen)}))
 
@@ -180,28 +195,92 @@
   [{{:keys [kind]} :popup :as screen} {:keys [popup cancel answers secret]}]
   (cond
     popup (assoc screen :popup popup)
+    (and answers (:edit? (:popup screen))) (-> screen (assoc :popup nil) (update :answers merge answers))
     answers (start-install screen answers)
     secret (assoc screen :popup nil :effect {:kind :password :secret secret})
     (and cancel (= kind :password)) (assoc screen :popup nil :effect {:kind :password :secret nil})
-    :else (assoc screen :popup nil :message "Install cancelled.")))
+    :else (assoc screen :popup nil :message (if (:edit? (:popup screen)) "" "Install cancelled."))))
 
-(defn- press [{:keys [tab popup run] :as screen} {:keys [key ctrl shift] :as event}]
-  (let [result? (and (= tab :modules) (= :done (:status run)))]
+(defn- press [{:keys [tab popup run search] :as screen} {:keys [key ctrl shift] :as event}]
+  (let [result? (and (= tab :modules) (= :done (:status run)))
+        tree? (and (= tab :modules) (not run))]
     (cond
       (and ctrl (= key "c")) (assoc screen :effect {:kind :quit})
       popup (popup-result screen (popup/press popup event))
+      (and (= tab :log) (:typing search)) (type-search screen event)
+      (and (= tab :log) search (= key :escape)) (assoc screen :search nil)
       (and result? (#{:enter :escape :space " "} key)) (assoc screen :run nil)
       (and (#{"q" :escape} key) (running? screen)) (assoc screen :message "Ctrl-C stops the install.")
       (#{"q" :escape} key) (assoc screen :effect {:kind :quit})
       ctrl screen
       (and (= key :tab) shift) (switch-tab screen -1)
-      (#{:tab :right "l"} key) (switch-tab screen 1)
-      (#{:left "h"} key) (switch-tab screen -1)
+      (= key :tab) (switch-tab screen 1)
       (#{"1" "2" "3" "4"} key) (switch-tab screen (- (parse-long key) 1 (.indexOf tabs tab)))
       (#{:up "k"} key) (scroll screen -1)
       (#{:down "j"} key) (scroll screen 1)
-      (and (= tab :modules) (not run) (#{:enter :space " "} key)) (activate screen)
-      (and (#{:doctor :drift} tab) (= key "r")) (run-report screen tab)
+      tree? (tree-key screen key)
+      (and (#{:doctor :drift} tab) (= key "r")) (run-report screen tab (when (= tab :doctor) (:doctor-scope screen)))
+      (not= tab :modules) (log-key screen key)
+      :else screen)))
+
+(defn- tree-key
+  "Keys of the tree: enter folds or ticks, space ticks, left and right move in and out of groups."
+  [{:keys [cursor] :as screen} key]
+  (let [{:keys [kind id group folded?]} (tree/node-at screen)
+        group? (= kind :group)]
+    (cond
+      (= key :enter) (if group? (fold screen id (not folded?)) (activate screen))
+      (#{:space " "} key) (activate screen)
+      (#{:left "h"} key) (cond
+                           (and group? (not folded?)) (fold screen id true)
+                           group (go-to screen (.indexOf (rows screen) [:group group]))
+                           :else screen)
+      (#{:right "l"} key) (cond
+                            (and group? folded?) (fold screen id false)
+                            group? (go-to screen (inc cursor))
+                            :else screen)
+      (#{:page-up :page-down} key) (scroll-readme screen (* (if (= key :page-up) -1 1)
+                                                            (max 1 (dec (:window (details/plan screen))))))
+      :else screen)))
+
+(defn- log-key
+  "Jumps on the report tabs, and the search of the log."
+  [{:keys [tab] :as screen} key]
+  (cond
+    (#{"g" :home} key) (to-line screen 0)
+    (#{"G" :end} key) (to-line screen (report/last-top screen))
+    (not= tab :log) screen
+    (= key "/") (assoc screen :search {:typing true :text ""})
+    (#{"n" "N"} key) (let [found (report/matches screen)
+                           at (get-in screen [:search :at])]
+                       (if (seq found)
+                         (let [after (if (= key "n")
+                                       (or (first (filter #(> % at) found)) (first found))
+                                       (or (last (filter #(< % at) found)) (peek found)))]
+                           (-> (assoc-in screen [:search :at] after)
+                               (to-line (- after (quot (report/window screen) 2)))))
+                         screen))
+    :else screen))
+
+(defn- type-search
+  "Type the search; enter goes to its first match from the top of the view."
+  [{{:keys [text]} :search :as screen} {:keys [key ctrl alt]}]
+  (let [typed #(assoc-in screen [:search :text] %)]
+    (cond
+      (= key :escape) (assoc screen :search nil)
+      (= key :enter) (let [from (report/top screen)
+                           screen (assoc screen :search (when (seq text) {:query text}))
+                           found (report/matches screen)
+                           at (or (first (filter #(>= % from) found)) (first found))]
+                       (cond
+                         (empty? text) screen
+                         at (-> (assoc-in screen [:search :at] at)
+                                (to-line (- at (quot (report/window screen) 2))))
+                         :else (assoc screen :search nil :message (str "Not found: " text))))
+      (or ctrl alt) screen
+      (= key :backspace) (typed (subs text 0 (max 0 (dec (count text)))))
+      (= key :space) (typed (str text " "))
+      (string? key) (typed (str text key))
       :else screen)))
 
 (defn- click
@@ -210,7 +289,11 @@
   (cond
     popup (if (= kind :button) (popup-result screen (popup/click popup target)) screen)
     (= kind :tab) (switch-tab screen (- (.indexOf tabs target) (.indexOf tabs tab)))
-    (= kind :row) (activate (assoc screen :cursor (.indexOf (rows screen) target)))
+    (#{:row :tick} kind) (let [screen (go-to screen (.indexOf (rows screen) target))
+                               {:keys [folded?]} (tree/node-at screen)]
+                           (if (and (= kind :row) (= :group (first target)))
+                             (fold screen (second target) (not folded?))
+                             (activate screen)))
     (and (= kind :button) (= target :close)) (assoc screen :run nil)
     :else screen))
 
@@ -218,19 +301,42 @@
   "Move by step tabs. A report tab runs on its first visit."
   [{:keys [tab] :as screen} step]
   (let [target (nth tabs (mod (+ (.indexOf tabs tab) step) (count tabs)))
-        screen (assoc screen :tab target :scroll 0)]
+        screen (assoc screen :tab target :scroll 0 :follow? true)]
     (if (and (#{:doctor :drift} target) (nil? (target screen)) (nil? (:busy screen)))
       (run-report screen target)
       screen)))
+
+(defn- to-line
+  "Put line n first, as far as the text goes. At the end the log follows again."
+  [screen n]
+  (let [end (report/last-top screen)
+        n (max 0 (min end n))]
+    (assoc screen :scroll n :follow? (= n end))))
+
+(defn- go-to
+  "Move the cursor, which starts the next README from its top."
+  [screen cursor]
+  (cond-> (assoc screen :cursor cursor)
+    (not= cursor (:cursor screen)) (assoc :readme-scroll 0)))
+
+(defn- fold
+  "Fold or unfold a group, the cursor staying on it."
+  [screen group folded?]
+  (update screen :folded (if folded? conj disj) group))
+
+(defn- scroll-readme [{:keys [popup run tab] :as screen} step]
+  (if (or popup run (not= tab :modules))
+    screen
+    (let [{:keys [top total window]} (details/plan screen)]
+      (assoc screen :readme-scroll (max 0 (min (- total window) (+ top step)))))))
 
 (defn- scroll
   "Move the cursor on the Modules tab, or the text elsewhere. Popups stay put."
   [{:keys [tab popup run] :as screen} step]
   (cond
     (or popup (and (= tab :modules) run)) screen
-    (= tab :modules) (update screen :cursor #(mod (+ % step) (count (rows screen))))
-    :else (let [last-top (max 0 (- (count (tab screen)) (body-height screen)))]
-            (update screen :scroll #(max 0 (min last-top (+ % step)))))))
+    (= tab :modules) (go-to screen (mod (+ (:cursor screen) step) (count (rows screen))))
+    :else (to-line screen (+ (report/top screen) step))))
 
 (defn- toggle [members member]
   (if (contains? members member) (disj members member) (conj members member)))
@@ -239,8 +345,11 @@
   (let [[kind id] (nth (rows screen) cursor)]
     (case kind
       :module (refresh (update screen :ticked toggle id))
+      :group (refresh (update screen :ticked tree/toggle-members (:members (tree/node-at screen))))
       :option (let [option (first (filter #(= id (:id %)) options))]
-                (assoc-in screen [:answers id] (not (checked? screen option))))
+                (if (= :text (:type option))
+                  (assoc screen :popup (popup/edit option (checked? screen option)))
+                  (assoc-in screen [:answers id] (not (checked? screen option)))))
       :dry-run (update screen :dry-run? not)
       :install (install screen)
       :doctor (if (empty? (ticked-modules screen))
@@ -252,9 +361,4 @@
   [text]
   (if (str/blank? text)
     []
-    (-> text
-        (str/replace #"\u001b\][^\u0007\u001b]*(\u0007|\u001b\\)" "")
-        (str/replace #"\u001b\[[0-9;?<>=]*[ -/]*[@-~]" "")
-        (str/replace "\t" "    ")
-        (str/replace #"[\u0000-\u0009\u000b-\u001f\u007f]" "")
-        (str/split-lines))))
+    (mapv ansi/strip (str/split-lines text))))

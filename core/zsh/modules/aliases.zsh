@@ -20,4 +20,4 @@ alias -- -='cd -'
 
 
 
-alias vim='nvim'
+if (( $+commands[nvim] )); then alias vim='nvim'; fi

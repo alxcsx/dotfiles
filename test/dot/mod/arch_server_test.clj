@@ -1,5 +1,6 @@
 (ns dot.mod.arch-server-test
   (:require [babashka.fs :as fs]
+            [babashka.process :as proc]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
             [dot.module :as module]
@@ -57,3 +58,31 @@
       (doseq [script ["backup.sh" "btrfs-snapshot.sh" "maintenance-scan.sh"]]
         (is (fs/executable? (fs/path (:bin dirs) script))))
       (is (= #{"backup.service" "backup.timer"} (set (map (comp str fs/file-name) (fs/list-dir (:units dirs)))))))))
+
+(deftest tailscale-auth-key-stays-out-of-argv
+  (fs/with-temp-dir [root {}]
+    (let [vars {"HOME" (str root) "DOT_OS" "linux" "DOT_DISTRO" "arch" "TAILSCALE_AUTHKEY" "tskey-secret"}
+          repo (str (fs/real-path "."))
+          module-dir (fs/path repo "arch/server")
+          ctx (assoc (os/platform vars)
+                     :repo repo :host "derby" :module "arch/server" :module-dir module-dir :env vars)
+          steps (filter #(str/starts-with? (:desc %) "Sync or authenticate Tailscale")
+                        ((:install (module/load-module module-dir)) ctx))
+          seen (atom nil)]
+      (with-redefs [proc/process (fn [{:keys [cmd]}]
+                                   (if-let [arg (first (filter #(str/starts-with? % "--auth-key=") cmd))]
+                                     (let [file (subs arg (count "--auth-key=file:"))]
+                                       (reset! seen {:cmd (vec cmd) :file file :key (slurp file)
+                                                     :perms (fs/posix->str (fs/posix-file-permissions file))})
+                                       (delay {:exit 0 :out "" :err ""}))
+                                     (delay {:exit (if (some #{"status"} cmd) 1 0) :out "" :err ""})))]
+        (is (zero? (:exit (binding [*err* (java.io.StringWriter.)]
+                            (step/run-steps! :run ctx steps))))))
+      (is (= ["tskey-secret" "rw-------"] ((juxt :key :perms) @seen)))
+      (is (not-any? #(str/includes? % "tskey-secret") (:cmd @seen)))
+      (is (not (fs/exists? (:file @seen)))))))
+
+(deftest jellyfin-publishes-on-loopback-only
+  (is (= ["127.0.0.1:8096:8096"]
+         (mapv second (re-seq #"(?m)^PublishPort=(.*)$"
+                              (slurp "arch/server/services/samples/jellyfin/jellyfin.container"))))))

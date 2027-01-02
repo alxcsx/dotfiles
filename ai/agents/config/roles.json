@@ -3,14 +3,28 @@
     "when": "Write or change code: add a feature, fix a straightforward bug, write tests, refactor.",
     "agents": [
       "omp:openai-codex/gpt-6.2-sol",
+      "claude:sonnet",
       "omp:opencode-go/subq-savant-1.5",
-      "agy:helium",
-      "agy:hydrogen",
       "agy:neon",
+      "agy:helium",
       "omp:opencode-go/deepseek-v4.1-flash",
       "opencode:opencode/deepseek-v4.1-flash-free",
+      "agy:hydrogen",
       "omp:github-copilot/mai-code-2"
     ],
+    "kits": {
+      "clojure": [
+        "claude:sonnet"
+      ],
+      "elixir": [
+        "omp:openai-codex/gpt-6.2-sol",
+        "claude:sonnet"
+      ],
+      "ui": [
+        "omp:openai-codex/gpt-6.2-sol",
+        "claude:sonnet"
+      ]
+    },
     "expiring": [
       "omp:openai-codex/gpt-6.3-astra",
       "agy:neon",
@@ -22,8 +36,8 @@
     "agents": [
       "omp:openai-codex/gpt-6.3-astra",
       "claude:opus",
-      "agy:neon",
       "omp:openai-codex/gpt-6.2-sol",
+      "agy:neon",
       "agy:sonnet",
       "omp:opencode-go/glm-5.3"
     ],
@@ -38,8 +52,9 @@
     "when": "Review, audit or give a second opinion on existing changes without editing them (routine reviews; use review-deep for architecture or security).",
     "agents": [
       "agy:hydrogen",
-      "agy:sonnet",
       "claude:sonnet",
+      "agy:neon",
+      "agy:sonnet",
       "omp:openai-codex/gpt-6.2-sol"
     ],
     "expiring": [
@@ -84,10 +99,10 @@
     "when": "Trivial, well-scoped single-file work: look something up, rename, fix a typo, write a docstring or one small test, summarize a short text. Never features or multi-file changes.",
     "agents": [
       "opencode:opencode/deepseek-v4.1-flash-free",
-      "opencode:opencode/hy4-flash-free",
       "agy:hydrogen",
       "omp:llamacpp/local-fast",
-      "omp:opencode-go/deepseek-v4.1-flash"
+      "omp:opencode-go/deepseek-v4.1-flash",
+      "opencode:opencode/hy4-flash-free"
     ],
     "disable": [
       "mcp:firefox-devtools"
@@ -97,9 +112,9 @@
     "when": "Deep review of architecture, security, concurrency or a large multi-file change, without editing.",
     "agents": [
       "agy:neon",
-      "agy:sonnet",
       "claude:sonnet",
-      "omp:openai-codex/gpt-6.2-sol"
+      "omp:openai-codex/gpt-6.2-sol",
+      "agy:sonnet"
     ],
     "expiring": [
       "claude:sonnet"
@@ -113,7 +128,9 @@
     "when": "Frontend, UI, CSS, design polish, accessibility, layout, typography, or browser debugging.",
     "agents": [
       "omp:openai-codex/gpt-6.2-sol",
+      "claude:sonnet",
       "omp:opencode-go/subq-savant-1.5",
+      "agy:neon",
       "agy:helium",
       "agy:hydrogen"
     ],
@@ -129,8 +146,9 @@
   "explore": {
     "when": "Find out without editing: map code, research a topic on the web, compare options, check facts or a watch, and report with sources.",
     "agents": [
-      "omp:opencode-go/deepseek-v4.1-flash",
       "agy:hydrogen",
+      "claude:sonnet",
+      "omp:opencode-go/deepseek-v4.1-flash",
       "omp:openai-codex/gpt-6.2-sol"
     ],
     "expiring": [

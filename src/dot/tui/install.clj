@@ -2,12 +2,14 @@
   "An install running beside the screen. It reports through events, borrows the terminal or a
    password from whoever reads them, and can be stopped."
   (:require [babashka.process :as proc]
+            [clojure.string :as str]
+            [dot.tui.ansi :as ansi]
             [dot.tui.capture :as capture]
             [dot.tui.effects :as effects]
             [dot.tui.sudo :as sudo])
   (:import (java.util.concurrent LinkedBlockingQueue TimeUnit)))
 
-(declare frontend snapshot ask! borrow!)
+(declare frontend snapshot elapsed ask! borrow! record-failure!)
 
 (def ^:private poll-ms 100)
 
@@ -16,19 +18,23 @@
   [env {:keys [modules] :as request}]
   (let [job {:events (LinkedBlockingQueue.)
              :sink (capture/sink)
-             :progress (atom {:done 0 :total 0 :module nil :step nil})
+             :progress (atom {:done 0 :total 0 :module nil :step nil :order []})
+             :started (System/nanoTime)
              :stopped? (atom false)
              :waiting (atom nil)
              :processes (atom [])}]
     (assoc job :worker
            (future
              (let [exit (try
-                          (swap! (:progress job) assoc :total (effects/step-total env modules))
+                          (swap! (:progress job) merge (effects/step-plan env modules))
                           (capture/capturing (:sink job) (:processes job)
                                              #(effects/install (assoc env :color? false :frontend (frontend job)) request))
-                          (catch Throwable _ 1))]
+                          (catch Throwable e
+                            (record-failure! (:sink job) e)
+                            1))]
                (.put ^LinkedBlockingQueue (:events job)
                      {:type :done :exit exit :modules modules
+                      :run (assoc @(:progress job) :elapsed (elapsed job))
                       :log (capture/lines (:sink job)) :model (effects/load-model env)}))))))
 
 (defn next-event
@@ -53,9 +59,19 @@
     (proc/destroy-tree process))
   (deref worker 5000 nil))
 
-(defn- snapshot [{:keys [progress sink]}]
+(defn- record-failure!
+  "Put what ended the run in its log."
+  [{:keys [^java.io.OutputStream stream]} ^Throwable e]
+  (.write stream (.getBytes (str "[!] " (.getName (class e)) ": " (ex-message e) "\n") "UTF-8")))
+
+(defn- snapshot [{:keys [progress sink] :as job}]
   (let [log (capture/lines sink)]
-    {:type :progress :log log :run (assoc @progress :line (last (remove #{""} log)))}))
+    {:type :progress :log log :run (assoc @progress :line (first (remove str/blank? (map ansi/strip (rseq log)))) :elapsed (elapsed job))}))
+
+(defn- elapsed
+  "Whole seconds since the job started."
+  [{:keys [started]}]
+  (quot (- (System/nanoTime) started) 1000000000))
 
 (defn- ask!
   "Send an event and wait for its answer, nil once the job is stopped. The job forgets the answer,
@@ -91,6 +107,7 @@
   "What the engine calls to reach the screen."
   [{:keys [progress stopped? sink] :as job}]
   {:stopped? stopped?
+   :on-module (fn [module] (swap! progress assoc :module module :step nil))
    :on-step (fn [{:keys [module desc counted?]}]
               (swap! progress #(cond-> (assoc % :module module :step desc)
                                  counted? (update :done inc))))

@@ -64,13 +64,14 @@
       (doseq [m ["kept" "tiny" "new"]] (module! e m {}))
       (put! file "kept|pending\n\nold|installed\ntiny|missing\ntiny|installed|extra\nkept|installed-custom")
       (state/write-installed! e "tiny")
-      (is (= ["kept|pending" "kept|installed-custom" "tiny|installed"] (map without-hash (state/read-state e))))
-      (is (= "kept|pending\nkept|installed-custom\ntiny|installed\n" (without-hash (slurp file))))
+      (is (= ["kept|pending" "old|installed" "kept|installed-custom" "tiny|installed"] (map without-hash (state/read-state e))))
+      (is (= "kept|pending\nold|installed\nkept|installed-custom\ntiny|installed\n" (without-hash (slurp file))))
       (is (not (fs/exists? state-file)))
       (put! (resolve/host-file e) "tiny\nnew\n")
       (is (= {:exit 0 :err "" :out (str "module         | state\ntiny           | installed\n"
-                                        "new            | missing\nkept           | extra\nkept           | extra\n")}
-             (cli e "status" "ignored")))
+                                        "new            | missing\nkept           | extra\n"
+                                        "old            | extra\nkept           | extra\n")}
+             (cli e "status")))
       (let [missing (assoc e :host "missing")
             message (str "No module list for missing; create " (resolve/host-file missing) "\n")]
         (is (= {:exit 1 :out "" :err (str "[!] " message)} (cli missing "--plan" "install")))
@@ -232,3 +233,7 @@
 
 (defn- without-hash [text]
   (str/replace text #"\|[0-9a-f]{64}" ""))
+
+(deftest units-honour-xdg-config-home
+  (is (= "/x/conf/systemd/user" (:units (os/dirs {"HOME" "/h" "XDG_CONFIG_HOME" "/x/conf"}))))
+  (is (= "/h/.config/systemd/user" (:units (os/dirs {"HOME" "/h"})))))

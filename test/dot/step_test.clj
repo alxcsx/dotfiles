@@ -55,7 +55,9 @@
       (is (zero? (:exit (run :dry-run ctx steps))))
       (is (= "old\n" (slurp target)))
       (is (not (fs/exists? backup)))
-      (is (zero? (:exit (run :run ctx steps))))
+      (let [ran (run :run ctx steps)]
+        (is (zero? (:exit ran)))
+        (is (str/includes? (:err ran) (str "Saved target to " backup))))
       (is (= "old\n" (slurp backup)))
       (is (= "new\n" (slurp target)))
       (spit target "middle\n")

@@ -77,6 +77,8 @@ A step that needs a decision declares it with `:ask`. Modules never prompt by ha
 - A boolean `:default` makes a yes/no question. A no skips the body and the step succeeds;
   `:hint "..."` is then printed.
 - A string `:default` makes a text question. The body reads the value with `(:answer (ctx))`.
+  `:choices [...]` limits the values: other flags are rejected and other answers are not saved
+  or reused. A value typed at the console still reaches the body, which must check it.
 - Whether the question applies is decided by `:when` and `:unless` alone, so put every
   check there. The map is evaluated only when needed, with the same rules as conditions.
 - The answer is the command-line flag, else the local saved one, else the one in the tracked
@@ -127,13 +129,24 @@ calls the same functions as the CLI and never parses its output.
 | `dot.tui` | Entry point: adds charm.clj, loops between the screen and the lent terminal |
 | `dot.tui.state` | Pure data, keys and clicks; work to do is returned as `:effect` |
 | `dot.tui.popup` | Pure: the text question and password popups |
-| `dot.tui.view` | Pure rendering, and what is at a clicked cell |
-| `dot.tui.effects` | Model, options, doctor, drift, install and step count |
+| `dot.tui.view` | Pure: header, tabs, hints, and what is at a clicked cell |
+| `dot.tui.view.*` | Pure: one namespace per tab or overlay (`modules`, `details`, `run`, `report`, `popup`) |
+| `dot.tui.tree` | Pure: the modules grouped by their first path segment |
+| `dot.tui.markdown` | Pure: a README as themed lines at the panel's width |
+| `dot.tui.ansi` | Pure: keeps only the colour codes of printed text, as segment styles |
+| `dot.tui.boxes` | Pure: lines, widths, boxes and pills |
+| `dot.tui.theme` | The palette and every escape code |
+| `dot.tui.effects` | Model, options, doctor, drift, install, step count and READMEs |
 | `dot.tui.install` | The install's worker thread: events, progress, cancel |
 | `dot.tui.capture` | Keeps all output for the Log tab |
 | `dot.tui.sudo` | The password check for elevation |
 | `dot.tui.aside` | The plain terminal lent to the install: scroll region, restore |
 | `dot.tui.program` | The only user of charm.clj |
+
+The screen uses the Gruber Darker colours of the Emacs theme, in the 256-colour palette, or 24-bit
+when `COLORTERM` says so, and plain text under `NO_COLOR`, where the active panel has a heavy border.
+Modules are shown beside their details from 76 columns up, and in one column, without the README,
+below that. A README is rendered by `dot.tui.markdown` once for each module and width.
 
 The install runs in the same process. A context key `:frontend` connects it to the screen, and is
 absent under `./dot`:

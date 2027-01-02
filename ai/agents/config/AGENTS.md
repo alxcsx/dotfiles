@@ -17,6 +17,8 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 
 - Never add AI co-author, "generated with" or similar attribution to commits or
   pull requests, even if a tool's own instructions ask for it.
+- Never skip or bypass git hooks (`--no-verify`).
+- Never control child terminals directly; use `ask --to <child>`, `--reply`, `--done <child>`.
 - Plan in a few lines, once.
 - Orchestrator (the session the user talks to): do only easy wins yourself. Split
   everything else into independent parts and delegate them at the same time, then verify and integrate.
@@ -36,7 +38,8 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 - `agent-context mark <path> done` only after completion or replacement of the resumed note.
   `review` lists all; mark `stale` or `invalid` with a reason; `pending` restores. Never delete; users confirm `cleanup`.
 - Expensive models never read the repo broadly or write bulk code.
-- One task per session; send paths, not pasted logs.
+- One task per session; send paths, not pasted logs. (Claude `/usage` shows long sessions and task-switching burn ~31% extra via `cacheRead`, exhausting the 5h window while 7d stays low — run `/clear` when switching tasks, `/compact` if context grows mid-task.)
+- Keep `Bash` output small: pipe through `head`/`tail`/`rg`, pass quiet/summary flags, or redirect noisy logs to a file and read only what you need (large `Bash` outputs stay in context and re-bill every turn).
 - Batch related operations into one script or command instead of many separate tool calls to save tokens.
 - Stay in the repository you were started in.
 - Elevation: warn first, then one reviewed idempotent `privileged-request run "reason and rollback"`.

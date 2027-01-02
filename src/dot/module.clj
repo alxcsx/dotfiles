@@ -83,6 +83,17 @@
   [{:keys [module module-dir]}]
   (str/replace (or module (str (fs/file-name module-dir))) "/" "-"))
 
+(defn- load-source
+  "load-file, with the file, and the line and column when known, in front of the error."
+  [file]
+  (try
+    (load-file (str file))
+    (catch Exception e
+      (let [{:keys [line column]} (ex-data e)]
+        (throw (ex-info (str file (when line (str ":" line ":" column)) ": " (ex-message e))
+                        {:file (str file)}
+                        e))))))
+
 (defmacro migration
   "The steps of one <module>/migrations/<yyyy-mm-dd>-<name>.clj file, run once per host."
   [& steps]
@@ -93,7 +104,7 @@
   [dir file]
   (let [loading (atom {})]
     (binding [*loading* loading]
-      (load-file (str file)))
+      (load-source file))
     (let [steps-fn (:migration @loading)]
       (when-not steps-fn
         (throw (ex-info (str "Invalid migration: " file) {:file (str file)})))
@@ -107,7 +118,7 @@
         file (str (fs/path dir "module.clj"))
         loading (atom {})]
     (binding [*loading* loading]
-      (load-file file))
+      (load-source file))
     (let [{:keys [header] requires-fn :requires install-fn :install checks-fn :checks} @loading]
       (when-not (and header install-fn)
         (throw (ex-info (str "Invalid module contract: " file) {:file file})))

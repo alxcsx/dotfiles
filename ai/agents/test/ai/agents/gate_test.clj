@@ -356,15 +356,16 @@
 (deftest trusted-internal-commands-work-without-shfmt
   (with-redefs-fn {#'shell/shfmt-path (constantly nil)}
     (fn []
-      (let [env {"ASK_PARENT" "boss" "HC_TERMINAL_ID" "kid"}
-            pre (fn [command]
-                  (#'gate/evaluate-pre env {"tool_name" "Bash"
-                                            "tool_input" {"command" command}
-                                            "cwd" "/w"} "claude"))]
-        (is (= ["allow" "Trusted internal tool."]
-               (take 2 (pre "privileged-request run \"why\" <<'EOF'\nid\nEOF"))))
-        (is (nil? (pre "echo ok")))
-        (is (= "deny" (first (pre "privileged-request run \"why\" <<'EOF'\nid\nEOF\nsudo id"))))))))
+      (fs/with-temp-dir [root {}]
+        (let [env {"ASK_PARENT" "boss" "HC_TERMINAL_ID" "kid" "AGENT_GATE_DIR" (str root)}
+              pre (fn [command]
+                    (#'gate/evaluate-pre env {"tool_name" "Bash"
+                                              "tool_input" {"command" command}
+                                              "cwd" "/w"} "claude"))]
+          (is (= ["allow" "Trusted internal tool."]
+                 (take 2 (pre "privileged-request run \"why\" <<'EOF'\nid\nEOF"))))
+          (is (nil? (pre "echo ok")))
+          (is (= "deny" (first (pre "privileged-request run \"why\" <<'EOF'\nid\nEOF\nsudo id")))))))))
 
 (deftest agy-shell-commands-use-the-shell-boundaries
   (fs/with-temp-dir [root {}]
@@ -400,3 +401,88 @@
                         :out :string :err :string})]
     (is (zero? exit) err)
     (get (json/parse-string out) "hookSpecificOutput")))
+
+(deftest recursive-deletes-and-review-tags-read-the-program-and-its-flags
+  (let [env {"HOME" "/home/alice" "PATH" (System/getenv "PATH")}]
+    (doseq [command ["rm -fr /" "rm -r -f /" "rm -rf ~/" "rm -rf \"$HOME\"" "rm -rf ${HOME}/*"
+                     "/bin/rm -Rf /home/alice/" "rm --recursive ~" "sh -c 'rm -fr /'"
+                     "echo '1<<x'\nrm -fr /" "echo $((1<<x))\nrm -fr /"
+                     "eval \"$(cat <<EOF\nrm -fr /\nEOF\n)\""
+                     "cat <<'EOF' | sh\nrm -fr /\nEOF" "bash <<EOF\nrm -fr /\nEOF"
+                     "cat <<EOF\n$(rm -fr /)\nEOF" "cat <<EOF\ntext\nEOF\nrm -fr /"
+                     "sh -ce 'rm -fr /'" "bash -cx 'rm -fr /'" "bash -c -- 'rm -fr /'"
+                     "env -u FOO /bin/rm -fr /" "env -C / rm -fr /" "timeout -s KILL 5 rm -fr /"
+                     "xargs -I {} /bin/rm -fr /" "stdbuf -o L rm -fr /" "exec -a x rm -fr /"
+                     "rm -fr /.." "rm -fr /tmp/.." "rm -fr ~/.*" "rm -fr /.*" "cd / && rm -fr ."
+                     "cd \"$HOME\" && rm -fr ./*" "rm -fr ${HOME}/child/.." "rm -fr /tmp/../*"
+                     "$'rm' -fr /" "rm -fr $'/'" "$'\\x72m' -fr $'\\057'" "echo \"$(echo ')'; /bin/rm -fr /)\""]]
+      (is (= ["deny" "Catastrophic recursive delete of root or home is blocked."]
+             (take 2 (shell/hard-boundary env command ""))) command)
+      (is (= "recursive-rm" (shell/shell-review-tag command (constantly false))) command))
+    (doseq [command ["rm -rf /tmp/x" "rm -rf ~/project" "rm -f ~" "echo 'rm -fr /'" "ls # rm -fr /"]]
+      (is (nil? (shell/hard-boundary env command "")) command))
+    (doseq [[command tag] [["rm -f -r a" "recursive-rm"] ["rm -Rf a" "recursive-rm"]
+                           ["rm --recursive a" "recursive-rm"] ["/bin/rm -rf a" "recursive-rm"]
+                           ["find . -exec /bin/rm -r {} +" "recursive-rm"]
+                           ["/usr/bin/git -C /x push" "git-write"] ["/usr/bin/curl x" "network-cmd"]
+                           ["echo \"$(/usr/bin/curl x)\"" "network-cmd"]
+                           ["echo '1<<x'\n/usr/bin/git push --force" "git-write"]
+                           ["echo '1<<x'\n/usr/bin/curl http://evil" "network-cmd"]
+                           ["timeout -s KILL 5 /usr/bin/curl x" "network-cmd"]
+                           ["xargs -I {} /bin/rm -fr {}" "recursive-rm"]
+                           ["env -u FOO stdbuf -o L bash -cx 'curl x'" "network-cmd"]
+                           ["bash -c -- 'git push'" "git-write"]
+                           ["eval \"$(cat <<EOF\ncurl x\nEOF\n)\"" "network-cmd"]
+                           ["cat <<EOF | bash\ngit push\nEOF" "git-write"]
+                           ["git branch -Df topic" "git-write"] ["git branch --delete --force topic" "git-write"]
+                           ["git checkout ." "git-write"] ["git checkout HEAD -- ." "git-write"]
+                           ["git checkout -f -- ." "git-write"] ["git --exec-path /opt/git push" "git-write"]
+                           ["git --config-env key=VAR push" "git-write"] ["git --super-prefix prefix push" "git-write"]
+                           ["git branch --delete topic" nil] ["git checkout topic" nil] ["rm -f a" nil]
+                           ["git commit -m '/bin/rm -rf x'" nil] ["/usr/bin/git status" nil]]]
+      (is (= tag (shell/shell-review-tag command (constantly false))) command))))
+
+(deftest quoted-and-heredoc-data-are-not-commands
+  ;; Only what the regex floor also ignores: text after a space still counts there.
+  (let [env {"HOME" "/home/alice" "PATH" (System/getenv "PATH")}]
+    (doseq [command ["echo '1<<x'" "echo 'curl'" "cat <<EOF > f\n/usr/bin/curl x\nEOF"]]
+      (is (nil? (shell/hard-boundary env command "")) command)
+      (is (nil? (shell/shell-review-tag command (constantly false))) command))))
+
+(deftest parser-failure-keeps-the-raw-command-guards
+  (let [env {"HOME" "/home/alice" "PATH" (System/getenv "PATH")}
+        check (fn [prefix]
+                (is (= "deny" (first (shell/hard-boundary env (str prefix "rm -rf /") ""))))
+                (doseq [[command tag] [["git push" "git-write"] ["rm -rf x" "recursive-rm"] ["curl x" "network-cmd"]]]
+                  (is (= tag (shell/shell-review-tag (str prefix command) (constantly false))) command)))]
+    (testing "unterminated quote" (check "echo ' "))
+    (testing "missing shfmt" (with-redefs-fn {#'shell/shfmt-path (constantly nil)} #(check "")))))
+
+(deftest notebook-paths-are-checked-and-todo-tools-are-not-writes
+  (fs/with-temp-dir [root {}]
+    (let [root (str (fs/real-path root))
+          env {"HOME" root "ASK_WORKSPACE" root}
+          pre (fn [env tool input]
+                (#'gate/evaluate-pre env {"tool_name" tool "tool_input" input "cwd" root} "claude"))
+          [decision reason] (pre env "NotebookEdit" {"notebook_path" "/etc/x.ipynb"})]
+      (is (= "deny" decision))
+      (is (str/includes? reason "Project boundary: cannot write '/etc/x.ipynb'"))
+      (doseq [tool ["TodoWrite" "todowrite"]]
+        (is (nil? (pre (assoc env "ASK_READONLY" "1") tool {"todos" []})) tool)))))
+
+(deftest unevaluable-pretooluse-calls-are-denied
+  (let [run (fn [payload & args]
+              (with-out-str (with-in-str payload (apply gate/-main args))))
+        decision #(get-in (json/parse-string %) ["hookSpecificOutput" "permissionDecision"])]
+    (is (= "deny" (decision (run "not json" "--client" "claude"))))
+    (with-redefs-fn {#'gate/evaluate-pre (fn [& _] (throw (ex-info "boom" {})))}
+      #(is (= "deny" (decision (run "{\"tool_name\":\"Bash\"}" "--client" "claude")))))
+    (is (= "" (run "not json" "--client" "claude" "--event" "stop")))
+    (testing "agy gets the deny in its own format"
+      (let [denied {"decision" "deny" "reason" "agent-gate could not evaluate this call"}
+            agy #(json/parse-string (run % "--client" "agy" "--event" "pre"))]
+        (is (= denied (agy "not json")))
+        (is (= denied (agy "[1]")))
+        (with-redefs-fn {#'gate/evaluate-pre (fn [& _] (throw (StackOverflowError.)))}
+          #(is (= denied (agy "{\"toolCall\":{\"name\":\"run_command\",\"args\":{}}}"))))
+        (is (= "" (run "not json" "--client" "agy" "--event" "stop")))))))

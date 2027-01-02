@@ -19,7 +19,11 @@
   (when (:dry-run env)
     (line! "    " (paint env :yellow "[!] DRY RUN ENABLED - No changes will be made to the system."))))
 
-(defn module! [env module]
+(defn module!
+  "Announce a module, also to a frontend that follows them."
+  [env module]
+  (when-let [on-module (:on-module (:frontend env))]
+    (on-module module))
   (line! (paint env :blue (str "=== [ Module: " module " ] ===")))
   (line! (paint env :blue "[i]") " Verifying Module Requirements:"))
 

@@ -13,17 +13,27 @@ usage.
 
 | Tab | What it does |
 |---|---|
-| Modules | Tick modules and yes/no options, tick "Dry run", then press Install or Doctor. Install shows its progress here |
+| Modules | Tick modules and yes/no options, tick "Dry run", then press Install or Doctor. Install shows a table of the modules, a progress bar and a summary here |
 | Doctor | What `./dot doctor` reports for this host; the Doctor button checks the ticked modules instead |
-| Drift | `drift` |
-| Log | Everything the last or running install printed |
+| Drift | Packages installed by hand that no module declares, so a fresh install would not have them. Add them to a module's `:packages` or uninstall them |
+| Log | Everything the last or running install printed, in colour, with search |
 
-Keys: `↑`/`↓` move or scroll, space or enter toggles or presses, `tab`, `←`/`→` or `1`-`4` change
-tabs, `r` runs a report again, `q` quits. The mouse clicks tabs, checkboxes and buttons, and the
-wheel scrolls. Hold shift to select text with the mouse in most terminals.
+Modules are a tree by folder (`core`, `dev`, …). Beside it are the `README.md` of the row under the
+cursor, and the options.
+
+Keys: `tab` or `1`-`4` change tabs, `↑`/`↓` move or scroll, `q` quits.
+
+- Modules: space ticks a module or a whole group, enter folds or unfolds a group (and ticks a
+  module), `←`/`→` collapse and expand, `PgUp`/`PgDn` scroll the README.
+- Doctor and Drift: `r` runs the report again.
+- Log: `g` or `Home` goes to the top, `G` or `End` to the bottom, `/` searches (type, enter),
+  `n`/`N` move between matches, `Esc` clears.
+
+The mouse clicks tabs, checkboxes, buttons and group names, and the wheel scrolls, over the README
+too. Hold shift to select text with the mouse in most terminals.
 
 The ticked modules start as this host's selection or list. Install saves them as the selection (see
-`select` below) and keeps every shown option's tick as the answer, like `--yes` and `--no`. A dry run
+`select` below) when they differ from the host list, and keeps every shown option's tick as the answer, like `--yes` and `--no`. A dry run
 saves nothing.
 
 Install runs inside the interface, with a progress bar by step, the current step and its last output

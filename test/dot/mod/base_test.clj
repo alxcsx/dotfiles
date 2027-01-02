@@ -86,6 +86,22 @@
                 (is (= :noop (get statuses "Restart NetworkManager for systemd-resolved DNS")))
                 (is (not-any? #(= "restart" (nth % 2 nil)) @ran))))))))))
 
+(deftest ssh-passphrase-is-left-to-ssh-keygen
+  (fs/with-temp-dir [root {}]
+    (let [manifest (module/load-module (str (fs/path repo "core/unix")))
+          ctx (assoc (make-env root {:os "linux" :distro "arch" :host "janga"})
+                     :module "core/unix" :module-dir (str (fs/path repo "core/unix")))
+          step (first (filter #(str/starts-with? (:desc %) "Create ed25519 SSH key") ((:install manifest) ctx)))
+          ran (atom [])]
+      (with-redefs [proc/process (fn [{:keys [cmd]}]
+                                   (swap! ran conj (vec cmd))
+                                   (delay {:exit 0 :out "" :err ""}))]
+        (binding [*err* (java.io.StringWriter.)]
+          (is (zero? (:exit (step/run-steps! :run ctx [(dissoc step :ask)]))))))
+      (let [keygen (first (filter #(= "ssh-keygen" (first %)) @ran))]
+        (is (some? keygen))
+        (is (not-any? #{"-N"} keygen))))))
+
 (deftest starship-updates-even-when-the-binary-exists
   (fs/with-temp-dir [root {}]
     (let [ctx (assoc (make-env root {:distro "debian"}) :module "core/zsh")

@@ -5,10 +5,12 @@ Printed by `ask --guide`. For orchestrators; children cannot start agents.
 - The user states the goal; you decide how. Easy win (one concern, files known, at most about 3 files): do it yourself.
   Otherwise split it into independent parts, write one spec per part in `.agents/specs/` and start them all at once,
   each with `ask <role> --spec <file>` (`ask auto` only when unsure; the role is yours to pick).
-- Parallel parts never share a file. Hold back only a part that needs another's result; meanwhile plan the
+  When orchestrating from `claude`, avoid fanning out many `claude:*` children at once (running many Claude sessions in parallel shares and drains the 5h pool); prefer `omp` (`gpt-6.2-sol`) or `agy` for parallel batches.
+- Parallel parts never share a file (common culprits: `router.ex`, `README.md`, shared CSS and test files). Hold back only a part that needs another's result; meanwhile plan the
   integration or verify finished reports, and leave the delegated work to the children.
 - Spec: `context`, `files` are arrays of paths; `accept[]` is shell commands only
   (exit 0, `ask` rejects prose); human-checked items go in `criteria[]`.
+  Include every file the child will touch (implementation, tests, config) in `files[]`: missing files caused ~40-50% of runs to hit `out-of-scope`.
 - Looking things up, comparing options or mapping code without edits: `ask explore`. Start with a role, not a fixed
   model: roles bring the sandbox, effort, kits, fallbacks and quota routing (half of all runs skipped them).
 - Kits: `ask` attaches the language, `ui` and `testing` kits that fit a spec's `files[]` and prints them. Name them yourself with
@@ -33,16 +35,20 @@ Printed by `ask --guide`. For orchestrators; children cannot start agents.
 - Grades: great = nothing to change, good = only nits, ok = usable after fixes or a follow-up, poor = redone or thrown away.
   `ok`/`poor` need `--cause` (list in `ask --help`); add `--part skill[:id]|check[:id]|model|spec` for the part to blame
   (required when the run had a kit).
-- Model ranking (graded runs, 2026-12-29; re-tune from `ask --stats --detail`, and replace
+- Model ranking (graded runs, 2027-01-02; re-tune from `ask --stats --detail`, and replace
   configured models marked `deprecated` in `~/.cache/opencode/models.json`):
-  - Code: `gpt-6.2-sol` first (132 graded, 83% pass, no fails), then `opencode-go/subq-savant-1.5` (23/35 pass,
-    6/7 on UI, no fails; about $0.22 a run against $1.52), then `agy:helium` (10/20; its 1/5 as `implement` was all at `low` effort,
-    so still unproven) and `agy:hydrogen`. `deepseek-v4.1-flash` is cheap and checks claims well, but passes 15/28
-    when implementing: give it one concern with exact `files` and tests in `accept[]`.
-  - Hardest bugs: `ask hard` starts with `gpt-6.3-astra` (14/14, about the 5h quota of `sol` per run), then `claude:opus` (5.6).
-  - Reviews: `agy:hydrogen` (33/34; weaker at other work, 21/26). Not `helium`: it hallucinates more (18% against 8%, Artificial Analysis).
-    Deep ones: `agy:neon`, then `agy:sonnet`. Not `agy:opus`: one review takes 40-46% of the weekly `agy-3p` pool.
-  - Not routed: `gpt-6.1-terra` (1/5), `mai-code-2-flash` (3/9) and `claude:fable` (twice the price of `opus` 5.6, no better).
+  - Code: `gpt-6.2-sol` first (153 graded, 83.7% pass, $1.43/run, 92% on elixir, 94% on ui), then `claude:sonnet`
+    (108 graded, 83.3% pass, p50 3.7m, $0.82/run; 96% on clojure, 83% on elixir, 89% on ui), then
+    `opencode-go/subq-savant-1.5` (50 graded, 76.0% pass, 75% on ui, $0.31/run, but ~22M tokens and 20m p50 — burns
+    `omp` 5h/7d heavily on elixir/ui), then `agy:neon` (74.4% overall, 67% on elixir/ui). `agy:helium` is at 50% overall
+    (20% implement, 47% ui with 0/12 first-stop kit passes). `deepseek-v4.1-flash` passes 54% when implementing (14/23 out-of-scope):
+    give it one concern with exact `files` and tests in `accept[]`.
+  - Hardest bugs: `ask hard` starts with `gpt-6.3-astra` (14/14 graded, $4.36/run, 8.6% 5h codex quota), then `claude:opus`
+    (75% overall, $3.28/run) and `gpt-6.2-sol` (74% in `hard`, n=23).
+  - Reviews: `agy:hydrogen` (98% in review n=50, p50 1m, $0.31/run), then `claude:sonnet` (100% n=10). Not `helium`:
+    it hallucinates more (18% against 8%, Artificial Analysis). Deep ones: `agy:neon` (92% n=12) and `claude:sonnet` (100% n=5).
+    Not `agy:opus`: one review takes 42.6% weekly / 85.2% 5h of the `agy-3p` pool.
+  - Not routed: `gpt-6.1-terra` (20%, 1/5), `mai-code-2-flash` (33%, 3/9) and `claude:fable` (twice the price of `opus`, no better).
 
 ## Local models and sandbox
 
@@ -73,7 +79,7 @@ Printed by `ask --guide`. For orchestrators; children cannot start agents.
 
 ## agy quota (Google AI Pro, one shared 5h + weekly pool)
 
-`agy:hydrogen` is the default (reviews, quick); `agy:helium` implements, at `high` effort or above (weak below it); `agy:neon` only for `hard` and `review-deep`, or while agy is `prefer-now`; avoid `carbon`. Of the Claude models on agy (`agy-3p` pool) use only `sonnet`. Re-tune from `ask --stats --detail`.
+`agy:hydrogen` is the default (reviews, quick, explore); `agy:neon` for `review-deep`, `hard` fallback, or while agy is `prefer-now`; `agy:helium` only as fallback (50% graded pass, 0/12 first-stop ui checks); avoid `carbon`. Of the Claude models on agy (`agy-3p` pool) use only `sonnet`. Re-tune from `ask --stats --detail`.
 
 ## agy `/teamwork`
 Prefer `gemini-4-hydrogen`, then `gemini-4-*`. Wait for `.agents/TEAMWORK_DONE.json` or `hc read <child> --lines 30`.

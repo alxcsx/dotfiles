@@ -7,7 +7,7 @@ weekly hygiene scan (`maintenance-scan.sh`) for Linux servers.
 
 - `~/.config/restic/backup.conf`: trusted shell config with `RESTIC_REPOSITORY=rclone:<remote>:<folder>` (required), optional `BACKUP_TAG`. Use `export` for extra Restic or rclone environment variables.
 - `~/.config/restic/password`: the repository passphrase
-- `~/.config/restic/paths`: one path per line to back up (default: `~/dotfiles`); `~/` is expanded
+- `~/.config/restic/paths`: one path per line to back up (default: `~/dotfiles`); `~/` is expanded. `svc link` creates or extends it and always keeps `~/dotfiles` listed
 - `~/.config/restic/excludes`: optional restic `--exclude-file` patterns
 
 ## Usage

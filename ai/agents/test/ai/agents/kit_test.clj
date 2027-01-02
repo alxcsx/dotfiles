@@ -6,6 +6,7 @@
             [ai.agents.kit.design :as design]
             [ai.agents.kit.mutate :as mutate]
             [ai.agents.kit.proof :as proof]
+            [ai.agents.kit.support :as support]
             [ai.agents.proc :as proc]
             [ai.agents.sandbox :as sandbox]
             [ai.agents.spec :as spec]
@@ -905,3 +906,12 @@
                (json/parse-string (get env "ASK_KIT_SKILLS"))))
         (is (= {"own/debunk" (count (slurp (str (fs/path skill "SKILL.md"))))}
                (into {} (kit/skill-sizes ctx ["debunk"]))))))))
+
+(deftest diff-paths-with-spaces-lose-gits-trailing-tab
+  (is (= ["a dir/x.clj" "old name.clj"]
+         (:changed (#'kit/parse-unified-diff
+                    (str "--- a/a dir/x.clj\t\n+++ b/a dir/x.clj\t\n@@ -0,0 +1 @@\n+x\n"
+                         "--- a/old name.clj\t\n+++ /dev/null\n"))))))
+
+(deftest bb-files-count-as-clojure-in-definitions
+  (is (= ["f"] (map :sym (support/definitions "bb" [{:line 1 :text "(defn f [])"}])))))

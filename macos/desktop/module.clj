@@ -7,7 +7,7 @@
              [dot.compat :as compat]
              [dot.pkg :as pkg]]})
 
-(declare defaults-steps borders-started?)
+(declare defaults-steps mark-changes borders-started?)
 
 (requires
   (step "Install Xcode Command Line Tools"
@@ -30,15 +30,19 @@
    "cask:font-roboto-mono-nerd-font"))
 
 (install
-  (defaults-steps)
-  (step "Disable Window Recover"
-    :unless (= "0" (out "defaults" "read" "-g" "NSQuitAlwaysKeepsWindows"))
-    (sh "defaults" "write" "-g" "NSQuitAlwaysKeepsWindows" "-bool" "false"))
-  (step "Restart affected macOS system services"
-    (sh {:out :discard :err :discard}
-        "killall" "cfprefsd" "Finder" "Dock"
-        "WindowManager" "SystemUIServer" "Itsycal")
-    0)
+  (let [changed? (atom false)]
+    [(mark-changes
+      changed?
+      (conj (vec (defaults-steps))
+            (step "Disable Window Recover"
+              :unless (= "0" (out "defaults" "read" "-g" "NSQuitAlwaysKeepsWindows"))
+              (sh "defaults" "write" "-g" "NSQuitAlwaysKeepsWindows" "-bool" "false"))))
+     (step "Restart affected macOS system services"
+       :when @changed?
+       (sh {:out :discard :err :discard}
+           "killall" "cfprefsd" "Finder" "Dock"
+           "WindowManager" "SystemUIServer" "Itsycal")
+       0)])
   (step "Mute macOS Startup Sound"
     :when (not= "%01"
                 (second (str/split (or (out "nvram" "StartupMute") "") #"\s+")))
@@ -50,9 +54,9 @@
   (link "borders/bordersrc" :to (config "borders" "bordersrc"))
   (link "borders/toggle.sh" :to (config "borders" "toggle.sh"))
   (link "aerospace/aerospace.toml" :to (config "aerospace" "aerospace.toml"))
-  (step "Remove auto-generated AeroSpace config to enforce XDG path"
+  (step "Back up ~/.aerospace.toml to enforce the XDG path"
     :when (fs/exists? (home ".aerospace.toml"))
-    (sh "rm" "-f" (home ".aerospace.toml")))
+    (fs/move (home ".aerospace.toml") (home (str ".aerospace.toml.bak-" (System/currentTimeMillis)))))
   (step "Make Scripts Executable"
     :unless (and (fs/executable? (config "borders" "bordersrc"))
                  (fs/executable? (config "borders" "toggle.sh")))
@@ -115,6 +119,16 @@
   (for [[domain & triples] default-groups
         step (apply compat/macos-defaults domain triples)]
     step))
+
+(defn- mark-changes
+  "Flag `changed?` when a step is not skipped, so services restart only then."
+  [changed? steps]
+  (mapv (fn [{:keys [skip-if] :as step}]
+          (assoc step :skip-if (fn [ctx]
+                                 (let [skip? (skip-if ctx)]
+                                   (when-not skip? (reset! changed? true))
+                                   skip?))))
+        steps))
 
 (defn- borders-started? []
   (boolean

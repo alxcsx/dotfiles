@@ -151,7 +151,7 @@
 ;; 2. unused
 
 (def ^:private unused-exts
-  #{"clj" "cljs" "cljc" "js" "jsx" "ts" "tsx" "mjs" "cjs" "py" "ex" "exs" "gd" "cs" "sh" "bash"})
+  #{"clj" "cljs" "cljc" "bb" "js" "jsx" "ts" "tsx" "mjs" "cjs" "py" "ex" "exs" "gd" "cs" "sh" "bash"})
 
 (def ^:private ignored-symbols
   #{"-main" "main" "Main" "init" "setup" "teardown" "default" "handler" "run" "start" "stop"
@@ -226,10 +226,10 @@
                    (conj {:tool "mix" :bin (which "mix")
                           :cmd #(vector % "compile" "--warnings-as-errors") :files (by-ext #{"ex" "exs"})})
 
-                   (seq (by-ext #{"clj" "cljs" "cljc"}))
+                   (seq (by-ext support/clojure-exts))
                    (conj {:tool "clj-kondo" :bin (which "clj-kondo")
-                          :cmd #(into [% "--cache" "false" "--lint"] (by-ext #{"clj" "cljs" "cljc"}))
-                          :files (by-ext #{"clj" "cljs" "cljc"})})
+                          :cmd #(into [% "--cache" "false" "--lint"] (by-ext support/clojure-exts))
+                          :files (by-ext support/clojure-exts)})
 
                    (seq (by-ext #{"py"}))
                    (conj {:tool "ruff" :bin (which "ruff")
@@ -259,7 +259,7 @@
                                      (fs/regular-file? (fs/path root %)))
                                changed))
         found (for [[tool args exts] [["mix" ["format" "--check-formatted"] #{"ex" "exs"}]
-                                      ["cljfmt" ["check"] #{"clj" "cljs" "cljc" "bb"}]]
+                                      ["cljfmt" ["check"] support/clojure-exts]]
                     :let [files (of exts)]
                     :when (seq files)]
                 (if-let [bin ((:which-fn ctx) tool)]
@@ -606,13 +606,13 @@
 
 (defn- word-pattern [ext sym]
   (let [q (Pattern/quote sym)]
-    (if (contains? #{"clj" "cljs" "cljc"} ext)
+    (if (contains? support/clojure-exts ext)
       (re-pattern (str "(?<![A-Za-z0-9_*!?<>+-])" q "(?![A-Za-z0-9_*!?<>+-])"))
       (re-pattern (str "(?<![A-Za-z0-9_$])" q "(?![A-Za-z0-9_$])")))))
 
 (defn- symbol-referenced? [ctx root def-file def-line ext sym]
   (let [pat (word-pattern ext sym)
-        clj? (contains? #{"clj" "cljs" "cljc"} ext)
+        clj? (contains? support/clojure-exts ext)
         skip-line? (fn [rel ln text]
                      (or (and (= rel def-file) (= ln def-line))
                          (and clj? (= rel def-file)

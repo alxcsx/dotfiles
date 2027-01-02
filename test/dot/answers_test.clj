@@ -29,6 +29,18 @@
       (testing "answers belong to one host"
         (is (= {} (answers/saved (assoc env :host "other"))))))))
 
+(deftest choices-limit-what-is-accepted-and-kept
+  (fs/with-temp-dir [root {}]
+    (let [env (make-env root)
+          pick {:id "pick" :type :text :text "Pick" :default "a" :choices ["a" "b"]}
+          typed (fn [line] (at-console line #(answers/answer env pick)))]
+      (binding [*err* (java.io.StringWriter.)]
+        (is (= "typo" (typed "typo\n")))
+        (is (= {} (answers/saved env)))
+        (answers/save! (assoc env :answer-flags {"pick" "typo"}))
+        (is (= "b" (typed "b\n")) "a saved value outside the choices asks again")
+        (is (= {"pick" "b"} (answers/saved env)))))))
+
 (deftest declined-steps-do-nothing-and-text-reaches-the-body
   (fs/with-temp-dir [root {}]
     (let [env (make-env root)]

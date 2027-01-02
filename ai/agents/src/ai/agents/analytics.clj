@@ -13,12 +13,11 @@
             [ai.agents.text :as text]
             [ai.agents.usage :as usage]
             [ai.agents.value :as value]
-            [babashka.cli :as cli]
             [babashka.fs :as fs]
             [clojure.string :as str]
             [flatland.ordered.map :as ordered]))
 
-(declare analyze rank load-events sync-remote parse-float cli-error record-event most-common model-pool
+(declare analyze rank load-events in-time-order sync-remote append-missing! cli-error record-event most-common model-pool
          aggregate-runs summarize-models summarize-gates summarize-verifies attributed-burn build-suggestions)
 
 (def ^:private default-days "Older runs say little about today's models; --days 0 reads everything." 30.0)
@@ -28,30 +27,39 @@
 ;; ---------------------------------------------------------------------------
 ;; CLI
 
+(defn- parse-args
+  "Options from argv, as `--flag value` or `--flag=value`, or {:error message}."
+  [argv]
+  (loop [[arg & more] argv, opts {}]
+    (if-not arg
+      opts
+      (let [[_ flag value] (re-matches #"(--[a-z]+)(?:=(.*))?" arg)]
+        (case flag
+          ("--json" "--summary" "--milestones" "--ranking")
+          (if value
+            {:error (str flag " takes no value")}
+            (recur more (assoc opts (keyword (subs flag 2)) true)))
+          ("--sync" "--days")
+          (let [value (or value (first more))
+                more (if (= arg flag) (rest more) more)]
+            (cond
+              (str/blank? value) {:error (str flag " requires " (if (= "--sync" flag) "user@host" "a number"))}
+              (str/starts-with? value "--") {:error (str flag " requires " (if (= "--sync" flag) "user@host" "a number"))}
+              (= "--sync" flag) (recur more (assoc opts :sync value))
+              ;; The upper bound also refuses NaN and Infinity.
+              (<= 0 (or (parse-double value) -1) Double/MAX_VALUE) (recur more (assoc opts :days (parse-double value)))
+              :else {:error (str "--days requires a number from 0 up, got " value)}))
+          {:error (str "unknown argument " arg)})))))
+
 (defn run-cli [argv env]
-  (let [;; Exact flags also count as values for the preceding flag. Prefix values
-        ;; so the parser takes them literally; keep missing distinct from empty.
-        args (mapcat (fn [[flag value]]
-                       (case flag
-                         ("--json" "--summary" "--milestones" "--ranking") [flag]
-                         ("--sync" "--days") [flag (if (some? value) (str "v" value) "missing")]
-                         nil))
-                     (partition-all 2 1 argv))
-        opts (cli/parse-opts args {:coerce {:json :boolean :summary :boolean :milestones :boolean
-                                            :ranking :boolean
-                                            :sync [:string] :days [:string]}})
-        sync (first (:sync opts))
-        days (first (:days opts))
+  (let [{:keys [error sync days] :or {days default-days} :as opts} (parse-args argv)
         rc (cond
-             (= "missing" sync) (cli-error "--sync requires user@host")
-             (some? sync) (sync-remote env (subs sync 1))
+             error (cli-error error)
+             sync (sync-remote env sync)
              :else 0)]
-    (cond
-      (not (zero? rc)) rc
-      (= "missing" days) (cli-error "--days requires a number")
-      :else
-      (let [days (if (some? days) (parse-float (subs days 1)) default-days)
-            events (load-events env days)
+    (if-not (zero? rc)
+      rc
+      (let [events (load-events env days)
             report (cond
                      (:milestones opts) (milestones/analyze events)
                      (:ranking opts) (rank env events days)
@@ -75,7 +83,7 @@
   (state/analytics-history-path env))
 
 (defn load-events
-  "Read history.jsonl lines, skipping malformed JSON lines, old events and launches of fake models."
+  "Read history.jsonl lines in time order, skipping malformed JSON lines, old events and launches of fake models."
   ([env] (load-events env nil))
   ([env days]
    (let [path (history-path env)
@@ -83,18 +91,31 @@
                     (catch Exception _ []))
          cutoff (when (and (number? days) (not (zero? days)))
                   (- (proc/now-seconds) (* (double days) 86400.0)))]
-     (reduce
-      (fn [events line]
+     (in-time-order
+      (reduce
+       (fn [events line]
         ;; read-journal would also discard valid non-object JSON values.
-        (let [e (state/parse-json line ::invalid)
-              at (get e "at")]
-          (if (or (= e ::invalid)
-                  (and (= "start" (get e "event")) (re-find fake-model-re (str (get e "model"))))
-                  (and (some? cutoff) (or (not (number? at)) (< at cutoff))))
-            events
-            (conj events e))))
-      []
-      lines))))
+         (let [e (state/parse-json line ::invalid)
+               at (get e "at")]
+           (if (or (= e ::invalid)
+                   (and (= "start" (get e "event")) (re-find fake-model-re (str (get e "model"))))
+                   (and (some? cutoff) (or (not (number? at)) (< at cutoff))))
+             events
+             (conj events e))))
+       []
+       lines)))))
+
+(defn- in-time-order
+  "Sort `records` by \"at\": sync appends older lines after newer ones. One without a time
+  stays behind the record it follows."
+  [records]
+  (->> records
+       (reductions (fn [[at] record]
+                     (let [own (get record "at")] [(if (number? own) own at) record]))
+                   [##-Inf nil])
+       rest
+       (sort-by first)
+       (mapv second)))
 
 (defn quota-history
   "Quota burn per pool and window from agent-quota's time series
@@ -107,8 +128,8 @@
                   (- (proc/now-seconds) (* (double days) 86400.0)))
          ;; Unlike read-journal, one malformed line invalidates the series.
          samples (try
-                   (into [] (comp (remove str/blank?) (map state/parse-json!))
-                         (text/split-lines-or-empty (slurp (str path))))
+                   (in-time-order (into [] (comp (remove str/blank?) (map state/parse-json!))
+                                        (text/split-lines-or-empty (slurp (str path)))))
                    (catch Exception _ ::invalid))]
      (if (= samples ::invalid)
        (ordered/ordered-map)
@@ -227,19 +248,24 @@
                 (println (str "agent-analytics: sync failed for " remote ":" fname ": "
                               (str/trim (:err result)))))
               rc)
-            (let [existing (if (fs/exists? local)
-                             (text/split-lines-or-empty (slurp (str local)))
-                             [])
-                  remote-lines (text/split-lines-or-empty (:out result))
-                  merged (vec (sort (set (filter #(not (str/blank? %))
-                                                 (concat existing remote-lines)))))]
-              (when (seq merged)
-                (let [tmp (fs/path (fs/parent local)
-                                   (str (fs/file-name local) ".tmp"))]
-                  (spit (str tmp) (str (str/join "\n" merged) "\n") :encoding "UTF-8")
-                  (fs/move tmp local {:replace-existing true :atomic-move true})))
-              (println (str "synced " fname ": " (count merged) " unique lines"))
+            (let [added (append-missing! (str local) (text/split-lines-or-empty (:out result)))]
+              (println (str "synced " fname ": " added " new lines"))
               (recur (rest fnames)))))))))
+
+(defn- append-missing!
+  "Append the lines of `remote` that the journal at `path` lacks and return how many.
+  Appending, never replacing the file, keeps what running agents add meanwhile."
+  [path remote]
+  (let [text (if (fs/exists? path) (slurp path) "")
+        missing (into [] (comp (remove (set (text/split-lines-or-empty text)))
+                               (remove str/blank?)
+                               (distinct))
+                      remote)]
+    (when (seq missing)
+      (spit path (str (when-not (or (empty? text) (str/ends-with? text "\n")) "\n")
+                      (str/join "\n" missing) "\n")
+            :append true :encoding "UTF-8"))
+    (count missing)))
 
 ;; ---------------------------------------------------------------------------
 ;; Enrichment summaries
@@ -476,8 +502,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Helpers
 
-(defn- parse-float [s] (Double/parseDouble (str/trim (str s))))
-
 (defn- new-agg []
   {:started 0 :reported 0 :done 0 :seconds [] :checked 0 :passed 0
    :turns [] :tokens [] :accept-s [] :quota-drops (ordered/ordered-map)
@@ -503,7 +527,7 @@
                       :when (and (not= name (get e "name"))
                                  (= (pool start) (pool e))
                                  (number? at) (number? since)
-                                 (< (- at since) overlap-window))]
+                                 (<= 0 (- at since)) (< (- at since) overlap-window))]
                   name)]
     (reduce #(assoc-in %1 [:started %2 :shared] true)
             (assoc-in acc [:started (get e "name" "")] (cond-> e (seq sharers) (assoc :shared true)))

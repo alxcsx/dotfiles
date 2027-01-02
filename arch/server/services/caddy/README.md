@@ -18,5 +18,8 @@ install -d -m700 ~/.config/server ~/.local/share/server/caddy/{data,config}
 install -m600 /dev/null ~/.config/server/cloudflare.env   # then add CF_API_TOKEN=...
 install -Dm600 /dev/null ~/services/static-sites/env      # then add STATIC_SITES_DOMAIN=...
 ln -sf ~/dotfiles/arch/server/services/caddy/caddy.container ~/.config/containers/systemd/caddy.container
-systemctl --user daemon-reload && systemctl --user enable --now caddy
+systemctl --user daemon-reload && systemctl --user start caddy
 ```
+
+Quadlet generates `caddy.service`, so `systemctl --user enable` refuses it; the `[Install]` section
+in [caddy.container](caddy.container) already starts it with the user session.

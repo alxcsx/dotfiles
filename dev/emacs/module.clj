@@ -40,10 +40,10 @@
                                        (str (home ".local")))}}
         "npm" "install" "-g" "@mermaid-js/mermaid-cli@latest"))
   (mkdir (config "emacs"))
-  (step "Clear Existing ~/.emacs.d"
+  (step "Back up existing ~/.emacs.d"
     :when (and (fs/directory? (home ".emacs.d"))
                (not (fs/sym-link? (home ".emacs.d"))))
-    (sh "rm" "-rf" (home ".emacs.d")))
+    (fs/move (home ".emacs.d") (home (str ".emacs.d.bak-" (System/currentTimeMillis)))))
   (link-tree "config" (config "emacs") :backup true)
   (mkdir (bin))
   (link "bin/unity-emacs" :into (bin))

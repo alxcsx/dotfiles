@@ -10,7 +10,7 @@
             [clojure.string :as str]))
 
 (declare tool-json! sizes history clojure-analysis syntax-edges copies text-functions
-         same-names summary source-ext clojure-exts file-text present-files)
+         same-names summary source-ext file-text present-files)
 
 (def ^:private tool-seconds 180)
 (def ^:private max-commits 1000)
@@ -91,8 +91,8 @@
                        (catch Exception e
                          (swap! missing conj (str what " (" (ex-message e) ")"))
                          nil)))
-        clj-files (filterv #(clojure-exts (exts %)) (keys exts))
-        other-files (filterv #(not (clojure-exts (exts %))) (keys exts))
+        clj-files (filterv #(support/clojure-exts (exts %)) (keys exts))
+        other-files (filterv #(not (support/clojure-exts (exts %))) (keys exts))
         size (attempt "size" #(sizes ctx root))
         commits (attempt "history" #(history ctx root exts))
         clj (when (seq clj-files)
@@ -119,7 +119,7 @@
                                   "commits" (get churn rel 0)
                                   "imports" (get imports rel 0)
                                   "importers" (get importers rel 0)
-                                  "graph" (boolean (if (clojure-exts ext) clj ((or (:exts syntax) #{}) ext)))}
+                                  "graph" (boolean (if (support/clojure-exts ext) clj ((or (:exts syntax) #{}) ext)))}
                                  (get size rel))]))
      "edges" edges
      "cycles" (cycles edges)
@@ -372,10 +372,8 @@
 ;; ---------------------------------------------------------------------------
 ;; Helpers
 
-(def ^:private clojure-exts #{"clj" "cljs" "cljc" "bb"})
-
 (def ^:private code-exts
-  (into clojure-exts
+  (into support/clojure-exts
         (concat js-exts elixir-exts
                 ["py" "cs" "gd" "go" "rs" "java" "kt" "rb" "lua" "fnl" "el" "swift" "c" "h" "cpp" "hpp"
                  "sh" "bash" "zsh" "sql"])))

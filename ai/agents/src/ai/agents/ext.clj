@@ -208,7 +208,7 @@
   (cond
     (map? v) (str/join ", " (map value-text (keys v)))
     (sequential? v) (str/join ", " (map value-text v))
-    (string? v) (str/join ", " (map str v))
+    (string? v) v
     :else ""))
 
 (defn- omp-items [p]

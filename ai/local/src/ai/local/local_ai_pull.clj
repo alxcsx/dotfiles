@@ -136,6 +136,20 @@
 (defn profile-matches? [profiles profile]
   (str/includes? (str "," profiles ",") (str "," profile ",")))
 
+(defn profiles
+  "The hardware profiles that have a preset in `dir`."
+  [dir]
+  (sort (map #(str/replace (str (fs/file-name %)) #"\.ini$" "") (fs/glob dir "*.ini"))))
+
+(defn known-profile
+  "The answered hardware profile, trimmed; throws unless `dir` has its preset."
+  [dir answer]
+  (let [profile (str/trim (str answer))
+        known (profiles dir)]
+    (when-not (some #{profile} known)
+      (throw (ex-info (str "Unknown hardware profile '" profile "'. Choose one of: " (str/join ", " known)) {})))
+    profile))
+
 (defn installed? [models-dir file]
   (let [p (fs/path models-dir file)]
     (try

@@ -20,11 +20,13 @@
    (re-find #"(?i)(?:^|/)(?:test|tests|__tests__|spec|specs)/|(?:_test|\.test|_spec|\.spec)\.[^./]+$|(?:^|/)test_[^/]+$"
             rel)))
 
+(def clojure-exts #{"clj" "cljs" "cljc" "bb"})
+
 (defn definitions
   "Top-level definitions [{:sym :line}] in `lines` ({:line :text}) of a file with extension `ext`."
   [ext lines]
   (let [pat (case ext
-              ("clj" "cljs" "cljc")
+              ("clj" "cljs" "cljc" "bb")
               #"^\((?:defn-?|defmacro|defmulti|defonce|def)\s+(?:\^[^\s]+\s+)*([A-Za-z][A-Za-z0-9_*!?<>+-]*)"
               ("js" "jsx" "ts" "tsx" "mjs" "cjs")
               #"^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function\*?|class|const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)"

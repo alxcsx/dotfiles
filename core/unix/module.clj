@@ -52,16 +52,12 @@
       :unless (seq (fs/glob ssh-dir "id_*.pub"))
       :ask {:id "ssh-key" :default true
             :question "No SSH key found in ~/.ssh. Create an ed25519 SSH key?"}
-      (let [passphrase (if-let [console (System/console)]
-                         (do (binding [*out* *err*]
-                               (print "[?] SSH key passphrase (leave empty for none): ")
-                               (flush))
-                             (String. (.readPassword console)))
-                         "")]
+      (do
         (when-not (and (fs/directory? ssh-dir)
                        (= "rwx------" (fs/posix->str (fs/posix-file-permissions ssh-dir))))
           (fs/create-dirs ssh-dir)
           (sh "chmod" "700" (str ssh-dir)))
         (if (fs/regular-file? key-file)
           0
-          (sh "ssh-keygen" "-q" "-t" "ed25519" "-f" (str key-file) "-N" passphrase))))))
+          ;; No -N: ssh-keygen asks for the passphrase itself, keeping it out of argv.
+          (sh-interactive "ssh-keygen" "-q" "-t" "ed25519" "-f" (str key-file)))))))

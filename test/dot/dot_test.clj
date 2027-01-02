@@ -3,6 +3,7 @@
             [babashka.process :as proc]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [dot.compat :as compat]
             [dot.main :as main]
             [dot.migrate :as migrate]
             [dot.module :as module]
@@ -313,6 +314,52 @@
       (is (not (fs/exists? state))))))
 
 (def ^:private repo (str (fs/canonicalize ".")))
+
+(deftest no-halt-reports-failed-setup-phases
+  (fs/with-temp-dir [root {}]
+    (let [tree (str (fs/path root "tree"))
+          env (make-env root {:repo-dir tree :host "testhost" :os "darwin" :distro "macos"})
+          failing [{:desc "fail" :fn (constantly false)}]]
+      (module! tree "tool" {})
+      (with-redefs [compat/compat-ensure-deps (constantly failing)
+                    migrate/global-migrations (constantly [{:id "dot/broken" :steps (constantly failing)}])]
+        (let [{:keys [exit out err]} (cli env "--no-halt" "install" "tool")]
+          (is (= 1 exit))
+          (is (str/includes? err "Failed setup: macOS Requirements, Migrations"))
+          (is (not (str/includes? (str out err) "All tasks complete")))
+          (is (state/installed? (state/read-state env) "tool") "the modules still run"))))))
+
+(deftest unknown-commands-and-extra-arguments-are-named
+  (fs/with-temp-dir [root {}]
+    (let [env (make-env root {:host "testhost"})]
+      (doseq [[args message] [[["statu"] "Unknown command: statu"]
+                              [["status" "core/zsh"] "status does not accept module names"]
+                              [["status" "install"] "Unexpected argument: install"]]]
+        (let [{:keys [exit err]} (apply cli env args)]
+          (is (= 1 exit) args)
+          (is (str/includes? err message) args))))))
+
+(deftest load-errors-name-the-module-file
+  (fs/with-temp-dir [root {}]
+    (let [tree (str (fs/path root "tree"))
+          env (make-env root {:repo-dir tree :host "testhost"})
+          file (str (fs/path tree "bad" "module.clj"))]
+      (put! file "(dot.module/defmodule bad {})\n\n(install (symlink))")
+      (expect-failure env ["install" "bad"] (str file ":3:"))
+      (put! file "(dot.module/defmodule bad {})\n(/ 1 0)")
+      (expect-failure env ["install" "bad"] (str file ": Divide by zero"))
+      (is (= 1 (:exit (plan env "install" "bad")))))))
+
+(deftest state-keeps-modules-this-checkout-lacks
+  (fs/with-temp-dir [root {}]
+    (let [tree (str (fs/path root "tree"))
+          env (make-env root {:repo-dir tree :host "testhost"})]
+      (module! tree "here" {})
+      (fs/create-dirs (:state-dir env))
+      (spit (:state-file env) "elsewhere/gone|installed|abc\n")
+      (state/write-installed! env "here")
+      (is (= "elsewhere/gone|installed|abc" (first (state/read-state env))))
+      (is (state/installed? (state/read-state env) "here")))))
 
 (defn- put! [file content]
   (fs/create-dirs (fs/parent file))
