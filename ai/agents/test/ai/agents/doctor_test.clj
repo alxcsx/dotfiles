@@ -37,5 +37,5 @@
         "graded runs are not ungraded")))
 
 (deftest tool-fix-hint-names-the-module
-  (is (= #{"./dot --no-deps install ai/agents"}
+  (is (= #{"./dotsh --no-deps install ai/agents"}
          (set (map #(get % "fix") (doctor/check-tools {:which-fn (constantly nil)}))))))

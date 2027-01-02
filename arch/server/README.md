@@ -5,7 +5,7 @@ a laptop running with the lid closed, and a [tty1 maintenance console](maint_con
 See [module.clj](module.clj) for the steps.
 
 ```sh
-./dot install arch/server
+./dotsh install arch/server
 ```
 
 An interactive install asks about each optional part: [network](network/README.md) and
@@ -29,7 +29,7 @@ One contract for every service on a server host, for humans and agents. The tool
 |---|---|---|
 | **Core services** (Caddy, cloudflared) | `dotfiles/arch/server/services/<name>/` | linked by hand, see each README |
 | **Samples** (generic app templates) | `dotfiles/arch/server/services/samples/<app>/` | symlinked from a private service's `units/` |
-| **Host tools** (backup, network, healthguard) | `dotfiles/arch/server/<name>/` | `./dot install` |
+| **Host tools** (backup, network, healthguard) | `dotfiles/arch/server/<name>/` | `./dotsh install` |
 | **Private** (anything not for the public repo; containerized or not; own repo, third-party or none) | `~/services/<name>/` on the host only | `svc` |
 
 `dotfiles` is public: never put hostnames, domains, service names, tokens or `env` files of private services there. Examples here use `example.com`.

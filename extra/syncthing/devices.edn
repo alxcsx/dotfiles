@@ -1,5 +1,5 @@
 ;; Machines that sync, by host name. Clients connect to the hub only.
-;; `./dot install` prints this machine's id: paste it here, commit, and install again everywhere.
+;; `./dotsh install` prints this machine's id: paste it here, commit, and install again everywhere.
 {:hub "derby"
  :devices {"derby" {:id nil}
            "janga" {:id nil}

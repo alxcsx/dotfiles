@@ -299,7 +299,7 @@
 (deftest dot-entrypoint-plans
   (fs/with-temp-dir [root {}]
     (let [state (str (fs/path root "state"))
-          result @(proc/process {:cmd [(str (fs/path repo "dot")) "--plan"]
+          result @(proc/process {:cmd [(str (fs/path repo "dotsh")) "--plan"]
                                  :dir repo
                                  :out :string
                                  :err :string

@@ -573,7 +573,7 @@
   (fs/with-temp-dir [root {}]
     (let [message (effects/perform (env root) {:kind :doctor :modules ["absent"]})]
       (is (= ["[!] Unknown module: absent"] (:lines message)))
-      (testing "without modules, doctor reports what ./dot doctor would for the host"
+      (testing "without modules, doctor reports what ./dotsh doctor would for the host"
         (is (str/includes? (first (:lines (effects/perform (env root) {:kind :doctor}))) "No module list for testhost"))))))
 
 (deftest a-broken-module-is-listed-with-its-error
@@ -658,23 +658,21 @@
     (is (= {:kind :doctor :modules ["b" "a"]} (:effect (press checked "r"))))
     (is (= {:kind :doctor} (:effect (press host-wide "r"))))))
 
-(deftest dotsh-passes-arguments-to-dot-and-prints-usage-without-a-terminal
+(deftest dotsh-runs-the-command-line-and-prints-usage-without-a-terminal
   (fs/with-temp-dir [root {}]
     (let [link (str (fs/path root "dotsh"))
-          run (fn [cmd & [extra]]
-                (select-keys @(proc/process {:cmd cmd :dir (str root) :in "" :out :string :err :string
-                                             :extra-env (or extra {})})
+          run (fn [cmd]
+                (select-keys @(proc/process {:cmd cmd :dir (str root) :in "" :out :string :err :string})
                              [:exit :out :err]))
-          dot (str (fs/absolutize "dot"))
-          stray {"DOT_MAIN" "no.such.namespace"}]
+          script (str (fs/absolutize "dotsh"))]
       (fs/create-sym-link link (fs/absolutize "dotsh"))
       (testing "through a symlink, from another folder"
-        (is (= (run [dot "help"]) (run [link "help"] stray)))
-        (is (= (run [dot "--bogus"]) (run [link "--bogus"] stray))))
+        (is (= (run [script "help"]) (run [link "help"])))
+        (is (= (run [script "--bogus"]) (run [link "--bogus"]))))
       (testing "no arguments and no terminal"
-        (let [result (run [link] stray)]
+        (let [result (run [link])]
           (is (= 1 (:exit result)))
-          (is (str/includes? (:err result) "Usage: ./dot")))))))
+          (is (str/includes? (:err result) "Usage: ./dotsh")))))))
 
 (def ^:private model
   {:modules [{:name "a" :state "installed"} {:name "b" :state "missing"} {:name "c" :state "not installed"}]

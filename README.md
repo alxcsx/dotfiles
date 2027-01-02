@@ -1,20 +1,20 @@
 # Dotfiles
 
-This repository manages dotfiles for Arch Linux and macOS. Use `./dot` with one
-of the commands below. If `bb` cannot run, the launcher
+This repository manages dotfiles for Arch Linux and macOS. Use `./dotsh` with one
+of the commands below. If `bb` cannot run, it
 fetches it with `curl` into `.cache/bb/`; [dev/base](dev/base/README.md) installs `mise` and the
 global Babashka. Set `DOT_NO_BOOTSTRAP=1` to skip the fetch.
 
 ## Terminal interface
 
-`./dotsh` with no arguments opens an interface; with arguments it is `./dot`. `core/unix` links it
-into `~/.local/bin`, so it also works as `dotsh` from any folder. Without a terminal it prints the
-usage.
+`./dotsh` with no arguments opens an interface; with arguments it runs that command. `core/unix`
+links it into `~/.local/bin`, so it also works as `dotsh` from any folder. Without a terminal, no
+arguments prints the usage.
 
 | Tab | What it does |
 |---|---|
 | Modules | Tick modules and yes/no options, tick "Dry run", then press Install or Doctor. Install shows a table of the modules, a progress bar and a summary here |
-| Doctor | What `./dot doctor` reports for this host; the Doctor button checks the ticked modules instead |
+| Doctor | What `./dotsh doctor` reports for this host; the Doctor button checks the ticked modules instead |
 | Drift | Packages installed by hand that no module declares, so a fresh install would not have them. Add them to a module's `:packages` or uninstall them |
 | Log | Everything the last or running install printed, in colour, with search |
 
@@ -45,7 +45,7 @@ line. `Ctrl-C` stops it and quits.
 - Logins and other prompts get the plain terminal. The interface comes back by itself, after Enter
   only when the step failed.
 
-The first start downloads [charm.clj](https://github.com/TimoKramer/charm.clj); `./dot` never needs
+The first start downloads [charm.clj](https://github.com/TimoKramer/charm.clj); commands never need
 it.
 
 ## Modules
@@ -73,7 +73,7 @@ host under `<module>/hosts/<host>/`.
 Install one or more modules. Hard dependencies run on every install unless you pass `--no-deps`.
 
 ```sh
-./dot install dev/base core/zsh ai/agents ai/local
+./dotsh install dev/base core/zsh ai/agents ai/local
 ```
 
 Print the current host's module order, preview install steps, or check which
@@ -82,17 +82,17 @@ modules the installer recorded as installed. `--plan` needs a working `bb` on
 skip launcher setup.
 
 ```sh
-./dot --plan
-./dot --dry-run install ai/local
-./dot status
+./dotsh --plan
+./dotsh --dry-run install ai/local
+./dotsh status
 ```
 
 On a new host, `init` creates `hosts/<host>/modules` (default: `dev/base core/zsh`) and
 never overwrites an existing list.
 
 ```sh
-./dot init
-./dot init dev/base core/zsh ai/agents
+./dotsh init
+./dotsh init dev/base core/zsh ai/agents
 ```
 
 `select` picks the modules of this host without editing the repo. The list is kept in the
@@ -100,8 +100,8 @@ dot state directory and replaces `hosts/<host>/modules` for `install`, `update`,
 `doctor` and `--plan` until you reset it.
 
 ```sh
-./dot select dev/base core/zsh ai/agents
-./dot select --reset
+./dotsh select dev/base core/zsh ai/agents
+./dotsh select --reset
 ```
 
 Some steps ask a question. `options` lists the ones that apply now, with their ids, for the
@@ -111,8 +111,8 @@ prompt (an empty line accepts the default), for the host and uses them again. `-
 `--plan` and listing with `options` save nothing, nor does a default taken with no console.
 
 ```sh
-./dot options ai/local
-./dot --no sshd --set llama-profile=gpu-8gb install
+./dotsh options ai/local
+./dotsh --no sshd --set llama-profile=gpu-8gb install
 ```
 
 The optional tracked file `hosts/<host>/answers.edn`, a map such as `{"sshd" false}`, answers
@@ -120,8 +120,8 @@ questions ahead of time. The first of these wins: flag, local saved answer, host
 prompt, default. `options` marks each answer as `local` or `from host file`.
 
 ```sh
-./dot options --save-host  # merge this host's local answers into the tracked file
-./dot options --reset      # delete the local answers, so the questions are asked again
+./dotsh options --save-host  # merge this host's local answers into the tracked file
+./dotsh options --reset      # delete the local answers, so the questions are asked again
 ```
 
 Only `--save-host` writes the tracked file, rewriting it without comments. Read the diff
@@ -141,8 +141,8 @@ before you commit it. `--reset` leaves it alone, so its answers still apply.
 module names.
 
 ```sh
-./dot doctor
-./dot drift
+./dotsh doctor
+./dotsh drift
 ```
 
 - `doctor` checks this host's modules and their dependencies for dangling links into the

@@ -60,7 +60,7 @@
   `(add-phase! :install (fn [] [~@steps])))
 
 (defmacro checks
-  "Manual steps `./dot doctor` looks for: read-only {:desc \"what to do\" :ok done?} maps.
+  "Manual steps `./dotsh doctor` looks for: read-only {:desc \"what to do\" :ok done?} maps.
    Call it as dot.module/checks. Only doctor evaluates them."
   [& forms]
   `(add-phase! :checks (fn [] [~@forms])))

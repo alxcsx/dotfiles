@@ -1,5 +1,5 @@
 (ns dot.tui.effects
-  "What the screen asks for, done with the same functions as ./dot."
+  "What the screen asks for, done with the same functions as ./dotsh."
   (:require [babashka.fs :as fs]
             [dot.answers :as answers]
             [dot.doctor :as doctor]
@@ -55,7 +55,7 @@
                            (answers/questions env (resolve/plan env modules)))}
                (catch Exception e
                  {:type :options :modules modules :options [] :error (ex-message e)}))
-    ;; Without modules, what ./dot doctor reports for this host.
+    ;; Without modules, what ./dotsh doctor reports for this host.
     :doctor {:type :doctor :lines (captured #(if modules
                                                (doctor/run! env (resolve/plan env modules))
                                                (main/run-cli! ["doctor"] (constantly env))))}
@@ -63,7 +63,7 @@
 
 (defn install
   "Keep the ticked modules as this host's selection, unless they are its tracked list, and install them with the ticked answers, as
-   ./dot would. A dry run only previews. Returns the exit status."
+   ./dotsh would. A dry run only previews. Returns the exit status."
   [env {:keys [modules answers dry-run?]}]
   (let [cli (fn [args] (main/run-cli! (vec args) (constantly env)))
         flags (mapcat (fn [[id value]]

@@ -64,7 +64,7 @@ All keys are optional.
 ## Questions
 
 A step that needs a decision declares it with `:ask`. Modules never prompt by hand, so
-`./dot options` and other frontends can list every question.
+`./dotsh options` and other frontends can list every question.
 
 ```clojure
 (step "Configure the OpenSSH server"
@@ -84,7 +84,7 @@ A step that needs a decision declares it with `:ask`. Modules never prompt by ha
 - The answer is the command-line flag, else the local saved one, else the one in the tracked
   `hosts/<host>/answers.edn`, else the console prompt, else the default. A dry run never prompts.
 - A real run saves flags and console answers (an empty line accepts the default) in the state
-  directory. A default taken with no console is not saved. Only `./dot options --save-host`
+  directory. A default taken with no console is not saved. Only `./dotsh options --save-host`
   writes the tracked file.
 - Secrets are not questions: read them from the console in the body and never save them.
 - The Git identity (`git-name`, `git-email`) is a question whose answer is never saved or read
@@ -96,7 +96,7 @@ is the stored answer and `:source` is `:local` or `:host`; both are nil when the
 
 ## Doctor and drift
 
-`./dot doctor` and `./dot drift` build steps and read their data. They never run a
+`./dotsh doctor` and `./dotsh drift` build steps and read their data. They never run a
 step's `:cmd` or `:fn`, write nothing and never use sudo, so keep step building
 read-only.
 
@@ -121,7 +121,7 @@ the checks, with the same verbs and context as steps. Keep them read-only and of
 
 ## The dotsh interface
 
-`dotsh` starts `dot.tui` through `./dot`, which takes the namespace from `DOT_MAIN`. A frontend
+`dotsh` starts `dot.tui` on a terminal with no arguments, and `dot.main` otherwise. A frontend
 calls the same functions as the CLI and never parses its output.
 
 | Namespace | Concern |
@@ -149,7 +149,7 @@ Modules are shown beside their details from 76 columns up, and in one column, wi
 below that. A README is rendered by `dot.tui.markdown` once for each module and width.
 
 The install runs in the same process. A context key `:frontend` connects it to the screen, and is
-absent under `./dot`:
+absent under `./dotsh`:
 
 - `:on-step` receives every step. Only a module's own steps move the progress bar.
 - `:terminal!` takes a function and runs it with the real terminal: `:interactive` steps,
@@ -201,7 +201,7 @@ in the module directory, linked as the module name with `-` for `/`
 
 | Reader | Which `env.zsh` files | Shell |
 |---|---|---|
-| `./dot install` commands (`src/dot/exec.clj`) | every `shell/env.zsh` in the checkout, installed or not | Bash |
+| `./dotsh install` commands (`src/dot/exec.clj`) | every `shell/env.zsh` in the checkout, installed or not | Bash |
 | your Zsh sessions (`core/zsh/.zshenv`) | files linked in `conf.d/env/` when their module was installed | Zsh |
 
 An install step can see a variable that your shell does not. Write `env.zsh`

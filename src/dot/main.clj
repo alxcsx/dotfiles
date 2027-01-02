@@ -17,7 +17,7 @@
          show-options! install! cli-env listed-state unlisted-state)
 
 (def ^:private usage
-  ["Usage: ./dot --plan | ./dot [FLAGS] <command> [module...]"
+  ["Usage: ./dotsh --plan | ./dotsh [FLAGS] <command> [module...]"
    "Commands:"
    "  install [module...]  Install the given modules, or this host's list"
    "  update               Install this host's list again"
@@ -50,7 +50,7 @@
       (cond
         help (do (run! println usage) 0)
         (and (nil? action) (seq requested))
-        (fail (str "Unknown command: " (first requested) " (see ./dot help)"))
+        (fail (str "Unknown command: " (first requested) " (see ./dotsh help)"))
         (nil? action) (do (run! ui/line! usage) 1)
         (and (= action "update") (seq requested))
         (fail "update does not accept module names; use install instead.")

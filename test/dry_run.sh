@@ -11,7 +11,7 @@ trap 'rm -rf "$home" "$out"' EXIT
 for host in "$@"; do
   echo "== $host"
   env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u ZDOTDIR \
-    HOME="$home" DOT_HOST="$host" ./dot --dry-run install </dev/null 2>&1 | tee "$out"
+    HOME="$home" DOT_HOST="$host" ./dotsh --dry-run install </dev/null 2>&1 | tee "$out"
   grep -o "ln -sfn $PWD/[^ ]*" "$out" | cut -d' ' -f3 | while read -r source; do
     [ -e "$source" ] || { echo "$host: missing link source $source"; exit 1; }
   done

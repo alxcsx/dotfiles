@@ -2,7 +2,7 @@
 
 Optional networking helpers for a server: keep a Cloudflare DNS record pointing at the host's public
 IPv4 address, and check whether a port is reachable from the internet (`wan-check`).
-`./dot install arch/server` asks before linking them.
+`./dotsh install arch/server` asks before linking them.
 
 ## Setup
 

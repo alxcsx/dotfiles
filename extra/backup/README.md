@@ -12,7 +12,7 @@ weekly hygiene scan (`maintenance-scan.sh`) for Linux servers.
 
 ## Usage
 
-`./dot install extra/backup` links the scripts into `~/.local/bin/` and the Restic units into `~/.config/systemd/user/`.
+`./dotsh install extra/backup` links the scripts into `~/.local/bin/` and the Restic units into `~/.config/systemd/user/`.
 After configuring Restic, run `backup.sh` manually or enable the timer with
 `systemctl --user enable --now backup.timer`. Use `maintenance-scan.sh` for the weekly check.
 

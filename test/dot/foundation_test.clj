@@ -196,7 +196,7 @@
         (is (= (str "[!] " message "\n") (str err))))))
   (let [err (java.io.StringWriter.)]
     (is (= 1 (binding [*err* err] (main/run-cli! [] (constantly nil)))))
-    (is (str/includes? (str err) "Usage: ./dot --plan"))))
+    (is (str/includes? (str err) "Usage: ./dotsh --plan"))))
 
 (defn- put! [file content]
   (fs/create-dirs (fs/parent file))

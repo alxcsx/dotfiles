@@ -37,7 +37,7 @@ Once a client has a key, the proxy also listens on this machine's `tailscale ip 
 **Address:** `http://<host>.<tailnet>.ts.net:58000/v1`, the machine's MagicDNS name (`tailscale status --json`, `Self.DNSName`).
 If Tailscale is not up when the router starts, loopback works and the tailnet listener is retried every 5 seconds.
 
-**Keys**, one per client (needs `./dot` to have linked `local-ai-key`):
+**Keys**, one per client (needs `./dotsh` to have linked `local-ai-key`):
 
 ```sh
 local-ai-key add laptop     # prints the new key once

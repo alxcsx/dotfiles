@@ -1,6 +1,6 @@
 (ns dot.tui
   "Entry point of the dotsh interface. Runs the screen until it quits, and lends the plain terminal
-   to a running install in between. charm.clj is fetched and loaded here only, so ./dot never needs it."
+   to a running install in between. charm.clj is fetched and loaded here only, so ./dotsh never needs it."
   (:require [babashka.deps :as deps]
             [dot.main :as main]
             [dot.os :as os]

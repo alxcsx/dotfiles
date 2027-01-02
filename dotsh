@@ -1,5 +1,5 @@
 #!/bin/sh
-# ./dot with a terminal interface: no arguments on a terminal opens it, anything else is ./dot.
+# The entry point: no arguments on a terminal opens the interface, anything else is the command line.
 set -eu
 
 # Follow symlinks such as ~/.local/bin/dotsh to find the checkout.
@@ -11,9 +11,41 @@ while [ -L "$self" ]; do
     *) self=$(dirname "$self")/$link ;;
   esac
 done
+CDPATH= cd -P "$(dirname "$self")"
 
-unset DOT_MAIN
+main=dot.main
 if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
-  export DOT_MAIN=dot.tui
+  main=dot.tui
 fi
-exec "$(dirname "$self")/dot" "$@"
+
+# Without a runnable bb (a mise shim with no global version is on PATH but cannot run), fetch the
+# latest one into .cache/, like npx. Nothing is installed globally; dev/base does that.
+if ! bb --version >/dev/null 2>&1; then
+  cache="$PWD/.cache/bb"
+  if [ ! -x "$cache/bb" ]; then
+    bootstrap=1
+    [ "${DOT_NO_BOOTSTRAP:-0}" = 1 ] && bootstrap=0
+    for arg do
+      if [ "$arg" = --plan ]; then bootstrap=0; fi
+    done
+    if [ "$bootstrap" = 0 ]; then
+      printf '%s\n' '[!] Babashka (bb) not found or not runnable; --plan and DOT_NO_BOOTSTRAP=1 need it.' >&2
+      exit 1
+    fi
+    if ! command -v curl >/dev/null 2>&1; then
+      printf '%s\n' '[!] curl is required to fetch Babashka.' >&2
+      exit 1
+    fi
+    installer=$(curl -fsSL https://raw.githubusercontent.com/babashka/babashka/master/install)
+    # The installer calls `which`, which a bare Arch does not have.
+    {
+      command -v which >/dev/null 2>&1 || echo 'which() { command -v "$1"; }'
+      printf '%s\n' "$installer"
+    } | bash -s -- --dir "$cache" >&2
+  fi
+  # First in PATH, so steps that call bb do not hit a broken shim.
+  PATH="$cache:$PATH"
+  export PATH
+fi
+
+exec bb -m "$main" "$@"

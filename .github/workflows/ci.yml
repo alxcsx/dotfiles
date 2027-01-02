@@ -43,7 +43,7 @@ jobs:
             bb ci
             bb test/check_sources.clj'
 
-  # Really installs on a fresh Arch, twice, then previews the Linux hosts. No bb beforehand, so ./dot has to fetch it.
+  # Really installs on a fresh Arch, twice, then previews the Linux hosts. No bb beforehand, so ./dotsh has to fetch it.
   install:
     runs-on: ubuntu-latest
     container: archlinux:latest
@@ -62,10 +62,10 @@ jobs:
           runuser -u ci -- env HOME=/home/ci USER=ci SHELL=/bin/bash DOT_HOST=ci bash -euc '
             git config --global user.name CI
             git config --global user.email ci@example.invalid
-            ./dot install dev/base core/zsh
+            ./dotsh install dev/base core/zsh
             cp ~/.local/state/dotfiles/state.txt /tmp/first-state
             # The second run sees what a new login would: zsh as the shell.
-            SHELL=/usr/bin/zsh ./dot install dev/base core/zsh
+            SHELL=/usr/bin/zsh ./dotsh install dev/base core/zsh
             diff /tmp/first-state ~/.local/state/dotfiles/state.txt
             getent passwd ci | grep "/zsh$"
             test/dry_run.sh janga derby'
@@ -77,7 +77,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      # Before anything is installed, so ./dot has to fetch bb.
+      # Before anything is installed, so ./dotsh has to fetch bb.
       - name: Preview the varzea install
         run: test/dry_run.sh varzea
       - name: Install packages

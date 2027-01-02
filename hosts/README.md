@@ -1,7 +1,7 @@
 # Machines and host configuration
 
 Each host directory is named by the normalized `dot_host` value.
-`modules` contains the global modules selected by `./dot` for that host.
+`modules` contains the global modules selected by `./dotsh` for that host.
 Additional global configuration may live beside `modules` in the host directory.
 Module-specific overrides belong under `<module>/hosts/<host>/`.
 
@@ -14,7 +14,7 @@ Module-specific overrides belong under `<module>/hosts/<host>/`.
 - Tailnet access to local AI: off until a client key exists ([ai/local/README.md](../ai/local/README.md))
 - Quick check:
   ```bash
-  ./dot status
+  ./dotsh status
   local-ai-pull --host janga --list
   agent-quota
   systemctl --user status llamacpp-daemon.service
@@ -26,7 +26,7 @@ Module-specific overrides belong under `<module>/hosts/<host>/`.
 - Configured modules: [varzea/modules](varzea/modules)
 - Quick check:
   ```bash
-  ./dot status
+  ./dotsh status
   agent-quota
   brew services list
   ```
@@ -40,7 +40,7 @@ Module-specific overrides belong under `<module>/hosts/<host>/`.
 - Local AI: [ai/local/hosts/derby/models.manifest](../ai/local/hosts/derby/models.manifest) / [preset.ini](../ai/local/hosts/derby/preset.ini); assistant use (`local-read`, `local-general`), not coding
 - Quick check:
   ```bash
-  ./dot status
+  ./dotsh status
   local-ai-pull --host derby --list
   systemctl --user status llamacpp-daemon.service
   ```
