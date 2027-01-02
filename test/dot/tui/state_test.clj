@@ -61,9 +61,22 @@
     (let [done (state/update-state screen {:type :doctor :lines ["[!] one"]})]
       (is (nil? (:effect (-> done (press "1") (press "2")))))
       (is (= :doctor (:kind (:effect (press done "r")))))))
-  (is (= :log (:tab (state/update-state (opened) {:type :key-press :key :tab :shift true}))))
   (is (= :quit (:kind (:effect (press (opened) "q")))))
   (is (= :quit (:kind (:effect (state/update-state (opened) {:type :key-press :key "c" :ctrl true}))))))
+
+(deftest about-is-after-log-and-wraps-to-modules
+  (let [modules (opened)
+        log (press modules "4")
+        about (press log :tab)
+        back #(state/update-state % {:type :key-press :key :tab :shift true})]
+    (is (= :about (:tab (press modules "5"))))
+    (is (= :about (:tab about)))
+    (is (nil? (:effect about)))
+    (is (= :modules (:tab (press about :tab))))
+    (is (= :about (:tab (back modules))))
+    (is (= :log (:tab (back about))))
+    (is (= :about (:tab (click log "5 About"))))
+    (is (= :about (:tab (click (assoc log :width 20) "5"))))))
 
 (deftest the-doctor-button-checks-the-ticked-modules
   (is (= {:kind :doctor :modules ["b" "a"]} (:effect (toggle-row (opened) [:doctor nil])))))

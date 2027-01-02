@@ -24,6 +24,10 @@
 <rect x='455' y='36' width='77' height='21' fill='rgb(40,40,40)'/>
 <text x='455' y='53' fill='rgb(228,228,239)'> 4 Log </text>
 <rect x='532' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='559.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='565' y='36' width='99' height='21' fill='rgb(40,40,40)'/>
+<text x='565' y='53' fill='rgb(228,228,239)'> 5 About </text>
+<rect x='664' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
 <path transform='translate(15 57)' d='M5.5 21v-5.5q0-5 5-5h0.5' fill='none' stroke='rgb(82,73,78)'/>
 <path transform='translate(26 57)' d='M0 10.5h11' fill='none' stroke='rgb(82,73,78)'/>
 <text x='48' y='74' fill='rgb(150,166,200)' font-weight='bold'>Modules · 13</text>
@@ -150,7 +154,7 @@
 <path transform='translate(15 477)' d='M5.5 0v5.5q0 5 5 5h0.5' fill='none' stroke='rgb(255,221,51)'/>
 <path transform='translate(26 477)' d='M0 10.5h1122' fill='none' stroke='rgb(255,221,51)'/>
 <path transform='translate(1148 477)' d='M0 10.5h0.5q5 0 5-5V0' fill='none' stroke='rgb(255,221,51)'/>
-<text x='15' y='536' fill='rgb(255,221,51)' font-weight='bold'>tab/1-4</text>
+<text x='15' y='536' fill='rgb(255,221,51)' font-weight='bold'>tab/1-5</text>
 <text x='92' y='536' fill='rgb(149,169,159)'> tabs</text>
 <text x='169' y='536' fill='rgb(255,221,51)' font-weight='bold'>ctrl-c</text>
 <text x='235' y='536' fill='rgb(149,169,159)'> stop</text>

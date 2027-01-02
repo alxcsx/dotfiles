@@ -39,4 +39,5 @@
   [{:keys [host distro] :as env}]
   (assoc (state/initial (effects/load-model env) (and (ui/tty?) (empty? (System/getenv "NO_COLOR"))))
          :truecolor? (contains? #{"truecolor" "24bit"} (System/getenv "COLORTERM"))
-         :info {:host host :system (str distro " · " (os/arch))}))
+         :info {:host host :system (str distro " · " (os/arch))
+                :version (effects/checkout-version env)}))

@@ -1,0 +1,59 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1174' height='555' viewBox='0 0 1174 555'>
+<title>dotsh: About</title>
+<rect x='0' y='0' width='1174' height='555' fill='rgb(24,24,24)'/>
+<g font-family='DejaVu Sans Mono, monospace' font-size='18.27' xml:space='preserve'>
+<text x='15' y='32' fill='rgb(255,221,51)' font-weight='bold'>◆ dotsh</text>
+<text x='92' y='32' fill='rgb(149,169,159)'>  host </text>
+<text x='169' y='32' fill='rgb(228,228,239)' font-weight='bold'>atlas-demo</text>
+<text x='279' y='32' fill='rgb(149,169,159)'>  os </text>
+<text x='334' y='32' fill='rgb(150,166,200)'>Arch Linux</text>
+<text x='444' y='32' fill='rgb(149,169,159)'>  ticked 12</text>
+<rect x='20.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='26' y='36' width='121' height='21' fill='rgb(40,40,40)'/>
+<text x='26' y='53' fill='rgb(228,228,239)'> 1 Modules </text>
+<rect x='147' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='174.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='180' y='36' width='110' height='21' fill='rgb(40,40,40)'/>
+<text x='180' y='53' fill='rgb(228,228,239)'> 2 Doctor </text>
+<rect x='290' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='317.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='323' y='36' width='99' height='21' fill='rgb(40,40,40)'/>
+<text x='323' y='53' fill='rgb(228,228,239)'> 3 Drift </text>
+<rect x='422' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='449.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='455' y='36' width='77' height='21' fill='rgb(40,40,40)'/>
+<text x='455' y='53' fill='rgb(228,228,239)'> 4 Log </text>
+<rect x='532' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='559.5' y='36' width='5.5' height='21' fill='rgb(255,221,51)'/>
+<rect x='565' y='36' width='99' height='21' fill='rgb(255,221,51)'/>
+<text x='565' y='53' fill='rgb(24,24,24)' font-weight='bold'> 5 About </text>
+<rect x='664' y='36' width='5.5' height='21' fill='rgb(255,221,51)'/>
+<rect x='257' y='183' width='154' height='21' fill='rgb(255,221,51)'/>
+<text x='466' y='200' fill='rgb(255,221,51)' font-weight='bold'>dotsh</text>
+<rect x='257' y='204' width='165' height='21' fill='rgb(255,221,51)'/>
+<text x='433' y='221' fill='rgb(228,228,239)'>   Installs dotfiles, packages and services.</text>
+<rect x='257' y='225' width='99' height='21' fill='rgb(255,221,51)'/>
+<rect x='400' y='225' width='33' height='21' fill='rgb(255,221,51)'/>
+<text x='433' y='242' fill='rgb(228,228,239)'>   Targets Arch Linux and macOS.</text>
+<rect x='257' y='246' width='99' height='21' fill='rgb(255,221,51)'/>
+<rect x='378' y='246' width='55' height='21' fill='rgb(255,221,51)'/>
+<rect x='257' y='267' width='33' height='21' fill='rgb(255,221,51)'/>
+<rect x='312' y='267' width='22' height='21' fill='rgb(255,221,51)'/>
+<rect x='378' y='267' width='55' height='21' fill='rgb(255,221,51)'/>
+<text x='466' y='284' fill='rgb(149,169,159)'>Version  </text>
+<text x='565' y='284' fill='rgb(228,228,239)'>a1b2c3d (2026-10-15)</text>
+<rect x='257' y='288' width='99' height='21' fill='rgb(255,221,51)'/>
+<rect x='378' y='288' width='55' height='21' fill='rgb(255,221,51)'/>
+<text x='466' y='305' fill='rgb(149,169,159)'>Author   </text>
+<text x='565' y='305' fill='rgb(228,228,239)'>Alex Candido</text>
+<rect x='268' y='309' width='88' height='21' fill='rgb(255,221,51)'/>
+<rect x='400' y='309' width='33' height='21' fill='rgb(255,221,51)'/>
+<text x='466' y='326' fill='rgb(149,169,159)'>Licence  </text>
+<text x='565' y='326' fill='rgb(228,228,239)'>AGPL-3.0</text>
+<rect x='279' y='330' width='154' height='21' fill='rgb(255,221,51)'/>
+<text x='466' y='347' fill='rgb(150,166,200)' text-decoration='underline'>https://github.com/alxcsx/dotfiles</text>
+<text x='15' y='536' fill='rgb(255,221,51)' font-weight='bold'>tab/1-5</text>
+<text x='92' y='536' fill='rgb(149,169,159)'> tabs</text>
+<text x='169' y='536' fill='rgb(255,221,51)' font-weight='bold'>q</text>
+<text x='180' y='536' fill='rgb(149,169,159)'> quit</text>
+</g></svg>

@@ -64,6 +64,7 @@
   {"modules" (modules-screen)
    "doctor" (assoc screen :tab :doctor :doctor doctor)
    "drift" (assoc screen :tab :drift :drift drift)
+   "about" (assoc-in (assoc screen :tab :about) [:info :version] "a1b2c3d (2026-10-15)")
    "install" (assoc screen :busy :install
                     :run {:status :running :order (into ["core/unix"] listed)
                           :done 49 :total 67 :elapsed 28 :module "extra/backup"

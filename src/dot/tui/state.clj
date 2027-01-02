@@ -13,7 +13,7 @@
          switch-tab activate installed follow popup-result start-install fold go-to scroll-readme
          tree-key log-key type-search to-line)
 
-(def tabs [:modules :doctor :drift :log])
+(def tabs [:modules :doctor :drift :log :about])
 
 (defn initial
   "The first screen for a model of {:modules [{:name :state}] :listed [name] :error text}."
@@ -215,12 +215,12 @@
       ctrl screen
       (and (= key :tab) shift) (switch-tab screen -1)
       (= key :tab) (switch-tab screen 1)
-      (#{"1" "2" "3" "4"} key) (switch-tab screen (- (parse-long key) 1 (.indexOf tabs tab)))
+      (#{"1" "2" "3" "4" "5"} key) (switch-tab screen (- (parse-long key) 1 (.indexOf tabs tab)))
       (#{:up "k"} key) (scroll screen -1)
       (#{:down "j"} key) (scroll screen 1)
       tree? (tree-key screen key)
       (and (#{:doctor :drift} tab) (= key "r")) (run-report screen tab (when (= tab :doctor) (:doctor-scope screen)))
-      (not= tab :modules) (log-key screen key)
+      (#{:doctor :drift :log} tab) (log-key screen key)
       :else screen)))
 
 (defn- tree-key
@@ -331,12 +331,13 @@
       (assoc screen :readme-scroll (max 0 (min (- total window) (+ top step)))))))
 
 (defn- scroll
-  "Move the cursor on the Modules tab, or the text elsewhere. Popups stay put."
+  "Move the cursor on Modules or the text on a report tab."
   [{:keys [tab popup run] :as screen} step]
   (cond
     (or popup (and (= tab :modules) run)) screen
     (= tab :modules) (go-to screen (mod (+ (:cursor screen) step) (count (rows screen))))
-    :else (to-line screen (+ (report/top screen) step))))
+    (#{:doctor :drift :log} tab) (to-line screen (+ (report/top screen) step))
+    :else screen))
 
 (defn- toggle [members member]
   (if (contains? members member) (disj members member) (conj members member)))

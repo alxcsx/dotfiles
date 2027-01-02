@@ -24,6 +24,7 @@ On a new host, `./dotsh init` creates a module list with `dev/base` and `core/zs
 ![Install progress](assets/screenshots/install.png)
 ![Doctor report](assets/screenshots/doctor.png)
 ![Package drift report](assets/screenshots/drift.png)
+![About dotsh](assets/screenshots/about.png)
 
 See the [terminal interface guide](src/dot/tui/README.md) for controls and [assets](assets/README.md) for how the screenshots are made.
 

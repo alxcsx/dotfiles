@@ -139,6 +139,19 @@
            (map boxes/text-width (str/split-lines (view/view (assoc screen :color? false))))))
     (is (not (str/includes? (view/view (assoc screen :color? false)) "\u001b")))))
 
+(deftest about-shows-project-and-checkout-details
+  (let [screen (assoc (opened) :tab :about :info {:version "a1b2c3d (2026-10-15)"})
+        text (view/view screen)]
+    (doseq [part ["[ 5 About ]" "████" "Installs dotfiles, packages and services."
+                  "a1b2c3d (2026-10-15)" "Alex Candido" "AGPL-3.0"
+                  "https://github.com/alxcsx/dotfiles" "tab/1-5 tabs"]]
+      (is (str/includes? text part) part))
+    (is (str/includes? (view/view (dissoc screen :info)) "Version  unknown"))
+    (let [compact (view/view (assoc screen :width 40 :height 12))]
+      (is (not (str/includes? compact "█")))
+      (is (str/includes? compact "a1b2c3d (2026-10-15)"))
+      (is (str/includes? compact "https://github.com/alxcsx/dotfiles")))))
+
 (deftest the-drift-tab-explains-itself
   (let [screen (assoc (opened) :tab :drift :drift ["htop" "cask:vlc"] :width 100)
         text (view/view screen)]
@@ -176,6 +189,7 @@
      :doctor (assoc base :tab :doctor :doctor [(str "[!] " long-text) long-text])
      :drift (assoc base :tab :drift :drift [long-text])
      :log (assoc base :tab :log :log [long-text])
+     :about (assoc base :tab :about :info {:version long-text})
      :searched (assoc base :tab :log :log [(str "\u001b[31m" long-text "\u001b[0m")]
                       :search {:query "long" :at 0})
      :typing (assoc base :tab :log :search {:typing true :text long-text})

@@ -23,11 +23,11 @@ bb assets/screenshots.clj
 
 [`screenshots.clj`](screenshots.clj) renders the real dotsh view at 104×25 cells and converts
 its truecolour output to SVG and PNG in [`screenshots/`](screenshots/). It uses a fixed
-fictional host, reports and install progress, plus the repository's `dev/base` README.
+fictional host, reports, install progress and checkout version, plus the repository's `dev/base` README.
 It does not launch dotsh, query the running system or perform an install.
 
 [Modules](screenshots/modules.png) · [Doctor](screenshots/doctor.png) ·
-[Drift](screenshots/drift.png) · [Install](screenshots/install.png)
+[Drift](screenshots/drift.png) · [Install](screenshots/install.png) · [About](screenshots/about.png)
 
 ## Licence
 

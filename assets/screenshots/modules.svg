@@ -24,6 +24,10 @@
 <rect x='455' y='36' width='77' height='21' fill='rgb(40,40,40)'/>
 <text x='455' y='53' fill='rgb(228,228,239)'> 4 Log </text>
 <rect x='532' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='559.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='565' y='36' width='99' height='21' fill='rgb(40,40,40)'/>
+<text x='565' y='53' fill='rgb(228,228,239)'> 5 About </text>
+<rect x='664' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
 <path transform='translate(15 57)' d='M5.5 21v-5.5q0-5 5-5h0.5' fill='none' stroke='rgb(255,221,51)'/>
 <path transform='translate(26 57)' d='M0 10.5h11' fill='none' stroke='rgb(255,221,51)'/>
 <text x='48' y='74' fill='rgb(150,166,200)' font-weight='bold'>Modules · 12 of 16 ticked</text>
@@ -93,7 +97,7 @@
 <text x='246' y='242' fill='rgb(115,201,54)'>● installed</text>
 <path transform='translate(422 225)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
 <path transform='translate(444 225)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
-<text x='466' y='242' fill='rgb(228,228,239)'>What every host gets: Git, containers, search tools and the  </text>
+<text x='466' y='242' fill='rgb(228,228,239)'>Git, Podman, search tools and common language toolchains for </text>
 <path transform='translate(1148 225)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
 <path transform='translate(15 246)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
 <text x='81' y='263' fill='rgb(149,169,159)'>[ ]</text>
@@ -101,9 +105,7 @@
 <text x='246' y='263' fill='rgb(255,79,88)'>✗ missing</text>
 <path transform='translate(422 246)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
 <path transform='translate(444 246)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
-<text x='466' y='263' fill='rgb(228,228,239)'>everyday language toolchains, mostly through </text>
-<text x='961' y='263' fill='rgb(115,201,54)'>mise</text>
-<text x='1005' y='263' fill='rgb(228,228,239)'>. Asks for  </text>
+<text x='466' y='263' fill='rgb(228,228,239)'>Linux and macOS. Most language tools are installed through   </text>
 <path transform='translate(1148 246)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
 <path transform='translate(15 267)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
 <text x='59' y='284' fill='rgb(115,201,54)'>[x]</text>
@@ -111,9 +113,8 @@
 <text x='246' y='284' fill='rgb(150,166,200)'>2/2 ticked</text>
 <path transform='translate(422 267)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
 <path transform='translate(444 267)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
-<text x='466' y='284' fill='rgb(228,228,239)'>your Git name and email if unset. If </text>
-<text x='873' y='284' fill='rgb(115,201,54)'>~/.gitconfig</text>
-<text x='1005' y='284' fill='rgb(228,228,239)'> exists and </text>
+<text x='466' y='284' fill='rgb(115,201,54)'>mise</text>
+<text x='510' y='284' fill='rgb(228,228,239)'>.                                                        </text>
 <path transform='translate(1148 267)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
 <path transform='translate(15 288)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
 <text x='81' y='305' fill='rgb(115,201,54)'>[x]</text>
@@ -121,10 +122,6 @@
 <text x='246' y='305' fill='rgb(115,201,54)'>● installed</text>
 <path transform='translate(422 288)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
 <path transform='translate(444 288)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
-<text x='466' y='305' fill='rgb(115,201,54)'>~/.config/git/config</text>
-<text x='686' y='305' fill='rgb(228,228,239)'> does not, install moves </text>
-<text x='961' y='305' fill='rgb(115,201,54)'>~/.gitconfig</text>
-<text x='1093' y='305' fill='rgb(228,228,239)'> to </text>
 <path transform='translate(1148 288)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
 <path transform='translate(15 309)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
 <text x='81' y='326' fill='rgb(115,201,54)'>[x]</text>
@@ -132,8 +129,7 @@
 <text x='246' y='326' fill='rgb(255,79,88)'>✗ missing</text>
 <path transform='translate(422 309)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
 <path transform='translate(444 309)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
-<text x='466' y='326' fill='rgb(115,201,54)'>~/.config/git/config</text>
-<text x='686' y='326' fill='rgb(228,228,239)'>; an existing target wins and the old    </text>
+<text x='466' y='326' fill='rgb(255,221,51)' font-weight='bold'>## Layout</text>
 <path transform='translate(1148 309)' d='M5.5 0v21' fill='none' stroke='rgb(82,73,78)'/>
 <path transform='translate(15 330)' d='M5.5 0v21' fill='none' stroke='rgb(255,221,51)'/>
 <text x='59' y='347' fill='rgb(204,140,60)'>[-]</text>
@@ -206,8 +202,8 @@
 <path transform='translate(422 477)' d='M0 10.5h0.5q5 0 5-5V0' fill='none' stroke='rgb(255,221,51)'/>
 <path transform='translate(444 477)' d='M5.5 0v5.5q0 5 5 5h0.5' fill='none' stroke='rgb(82,73,78)'/>
 <path transform='translate(455 477)' d='M0 10.5h11' fill='none' stroke='rgb(82,73,78)'/>
-<text x='477' y='494' fill='rgb(149,169,159)'>README 1-7 of 8 · PgUp/PgDn</text>
-<path transform='translate(785 477)' d='M0 10.5h363' fill='none' stroke='rgb(82,73,78)'/>
+<text x='477' y='494' fill='rgb(149,169,159)'>README 1-7 of 27 · PgUp/PgDn</text>
+<path transform='translate(796 477)' d='M0 10.5h352' fill='none' stroke='rgb(82,73,78)'/>
 <path transform='translate(1148 477)' d='M0 10.5h0.5q5 0 5-5V0' fill='none' stroke='rgb(82,73,78)'/>
 <text x='15' y='536' fill='rgb(255,221,51)' font-weight='bold'>↑↓</text>
 <text x='37' y='536' fill='rgb(149,169,159)'> move</text>
@@ -219,7 +215,7 @@
 <text x='400' y='536' fill='rgb(149,169,159)'> open</text>
 <text x='477' y='536' fill='rgb(255,221,51)' font-weight='bold'>pgup/dn</text>
 <text x='554' y='536' fill='rgb(149,169,159)'> readme</text>
-<text x='653' y='536' fill='rgb(255,221,51)' font-weight='bold'>tab/1-4</text>
+<text x='653' y='536' fill='rgb(255,221,51)' font-weight='bold'>tab/1-5</text>
 <text x='730' y='536' fill='rgb(149,169,159)'> tabs</text>
 <text x='807' y='536' fill='rgb(255,221,51)' font-weight='bold'>q</text>
 <text x='818' y='536' fill='rgb(149,169,159)'> quit</text>

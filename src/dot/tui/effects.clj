@@ -15,6 +15,14 @@
 
 (declare model-row load-error module-state captured readme-lines select-ticked)
 
+(defn checkout-version
+  "HEAD's short commit and commit date, or nil when the engine has no Git version."
+  [env]
+  (when-let [root (system/root env :engine-root)]
+    ;; Don't inherit a parent checkout when the engine is a source export.
+    (when (fs/exists? (fs/path root ".git"))
+      (system/command-output ["git" "-C" (str root) "log" "-1" "--format=%h (%cs)" "HEAD"]))))
+
 (defn with-readme
   "The screen with the README it is about to show, rendered once for each module and width."
   [env screen]

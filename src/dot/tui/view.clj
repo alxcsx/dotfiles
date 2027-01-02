@@ -4,6 +4,7 @@
             [dot.tui.boxes :as boxes]
             [dot.tui.state :as state]
             [dot.tui.theme :as theme]
+            [dot.tui.view.about :as about]
             [dot.tui.view.modules :as modules]
             [dot.tui.view.popup :as popup-view]
             [dot.tui.view.report :as report]
@@ -11,7 +12,7 @@
 
 (declare layout header tab-bar body hint)
 
-(def ^:private titles {:modules "Modules" :doctor "Doctor" :drift "Drift" :log "Log"})
+(def ^:private titles {:modules "Modules" :doctor "Doctor" :drift "Drift" :log "Log" :about "About"})
 
 (defn view [screen]
   (str/join "\n" (for [line (layout screen)]
@@ -62,22 +63,31 @@
                  (when dry-run? (cons (boxes/seg "  ") (boxes/pill screen :chip "dry run" nil)))))))
 
 (defn- tab-bar
-  "Pills; a narrow terminal keeps the names of the chosen tab only."
+  "Pills when they fit; keep every tab reachable in a narrow terminal."
   [{:keys [tab width] :as screen}]
-  (let [bar (fn [short?]
-              (vec (apply concat (interpose [(boxes/seg " ")]
-                                            (for [[n id] (map-indexed vector state/tabs)
-                                                  :let [chosen? (= id tab)
-                                                        label (if (and short? (not chosen?))
-                                                                (str (inc n))
-                                                                (str (inc n) " " (titles id)))]]
-                                              (boxes/pill screen (if chosen? :tab-on :tab-off) label [:tab id]))))))
-        full (bar false)]
-    (if (<= (boxes/line-width full) width) full (bar true))))
+  (let [bar (fn [mode]
+              (into [] (mapcat identity)
+                    (interpose [(boxes/seg " ")]
+                               (for [[i id] (map-indexed vector state/tabs)
+                                     :let [chosen? (= id tab)
+                                           n (str (inc i))
+                                           target [:tab id]]]
+                                 (if (= mode :compact)
+                                   [(boxes/seg (if chosen? (str "[" n "]") n)
+                                               (if chosen? :brand :dim) target)]
+                                   (boxes/pill screen (if chosen? :tab-on :tab-off)
+                                               (if (or (= mode :full) chosen?) (str n " " (titles id)) n)
+                                               target))))))
+        full (bar :full)]
+    (if (<= (boxes/line-width full) width)
+      full
+      (let [short (bar :short)]
+        (if (<= (boxes/line-width short) width) short (bar :compact))))))
 
 (defn- body [{:keys [tab popup run] :as screen}]
   (cond
     popup (popup-view/lines screen)
+    (= tab :about) (about/lines screen)
     (not= tab :modules) (report/lines screen)
     run (run-view/lines screen)
     :else (modules/lines screen)))
@@ -96,8 +106,9 @@
                                                     ["pgup/dn" "readme"]])
                                   (:doctor :drift) [["↑↓" "scroll"] ["r" "run again"]]
                                   :log (concat [["↑↓" "scroll"] ["g/G" "top/end"] ["/" "search"]]
-                                               (when search [["n/N" "next"] ["esc" "clear"]])))
-                                [["tab/1-4" "tabs"] (if (state/running? screen) ["ctrl-c" "stop"] ["q" "quit"])]))]
+                                               (when search [["n/N" "next"] ["esc" "clear"]]))
+                                  :about nil)
+                                [["tab/1-5" "tabs"] (if (state/running? screen) ["ctrl-c" "stop"] ["q" "quit"])]))]
     (vec (apply concat (interpose [(boxes/seg "  ")]
                                   (for [[k action] keys-of]
                                     [(boxes/seg k :key)

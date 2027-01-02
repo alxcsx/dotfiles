@@ -24,6 +24,10 @@
 <rect x='455' y='36' width='77' height='21' fill='rgb(40,40,40)'/>
 <text x='455' y='53' fill='rgb(228,228,239)'> 4 Log </text>
 <rect x='532' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='559.5' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
+<rect x='565' y='36' width='99' height='21' fill='rgb(40,40,40)'/>
+<text x='565' y='53' fill='rgb(228,228,239)'> 5 About </text>
+<rect x='664' y='36' width='5.5' height='21' fill='rgb(40,40,40)'/>
 <text x='15' y='74' fill='rgb(228,228,239)' font-weight='bold'>Doctor · host</text>
 <path transform='translate(15 78)' d='M5.5 21v-5.5q0-5 5-5h0.5' fill='none' stroke='rgb(82,73,78)'/>
 <path transform='translate(26 78)' d='M0 10.5h11' fill='none' stroke='rgb(82,73,78)'/>
@@ -89,7 +93,7 @@
 <text x='37' y='536' fill='rgb(149,169,159)'> scroll</text>
 <text x='136' y='536' fill='rgb(255,221,51)' font-weight='bold'>r</text>
 <text x='147' y='536' fill='rgb(149,169,159)'> run again</text>
-<text x='279' y='536' fill='rgb(255,221,51)' font-weight='bold'>tab/1-4</text>
+<text x='279' y='536' fill='rgb(255,221,51)' font-weight='bold'>tab/1-5</text>
 <text x='356' y='536' fill='rgb(149,169,159)'> tabs</text>
 <text x='433' y='536' fill='rgb(255,221,51)' font-weight='bold'>q</text>
 <text x='444' y='536' fill='rgb(149,169,159)'> quit</text>

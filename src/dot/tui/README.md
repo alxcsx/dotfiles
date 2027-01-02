@@ -12,7 +12,7 @@ changes and inspect reports. For CLI commands and recipes, see the
 | `dot.tui.state` | Pure data, keys and clicks; work to do is returned as `:effect` |
 | `dot.tui.popup` | Pure: the text question and password popups |
 | `dot.tui.view` | Pure: header, tabs, hints, and what is at a clicked cell |
-| `dot.tui.view.*` | Pure: one namespace per tab or overlay (`modules`, `details`, `run`, `report`, `popup`) |
+| `dot.tui.view.*` | Pure: tab and overlay layouts (`modules`, `details`, `run`, `report`, `about`, `popup`) |
 | `dot.tui.tree` | Pure: the modules grouped by their first path segment |
 | `dot.tui.markdown` | Pure: a README as themed lines at the panel's width |
 | `dot.tui.ansi` | Pure: keeps only the colour codes of printed text, as segment styles |
@@ -37,6 +37,7 @@ startup and may fetch it if it is not cached. CLI commands do not load it.
 | Doctor | The report for the host, unless opened with the **Doctor** button for a selection. |
 | Drift | Explicitly installed packages not accounted for by this platform's recipes. |
 | Log | Searchable output from the current or last install. |
+| About | Project information, author, licence and the engine checkout's short Git commit and date (`unknown` if unavailable). |
 
 Modules are grouped by the first segment of their path. From 76 columns up,
 the focused module's README appears beside the tree; narrower terminals use
@@ -46,7 +47,7 @@ palette, or 24-bit colour when `COLORTERM` is `truecolor` or `24bit`. Set
 
 | Where | Controls |
 |---|---|
-| Any tab | `Tab` and `Shift-Tab` cycle tabs; `1`–`4` jump to a tab. `↑`/`↓` or `k`/`j` move or scroll. `q` or `Esc` quits when idle. |
+| Any tab | `Tab` and `Shift-Tab` cycle tabs; `1`–`5` jump to a tab. `↑`/`↓` or `k`/`j` move or scroll on Modules and report tabs. `q` or `Esc` quits when idle. |
 | Modules | `Space` ticks a module or group. `Enter` folds or unfolds a group or activates the focused row. `←`/`→` or `h`/`l` fold and unfold groups or move between parent and child. `PgUp`/`PgDn` scroll the README. |
 | Doctor and Drift | `r` reruns the report. `g`/`Home` and `G`/`End` jump to the top and bottom. |
 | Log | `/` starts a search, `Enter` submits it, `n`/`N` jump to the next or previous match, and `Esc` clears it. `g`/`Home` and `G`/`End` jump to the top and bottom. |
