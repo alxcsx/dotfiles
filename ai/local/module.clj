@@ -13,7 +13,7 @@
              [dot.ui :as ui]
              [ai.local.local-ai-pull :as pull]]})
 
-(declare detect-local-ai-profile configure-preset! pull-models! enable-unit-step)
+(declare detect-local-ai-profile preset-steps model-download-step enable-unit-step)
 
 (requires
   (uv "huggingface-hub"))
@@ -23,25 +23,23 @@
         models-dir (str (config "llamacpp" "models"))
         preset-dst (config "llamacpp" "models-preset.ini")
         host-preset (host-file "preset.ini")
-        profile (delay (let [detected (detect-local-ai-profile)]
-                         (if (or host-preset (fs/regular-file? preset-dst))
-                           detected
-                           (ui/ask-input (ctx) "Hardware profile (gpu-16gb, gpu-8gb, cpu)" detected))))]
+        detected (delay (detect-local-ai-profile))
+        chosen (atom nil)
+        profile #(or @chosen @detected)]
     [(mkdir models-dir (bin) (units))
      (btrfs/ensure-btrfs-subvol (ctx) models-dir)
-     (step "Configure llama.cpp preset"
-       :interactive true
-       (let [label (if host-preset (:host (ctx)) @profile)
-             source (or host-preset (here "profiles" (str label ".ini")))]
-         (configure-preset! (ctx) preset-dst source models-dir label)))
+     (step "Choose llama.cpp hardware profile"
+       :unless (or host-preset (fs/regular-file? preset-dst))
+       :ask {:id "llama-profile" :default @detected
+             :question "Hardware profile (gpu-16gb, gpu-8gb, cpu)"}
+       (reset! chosen (:answer (ctx))))
+     (preset-steps preset-dst host-preset models-dir profile)
      (link "llamacpp/llama-router.sh" "llamacpp/llama-proxy.ts" :into config-dir)
      (link "bin/local-ai-pull" :into (bin))
      (link "bin/local-ai-key" :into (bin))
      (on :linux (link "bin/gpu-mode" :into (bin)))
      (on :linux (link/link-units (ctx) {:user? true} (here "llamacpp")))
-     (step "Download local AI models"
-       :interactive true
-       (pull-models! (ctx) @profile models-dir))
+     (model-download-step profile models-dir)
      (on :linux
        [(enable-unit-step "llamacpp-daemon.service" "Enable and start llamacpp-daemon.service now?")
         (enable-unit-step "gpu-mode.service" nil)])]))
@@ -63,25 +61,41 @@
   (.format (java.time.LocalDateTime/now)
            (java.time.format.DateTimeFormatter/ofPattern "yyyyMMddHHmmss")))
 
-(defn- configure-preset! [ctx dst source models-dir label]
-  (let [expected (str/replace (slurp (str source)) "__MODELS_DIR__" models-dir)]
-    (if-not (fs/regular-file? dst)
-      (spit (str dst) expected)
-      (when (not= expected (slurp (str dst)))
-        (fs/with-temp-dir [tmp {}]
-          (let [candidate (fs/path tmp "models-preset.ini")]
-            (spit (str candidate) expected)
-            (ui/line! "Installed llama.cpp preset differs from " label ":")
-            (let [{:keys [exit out]} @(proc/process {:cmd ["diff" "-u" (str dst) (str candidate)]
-                                                     :out :string :err :inherit})]
-              (when (> exit 1)
-                (throw (ex-info "Could not compare llama.cpp presets." {})))
-              (doseq [line (take 40 (str/split-lines out))] (ui/line! line)))))
-        (when (ui/ask-yn ctx (str "Replace installed preset with " label " (backup kept)?") :n)
-          (fs/copy dst (str dst ".bak-" (timestamp)) {:replace-existing true})
-          (spit (str dst) expected)
-          (when (os? :linux)
-            (ui/line! "Restart to apply: systemctl --user restart llamacpp-daemon")))))))
+(defn- show-diff! [dst expected label]
+  (fs/with-temp-dir [tmp {}]
+    (let [candidate (fs/path tmp "models-preset.ini")]
+      (spit (str candidate) expected)
+      (ui/line! "Installed llama.cpp preset differs from " label ":")
+      (let [{:keys [exit out]} @(proc/process {:cmd ["diff" "-u" (str dst) (str candidate)]
+                                               :out :string :err :inherit})]
+        (when (> exit 1)
+          (throw (ex-info "Could not compare llama.cpp presets." {})))
+        (doseq [line (take 40 (str/split-lines out))] (ui/line! line))))))
+
+(defn- preset-steps
+  "Install the preset of this host or hardware profile, asking before replacing an edited one."
+  [dst host-preset models-dir profile]
+  (let [label #(if host-preset (:host (ctx)) (profile))
+        expected #(-> (str (or host-preset (here "profiles" (str (profile) ".ini"))))
+                      slurp
+                      (str/replace "__MODELS_DIR__" models-dir))
+        differs? #(and (fs/regular-file? dst) (not= (expected) (slurp (str dst))))]
+    [(step "Configure llama.cpp preset"
+       :unless (fs/regular-file? dst)
+       (spit (str dst) (expected)))
+     (step "Show llama.cpp preset differences"
+       :interactive true
+       :when (differs?)
+       (show-diff! dst (expected) (label)))
+     (step "Replace llama.cpp preset"
+       :interactive true
+       :when (differs?)
+       :ask {:id "llama-preset" :default false
+             :question (str "Replace installed preset with " (label) " (backup kept)?")}
+       (fs/copy dst (str dst ".bak-" (timestamp)) {:replace-existing true})
+       (spit (str dst) (expected))
+       (when (os? :linux)
+         (ui/line! "Restart to apply: systemctl --user restart llamacpp-daemon")))]))
 
 (defn- models-present? [manifest-file kind profile models-dir]
   (and (fs/regular-file? manifest-file)
@@ -94,18 +108,21 @@
                          (and (seq local-file) (pull/installed? models-dir local-file)))))
                  (pull/parse-manifest (slurp (str manifest-file)) kind)))))
 
-(defn- pull-models! [ctx profile models-dir]
+(defn- model-download-step [profile models-dir]
   (let [host-manifest (host-file "models.manifest")
         manifest (or host-manifest (here "models.manifest"))
-        args (if host-manifest ["--host" (:host ctx)] ["--profile" profile])
-        label (str/join " " args)]
-    (when-not (models-present? manifest (if host-manifest :host :global) profile models-dir)
-      (if (ui/ask-yn ctx (str "Download models (" label ") now?") :n)
-        (let [hf-home (or (not-empty (os/env ctx "HF_HOME"))
-                          (str (data "huggingface")))]
-          (sh {:env {"HF_HOME" hf-home} :out :inherit}
-              (bin "local-ai-pull") args))
-        (ui/line! "To download models later: local-ai-pull " label)))))
+        args #(if host-manifest ["--host" (:host (ctx))] ["--profile" (profile)])
+        label #(str/join " " (args))]
+    (step "Download local AI models"
+      :interactive true
+      :unless (models-present? manifest (if host-manifest :host :global) (profile) models-dir)
+      :ask {:id "llama-models" :default false
+            :question (str "Download models (" (label) ") now?")
+            :hint (str "To download models later: local-ai-pull " (label))}
+      (let [hf-home (or (not-empty (os/env (ctx) "HF_HOME"))
+                        (str (data "huggingface")))]
+        (sh {:env {"HF_HOME" hf-home} :out :inherit}
+            (bin "local-ai-pull") (args))))))
 
 (defn- enable-unit-step
   "Enable and start a user unit, asking first when there is a question."
@@ -115,5 +132,6 @@
       :when (run-if (ctx))
       :unless (skip-if (ctx))
       :interactive (some? question)
-      (when (or (not question) (ui/ask-yn (ctx) question :n))
-        (sh {:out :inherit} cmd)))))
+      :ask (when question
+             {:id (str/replace unit #"\.service$" "") :default false :question question})
+      (sh {:out :inherit} cmd))))

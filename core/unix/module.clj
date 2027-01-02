@@ -49,18 +49,18 @@
     (step "Create ed25519 SSH key if requested"
       :interactive true
       :unless (seq (fs/glob ssh-dir "id_*.pub"))
-      (if-not (ui/ask-yn (ctx) "No SSH key found in ~/.ssh. Create an ed25519 SSH key?" :y)
-        0
-        (let [passphrase (if-let [console (System/console)]
-                           (do (binding [*out* *err*]
-                                 (print "[?] SSH key passphrase (leave empty for none): ")
-                                 (flush))
-                               (String. (.readPassword console)))
-                           "")]
-          (when-not (and (fs/directory? ssh-dir)
-                         (= "rwx------" (fs/posix->str (fs/posix-file-permissions ssh-dir))))
-            (fs/create-dirs ssh-dir)
-            (sh "chmod" "700" (str ssh-dir)))
-          (if (fs/regular-file? key-file)
-            0
-            (sh "ssh-keygen" "-q" "-t" "ed25519" "-f" (str key-file) "-N" passphrase)))))))
+      :ask {:id "ssh-key" :default true
+            :question "No SSH key found in ~/.ssh. Create an ed25519 SSH key?"}
+      (let [passphrase (if-let [console (System/console)]
+                         (do (binding [*out* *err*]
+                               (print "[?] SSH key passphrase (leave empty for none): ")
+                               (flush))
+                             (String. (.readPassword console)))
+                         "")]
+        (when-not (and (fs/directory? ssh-dir)
+                       (= "rwx------" (fs/posix->str (fs/posix-file-permissions ssh-dir))))
+          (fs/create-dirs ssh-dir)
+          (sh "chmod" "700" (str ssh-dir)))
+        (if (fs/regular-file? key-file)
+          0
+          (sh "ssh-keygen" "-q" "-t" "ed25519" "-f" (str key-file) "-N" passphrase))))))

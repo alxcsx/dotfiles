@@ -2,7 +2,7 @@
   (:require [babashka.process :as proc]
             [clojure.string :as str]))
 
-(declare colors prompt-line)
+(declare colors prompt-line heard)
 
 (defn tty? []
   (zero? (:exit @(proc/process {:cmd ["/bin/sh" "-c" "test -t 1"] :out :inherit}))))
@@ -35,18 +35,38 @@
 (defn result! [ctx color label & details]
   (line! "\t" (paint ctx color label) " " (apply str details)))
 
-(defn ask-yn [ctx prompt default]
+(defn console? []
+  (some? (System/console)))
+
+(defn ask-yn
+  "true or false. An empty line takes the default."
+  [ctx prompt default]
   (let [yes? (= default :y)
-        answer (prompt-line ctx (str "[?] " prompt " " (if yes? "[Y/n]" "[y/N]") " "))]
-    (if answer (contains? #{"y" "yes"} (str/lower-case answer)) yes?)))
+        line (prompt-line ctx (str "[?] " prompt " " (if yes? "[Y/n]" "[y/N]") " "))]
+    (cond
+      (nil? line) yes?
+      (empty? line) (heard ctx yes?)
+      :else (heard ctx (contains? #{"y" "yes"} (str/lower-case line))))))
 
-(defn ask-input [ctx prompt default]
-  (or (prompt-line ctx (str "[?] " prompt " [" default "]: ")) default))
+(defn ask-input
+  "The typed text. An empty line takes the default."
+  [ctx prompt default]
+  (if-let [line (prompt-line ctx (str "[?] " prompt " [" default "]: "))]
+    (heard ctx (if (empty? line) default line))
+    default))
 
-(defn- prompt-line [{:keys [dry-run]} prompt]
-  (when (and (not dry-run) (System/console))
+(defn- prompt-line
+  "The line typed at the console, or nil when there is no console to answer."
+  [{:keys [dry-run]} prompt]
+  (when (and (not dry-run) (console?))
     (binding [*out* *err*] (print prompt) (flush))
-    (not-empty (read-line))))
+    (read-line)))
+
+(defn- heard
+  "Report an answer the console gave to ctx's :on-console-answer, and return it."
+  [{:keys [on-console-answer]} value]
+  (when on-console-answer (on-console-answer value))
+  value)
 
 (def ^:private colors
   {:red "\u001b[0;31m" :green "\u001b[0;32m" :yellow "\u001b[1;33m"

@@ -140,7 +140,7 @@
   `(fn [run-ctx#] (binding [*ctx* run-ctx#] ~@body)))
 
 (defmacro step
-  "(step desc :when expr :unless expr :interactive true :backup path body...)
+  "(step desc :when expr :unless expr :ask map :interactive true :backup path body...)
    The body, including every sh argument, is evaluated only when the step runs (or, for a
    plain (sh ...), is shown by --dry-run). An integer result is its exit status, false fails."
   [desc & forms]
@@ -153,6 +153,7 @@
                       {:fn `(in-ctx ~@body)}))
        ~(contains? opts :when) (assoc :run-if (in-ctx ~(:when opts)))
        ~(contains? opts :unless) (assoc :skip-if (in-ctx ~(:unless opts)))
+       ~(contains? opts :ask) (assoc :ask (in-ctx ~(:ask opts)))
        ~(contains? opts :interactive) (assoc :interactive ~(:interactive opts))
        ~(contains? opts :backup) (assoc :backup ~(:backup opts)))))
 

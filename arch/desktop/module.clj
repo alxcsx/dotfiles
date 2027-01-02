@@ -11,8 +11,7 @@
              [clojure.string :as str]
              [dot.link :as link]
              [dot.os :as os]
-             [dot.systemd :as systemd]
-             [dot.ui :as ui]]})
+             [dot.systemd :as systemd]]})
 
 (declare hypr-links checked! stage-lua! publish-lua! hypr-build! video-mimes)
 
@@ -25,8 +24,9 @@
     [(step "Configure optional OpenSSH server"
        :interactive true
        :unless (ok? "systemctl" "is-enabled" "--quiet" "sshd")
-       (when (ui/ask-yn (ctx) "Configure the OpenSSH server (install openssh, enable and start sshd)?" :n)
-         (run-now! (packages "openssh") (systemd/systemd-enable (ctx) "sshd"))))
+       :ask {:id "sshd" :default false
+             :question "Configure the OpenSSH server (install openssh, enable and start sshd)?"}
+       (run-now! (packages "openssh") (systemd/systemd-enable (ctx) "sshd")))
      (hypr-links base hypr)
      (link-tree "noctalia" (config "noctalia"))
      (link-tree "satty" (config "satty"))

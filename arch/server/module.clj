@@ -9,8 +9,7 @@
              [clojure.string :as str]
              [dot.link :as link]
              [dot.os :as os]
-             [dot.systemd :as systemd]
-             [dot.ui :as ui]]})
+             [dot.systemd :as systemd]]})
 
 (declare configure-tailscale! kernel-steps submodule-step)
 
@@ -75,11 +74,12 @@
   (let [src (here name)
         user-units [(str user-unit ".service") (str user-unit ".timer")]
         ready? #(and (every? (fn [entry] (link/linked? src entry (bin))) scripts)
-                     (every? (fn [entry] (link/linked? src entry (units))) user-units))]
-    (step (str "Install " name " submodule (" label ")")
+                     (every? (fn [entry] (link/linked? src entry (units))) user-units))
+        desc (str "Install " name " submodule (" label ")")]
+    (step desc
       :interactive true
       :unless (ready?)
-      (when (ui/ask-yn (ctx) (str "Install " name " submodule (" label ")?") :n)
-        (run-now! [(apply link/link-files src (bin) scripts)
-                   (apply link/link-files src (units) user-units)
-                   (systemd/systemd-reload (ctx) {:user? true})])))))
+      :ask {:id (str "server-" name) :default false :question (str desc "?")}
+      (run-now! [(apply link/link-files src (bin) scripts)
+                 (apply link/link-files src (units) user-units)
+                 (systemd/systemd-reload (ctx) {:user? true})]))))

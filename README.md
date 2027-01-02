@@ -52,6 +52,38 @@ never overwrites an existing list.
 ./dot init dev/base core/zsh ai/agents
 ```
 
+`select` picks the modules of this host without editing the repo. The list is kept in the
+dot state directory and replaces `hosts/<host>/modules` for `install`, `update`, `status`,
+`doctor` and `--plan` until you reset it.
+
+```sh
+./dot select dev/base core/zsh ai/agents
+./dot select --reset
+```
+
+Some steps ask a question. `options` lists the ones that apply now, with their ids, for the
+given modules or this host's list. Answer them ahead with `--yes ID`, `--no ID` or
+`--set ID=VALUE`. A real `install` or `update` saves these flags, and the answers typed at a
+prompt (an empty line accepts the default), for the host and uses them again. `--dry-run`,
+`--plan` and listing with `options` save nothing, nor does a default taken with no console.
+
+```sh
+./dot options ai/local
+./dot --no sshd --set llama-profile=gpu-8gb install
+```
+
+The optional tracked file `hosts/<host>/answers.edn`, a map such as `{"sshd" false}`, answers
+questions ahead of time. The first of these wins: flag, local saved answer, host file, console
+prompt, default. `options` marks each answer as `local` or `from host file`.
+
+```sh
+./dot options --save-host  # merge this host's local answers into the tracked file
+./dot options --reset      # delete the local answers, so the questions are asked again
+```
+
+Only `--save-host` writes the tracked file, rewriting it without comments. Read the diff
+before you commit it. `--reset` leaves it alone, so its answers still apply.
+
 `status` shows one state per module:
 
 | State | Meaning |

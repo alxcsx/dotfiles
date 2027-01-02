@@ -61,6 +61,35 @@ All keys are optional.
   command exits nonzero and does not record it as newly installed. Dry-run never
   writes state.
 
+## Questions
+
+A step that needs a decision declares it with `:ask`. Modules never prompt by hand, so
+`./dot options` and other frontends can list every question.
+
+```clojure
+(step "Configure the OpenSSH server"
+  :unless (ok? "systemctl" "is-enabled" "--quiet" "sshd")
+  :ask {:id "sshd" :question "Configure the OpenSSH server?" :default false}
+  (sh "sudo" "systemctl" "enable" "--now" "sshd"))
+```
+
+- `:id` is stable and unique: flags and saved answers use it. `:question` is the prompt.
+- A boolean `:default` makes a yes/no question. A no skips the body and the step succeeds;
+  `:hint "..."` is then printed.
+- A string `:default` makes a text question. The body reads the value with `(:answer (ctx))`.
+- Whether the question applies is decided by `:when` and `:unless` alone, so put every
+  check there. The map is evaluated only when needed, with the same rules as conditions.
+- The answer is the command-line flag, else the local saved one, else the one in the tracked
+  `hosts/<host>/answers.edn`, else the console prompt, else the default. A dry run never prompts.
+- A real run saves flags and console answers (an empty line accepts the default) in the state
+  directory. A default taken with no console is not saved. Only `./dot options --save-host`
+  writes the tracked file.
+- Secrets are not questions: read them from the console in the body and never save them.
+
+`(dot.answers/questions env plan)` returns the applying questions of a resolved plan as
+`{:module :id :type :text :default :saved :source}` maps, without running any step. `:saved`
+is the stored answer and `:source` is `:local` or `:host`; both are nil when there is none.
+
 ## Doctor and drift
 
 `./dot doctor` and `./dot drift` build steps and read their data. They never run a
@@ -146,6 +175,6 @@ module forms:
 ```
 
 Each step is a map with `:desc` and exactly one of `:cmd` or `:fn`. Optional
-keys are `:skip-if` (`:unless`), `:run-if` (`:when`), `:interactive`, and `:backup`.
+keys are `:skip-if` (`:unless`), `:run-if` (`:when`), `:ask`, `:interactive`, and `:backup`.
 `(ctx)` returns the run context. It includes `:module`, `:module-dir`, `:repo`,
 `:host`, `:os` (`"linux"` or `"darwin"`), `:distro`, `:arch`, `:dirs`, and `:dry-run`.

@@ -147,7 +147,8 @@
                                   (swap! prompts conj prompt)
                                   false)]
           (let [steps ((:install local-ai-manifest) ctx)
-                selected [(first steps) (find-step steps "Configure llama.cpp preset")
+                selected [(first steps) (find-step steps "Choose llama.cpp hardware profile")
+                          (find-step steps "Configure llama.cpp preset")
                           (find-step steps "Download local AI models")]]
             (is (zero? (:exit (dry-run! ctx selected))))
             (is (empty? @prompts))
@@ -167,7 +168,8 @@
           preset (fs/file config "models-preset.ini")
           original "custom-preset=true\n"
           accept? (atom false)
-          steps [(find-step ((:install local-ai-manifest) ctx) "Configure llama.cpp preset")]]
+          steps (filterv #(#{"Show llama.cpp preset differences" "Replace llama.cpp preset"} (:desc %))
+                         ((:install local-ai-manifest) ctx))]
       (spit preset original)
       (with-redefs [ui/ask-yn (fn [_ prompt _]
                                 (is (str/includes? prompt "with janga"))

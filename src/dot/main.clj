@@ -1,6 +1,7 @@
 (ns dot.main
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
+            [dot.answers :as answers]
             [dot.compat :as compat]
             [dot.doctor :as doctor]
             [dot.drift :as drift]
@@ -12,7 +13,8 @@
             [dot.step :as step]
             [dot.ui :as ui]))
 
-(declare fail parse-args init! modules-for dependencies show-status! install! cli-env)
+(declare fail parse-args parse-arg add-answer init! select! stored-answers! modules-for dependencies show-status!
+         show-options! install! cli-env)
 
 (def ^:private usage
   ["Usage: ./dot --plan | ./dot [FLAGS] <command> [module...]"
@@ -23,6 +25,8 @@
    "  doctor               Report broken links, stopped units and pending manual steps"
    "  drift                List installed packages that no module declares"
    "  init [module...]     Create this host's module list (default: dev/base core/zsh)"
+   "  select module...     Use these modules on this host instead of its list (--reset undoes it)"
+   "  options [module...]  List the questions install would ask (--save-host, --reset)"
    "  help                 Show this help"
    "Flags:"
    "  -h, --help           Show this help"
@@ -30,13 +34,18 @@
    "  --dry-run            Show what would run without writing anything"
    "  --no-halt            Continue after a failure"
    "  --plan               Print the modules in install order"
-   "  --no-deps            Skip hard dependencies"])
+   "  --no-deps            Skip hard dependencies"
+   "  --yes ID             Answer yes to a question, and keep the answer"
+   "  --no ID              Answer no to a question, and keep the answer"
+   "  --set ID=VALUE       Answer a text question, and keep the answer"
+   "  --save-host          With options: merge local answers into hosts/<host>/answers.edn"
+   "  --reset              With options: delete local answers; with select: drop the selection"])
 
 (defn run-cli!
   "Dispatch CLI args using a delayed environment supplier. Returns a process exit code."
   [args environment]
   (try
-    (let [{:keys [action requested plan help] :as opts} (parse-args args)
+    (let [{:keys [action requested plan help reset save-host answer-flags] :as opts} (parse-args args)
           action (or action (when plan "install"))]
       (cond
         help (do (run! println usage) 0)
@@ -45,13 +54,24 @@
         (fail "update does not accept module names; use install instead.")
         (and (#{"doctor" "drift"} action) (seq requested))
         (fail (str action " does not accept module names."))
-        (and (#{"status" "init" "doctor" "drift"} action) plan)
+        (and (#{"status" "init" "doctor" "drift" "select" "options"} action) plan)
         (fail "--plan requires install or update.")
+        (and reset (not (#{"select" "options"} action))) (fail "--reset requires select or options.")
+        (and save-host (not= action "options")) (fail "--save-host requires options.")
+        (and reset save-host) (fail "--save-host and --reset cannot be combined.")
+        (and (= action "options") (or reset save-host) (or (seq requested) (seq answer-flags)))
+        (fail "options --save-host and --reset take no module names or answers.")
+        (and (= action "select") (= (boolean reset) (boolean (seq requested))))
+        (fail "select needs either module names or --reset.")
+        (and (seq answer-flags) (not (#{"install" "update" "options"} action)))
+        (fail "--yes, --no and --set require install, update or options.")
         :else
         (let [env (merge (environment) (assoc opts :action (if (= action "update") "install" action)))]
           (when-not (seq (:host env)) (fail "Cannot determine the host name; set DOT_HOST."))
-          (case action
+          (case (if (and (= action "options") (or reset save-host)) "stored-answers" action)
+            "stored-answers" (do (stored-answers! env) 0)
             "init" (do (init! env) 0)
+            "select" (do (select! env) 0)
             "drift" (drift/run! env)
             "doctor" (doctor/run! env (resolve/plan env (modules-for env)))
             (let [modules (modules-for env)
@@ -60,9 +80,11 @@
                 (do (show-status! env modules rows) 0)
                 (let [{:keys [modules] :as resolved}
                       (resolve/plan env modules #(ui/line! "+ " %1 " (required by " %2 ")"))]
-                  (if plan
-                    (do (run! println modules) 0)
-                    (exec/with-session env #(install! env resolved))))))))))
+                  (answers/check-flags! env resolved)
+                  (cond
+                    (= action "options") (do (show-options! env resolved) 0)
+                    plan (do (run! println modules) 0)
+                    :else (exec/with-session env #(install! env resolved))))))))))
     (catch Exception e
       (ui/line! "[!] " (ex-message e))
       1)))
@@ -74,22 +96,39 @@
 (defn- fail [message] (throw (ex-info message {})))
 
 (defn- parse-args [args]
-  (reduce (fn [opts arg]
-            (case arg
-              ("-v" "--verbose") (assoc opts :verbose true)
-              "--dry-run" (assoc opts :dry-run true)
-              "--no-halt" (assoc opts :halt? false)
-              "--plan" (assoc opts :plan true)
-              "--no-deps" (assoc opts :no-deps true)
-              ("-h" "--help" "help") (assoc opts :help true)
-              ("install" "update" "status" "init" "doctor" "drift") (assoc opts :action arg)
-              (if (str/starts-with? arg "-")
-                (fail (str "Unknown global flag: " arg))
-                (update opts :requested conj arg))))
-          {:requested [] :halt? true :dry-run false :verbose false} args))
+  (loop [[arg & more] args
+         opts {:requested [] :halt? true :dry-run false :verbose false}]
+    (cond
+      (nil? arg) opts
+      (#{"--yes" "--no" "--set"} arg) (recur (rest more) (add-answer opts arg (first more)))
+      :else (recur more (parse-arg opts arg)))))
+
+(defn- parse-arg [opts arg]
+  (case arg
+    ("-v" "--verbose") (assoc opts :verbose true)
+    "--dry-run" (assoc opts :dry-run true)
+    "--no-halt" (assoc opts :halt? false)
+    "--plan" (assoc opts :plan true)
+    "--no-deps" (assoc opts :no-deps true)
+    "--reset" (assoc opts :reset true)
+    "--save-host" (assoc opts :save-host true)
+    ("-h" "--help" "help") (assoc opts :help true)
+    ("install" "update" "status" "init" "doctor" "drift" "select" "options") (assoc opts :action arg)
+    (if (str/starts-with? arg "-")
+      (fail (str "Unknown global flag: " arg))
+      (update opts :requested conj arg))))
+
+(defn- add-answer [opts flag operand]
+  (when (or (str/blank? operand) (str/starts-with? operand "-"))
+    (fail (str flag (if (= flag "--set") " needs ID=VALUE." " needs a question id."))))
+  (if (= flag "--set")
+    (let [[id value] (str/split operand #"=" 2)]
+      (when-not value (fail "--set needs ID=VALUE."))
+      (assoc-in opts [:answer-flags id] value))
+    (assoc-in opts [:answer-flags operand] (= flag "--yes"))))
 
 (defn- modules-for [{:keys [requested action host] :as env}]
-  (if (and (= action "install") (seq requested))
+  (if (and (#{"install" "options"} action) (seq requested))
     requested
     (or (resolve/host-modules env)
         (let [message (str "No module list for " host "; create " (resolve/host-file env))]
@@ -108,6 +147,37 @@
       (fs/create-dirs (fs/parent file))
       (spit file (str (str/join "\n" modules) "\n")))
     (ui/line! (if dry-run "Would create " "Created ") file ": " (str/join " " modules))))
+
+(defn- select! [{:keys [requested reset dry-run] :as env}]
+  (if reset
+    (do (when-not dry-run (resolve/reset-selection! env))
+        (ui/line! (if dry-run "Would remove " "Removed ") (resolve/selection-file env)))
+    (let [modules (distinct requested)]
+      ;; Rejects unknown modules, and ones this OS cannot install.
+      (resolve/plan (assoc env :no-deps true) modules)
+      (when-not dry-run (resolve/select! env modules))
+      (ui/line! (if dry-run "Would select " "Selected ") (str/join " " modules)
+                " in " (resolve/selection-file env)))))
+
+(defn- stored-answers!
+  "options --reset and --save-host."
+  [{:keys [reset dry-run] :as env}]
+  (if reset
+    (let [file (answers/reset-local! env)]
+      (ui/line! (if dry-run "Would remove " "Removed ") file))
+    (let [local (answers/save-host! env)]
+      (if (seq local)
+        (ui/line! (if dry-run "Would save " "Saved ") (str/join " " (sort (keys local))) " to " (answers/host-file env))
+        (ui/line! "No local answers to save.")))))
+
+(defn- show-options! [env resolved]
+  (let [shown (fn [value]
+                (case value true "yes" false "no" nil "-" value))]
+    (doseq [{:keys [module id type text default saved source]} (answers/questions env resolved)]
+      (println (str id " (" module ", " (if (= type :yes-no) "yes/no" "text")
+                    ", default " (shown default) ", answer " (shown saved)
+                    (case source :local " local" :host " from host file" nil "")
+                    "): " text)))))
 
 (defn- dependencies
   "The modules the host list installs, including those pulled in through :needs."
@@ -170,7 +240,8 @@
               (seq modules) (assoc :arch (os/arch)))]
     (when-not dry-run
       (try (state/remember-host! env)
-           (catch java.io.IOException _ (fail (str "Cannot write " (fs/file state-dir "host"))))))
+           (catch java.io.IOException _ (fail (str "Cannot write " (fs/file state-dir "host")))))
+      (answers/save! env))
     (ui/begin! env)
     (when (seq modules) (setup! env))
     (loop [pending (seq modules), failed []]

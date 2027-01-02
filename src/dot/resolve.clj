@@ -5,7 +5,7 @@
             [dot.os :as os]
             [malli.core :as m]))
 
-(declare read-list discover topo-order)
+(declare read-list discover topo-order selection-file)
 
 (defn plan
   "Resolve selected modules and their hard dependencies for the platform. announce! gets dep and consumer."
@@ -17,9 +17,25 @@
 (defn host-file [{:keys [repo host]}]
   (str (fs/file repo "hosts" host "modules")))
 
-(defn host-modules [env]
-  (let [file (host-file env)]
-    (when (fs/regular-file? file) (read-list file file))))
+(defn host-modules
+  "This host's local selection, else its tracked list, or nil when it has neither."
+  [env]
+  (when-let [file (first (filter fs/regular-file? [(selection-file env) (host-file env)]))]
+    (read-list file file)))
+
+(defn select!
+  "Keep a module list in the state directory that replaces the tracked one. Returns its path."
+  [env modules]
+  (let [file (selection-file env)]
+    (fs/create-dirs (fs/parent file))
+    (spit file (str (str/join "\n" modules) "\n"))
+    file))
+
+(defn reset-selection! [env]
+  (fs/delete-if-exists (selection-file env)))
+
+(defn selection-file [{:keys [state-dir host]}]
+  (str (fs/file state-dir "selection" host)))
 
 (defn- fail [message] (throw (ex-info message {})))
 

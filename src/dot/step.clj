@@ -1,12 +1,13 @@
 (ns dot.step
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
+            [dot.answers :as answers]
             [dot.exec :as exec]
             [dot.ui :as ui]
             [malli.core :as m]
             [malli.error :as me]))
 
-(declare interpret!)
+(declare interpret! perform! decline!)
 
 (defn command
   "The step's argv. A :cmd given as a function of ctx is only called here, when it is needed."
@@ -91,6 +92,8 @@
     (fn [step] (let [v (:skip-if step)] (or (nil? v) (fn? v))))]
    [:fn {:error/message ":run-if must be a function"}
     (fn [step] (let [v (:run-if step)] (or (nil? v) (fn? v))))]
+   [:fn {:error/message ":ask must be a function"}
+    (fn [step] (let [v (:ask step)] (or (nil? v) (fn? v))))]
    [:fn {:error/message ":backup needs a target path or :cmd"}
     (fn [step] (or (not (:backup step)) (string? (:backup step)) (some? (:cmd step))))]])
 
@@ -100,7 +103,7 @@
   (when-let [errors (some-> (m/explain step-schema step) me/humanize)]
     (first (filter string? (tree-seq coll? seq errors)))))
 
-(defn- interpret! [mode ctx {:keys [desc skip-if run-if cmd backup] :as step}]
+(defn- interpret! [mode ctx {:keys [desc skip-if run-if] :as step}]
   (when-let [problem (step-problem step)]
     (throw (ex-info (str "Invalid step in module " (:module ctx) ": " desc " (" problem ")") {})))
   (if (= mode :plan)
@@ -116,15 +119,32 @@
         (do (ui/result! ctx :yellow "[NOOP]" "Skipping step \"" desc "\". Condition to run not met.")
             (when (:verbose ctx) (ui/line! "\t\t" (ui/paint ctx :red "[VERBOSE]") " condition: run-if"))
             :noop)
-        (= mode :dry-run)
-        (do (ui/result! ctx :yellow "[DRY-RUN]" "Would execute: " (if cmd (str/join " " (command step ctx)) desc))
-            (when backup (ui/result! ctx :yellow "[DRY-RUN]" "Would backup target."))
-            :dry-run)
-        :else
-        (let [{:keys [exit err]} (execute! ctx (cond-> step cmd (assoc :cmd (command step ctx))))]
-          (if (zero? exit)
-            (do (ui/result! ctx :green "[OK]" (ui/prefix ctx) " Success") :ok)
-            (do (ui/result! ctx :red "[!]" (ui/prefix ctx) " Step failed!")
-                (doseq [line (str/split-lines (or err ""))]
-                  (ui/line! "\t\t" (ui/paint ctx :red line)))
-                :failed)))))))
+        (= mode :dry-run) (perform! :dry-run ctx step)
+        :else (perform! :run ctx step)))))
+
+(defn- perform!
+  "Preview or execute a step whose conditions are met, once its question is answered."
+  [mode ctx {:keys [desc cmd backup] :as step}]
+  (let [asked (answers/question step ctx)
+        dry? (= mode :dry-run)
+        ;; A dry run never prompts: only a flag or a saved answer can decline there.
+        answer (when asked ((if dry? answers/preset answers/answer) ctx asked))]
+    (cond
+      (false? answer) (decline! ctx desc asked)
+      dry? (do (ui/result! ctx :yellow "[DRY-RUN]" "Would execute: " (if cmd (str/join " " (command step ctx)) desc))
+               (when backup (ui/result! ctx :yellow "[DRY-RUN]" "Would backup target."))
+               :dry-run)
+      :else
+      (let [ctx (assoc ctx :answer answer)
+            {:keys [exit err]} (execute! ctx (cond-> step cmd (assoc :cmd (command step ctx))))]
+        (if (zero? exit)
+          (do (ui/result! ctx :green "[OK]" (ui/prefix ctx) " Success") :ok)
+          (do (ui/result! ctx :red "[!]" (ui/prefix ctx) " Step failed!")
+              (doseq [line (str/split-lines (or err ""))]
+                (ui/line! "\t\t" (ui/paint ctx :red line)))
+              :failed))))))
+
+(defn- decline! [ctx desc {:keys [hint]}]
+  (ui/result! ctx :yellow "[NOOP]" "Skipping step \"" desc "\". Answered no.")
+  (when hint (ui/line! hint))
+  :declined)

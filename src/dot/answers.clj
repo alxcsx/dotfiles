@@ -1,0 +1,158 @@
+(ns dot.answers
+  "The answers to the questions steps declare with :ask. In order: a command-line flag, this host's
+   local answer, the tracked hosts/<host>/answers.edn, the console prompt, the default. Flags and
+   console answers are kept locally; only save-host! writes the tracked file."
+  (:require [babashka.fs :as fs]
+            [clojure.edn :as edn]
+            [clojure.string :as str]
+            [dot.ui :as ui]))
+
+(declare preset stored remember! read-answers write-answers! fits? steps-of applies?
+         declared-types flag-problem answers-file)
+
+(defn question
+  "The step's question as {:id :type :text :default :hint}, or nil when it asks nothing."
+  [{:keys [ask desc]} ctx]
+  (when-let [{:keys [id default hint] text :question :as declared} (when ask (ask ctx))]
+    (when-not (and (string? id) (string? text) (or (boolean? default) (string? default)))
+      (throw (ex-info (str "Invalid :ask in step " desc ": " (pr-str declared)) {})))
+    {:id id :type (if (boolean? default) :yes-no :text) :text text :default default :hint hint}))
+
+(defn answer
+  "true or false for a yes/no question, a string for a text one."
+  [{:keys [dry-run] :as ctx} {:keys [id type text default] :as asked}]
+  (let [given (preset ctx asked)
+        ctx (cond-> ctx
+              (not dry-run) (assoc :on-console-answer (fn [value] (remember! ctx {id value}))))]
+    (cond
+      (some? given) given
+      (= type :yes-no) (ui/ask-yn ctx text (if default :y :n))
+      :else (ui/ask-input ctx text default))))
+
+(defn saved
+  "This host's local answers, id to value."
+  [{:keys [state-dir] :as env}]
+  (if state-dir (read-answers (answers-file env)) {}))
+
+(defn host-file
+  "The tracked answers of this host."
+  [{:keys [repo host]}]
+  (str (fs/file repo "hosts" host "answers.edn")))
+
+(defn preset
+  "The answer given ahead by a flag, the local answers or the host file, or nil."
+  [{:keys [answer-flags] :as ctx} {:keys [id] :as asked}]
+  (let [flag (get answer-flags id)]
+    (if (fits? asked flag)
+      flag
+      (:value (stored ctx asked)))))
+
+(defn save!
+  "Keep the command line's answers for this host."
+  [{:keys [answer-flags] :as env}]
+  (when (seq answer-flags)
+    (remember! env answer-flags)))
+
+(defn save-host!
+  "Merge the local answers into the tracked host file. Returns the local answers."
+  [{:keys [dry-run] :as env}]
+  (let [local (saved env)
+        file (host-file env)]
+    (when (and (seq local) (not dry-run))
+      (write-answers! file (merge (read-answers file) local)))
+    local))
+
+(defn reset-local!
+  "Delete the local answers, so their questions are asked again. Returns the file's path."
+  [{:keys [dry-run] :as env}]
+  (let [file (answers-file env)]
+    (when-not dry-run
+      (fs/delete-if-exists file))
+    (str file)))
+
+(defn questions
+  "The questions that apply to a resolved plan, in step order. Builds the steps and checks their
+   conditions, and runs none of them."
+  [env plan]
+  (vec (for [[ctx step] (steps-of env plan)
+             :when (and (:ask step) (applies? ctx step))
+             :let [asked (question step ctx)]
+             :when asked]
+         (let [{:keys [value source]} (stored ctx asked)]
+           (-> (select-keys asked [:id :type :text :default])
+               (assoc :module (:module ctx) :saved value :source source))))))
+
+(defn check-flags!
+  "Reject flags that name no question of the plan's modules, or answer it with the wrong type."
+  [{:keys [answer-flags] :as env} plan]
+  (when (seq answer-flags)
+    (let [types (declared-types env plan)]
+      (doseq [[id value] answer-flags]
+        (when-let [problem (flag-problem types id value)]
+          (throw (ex-info problem {:id id})))))))
+
+(defn- stored
+  "{:value :source} from the local answers (:local) or else the host file (:host), or nil."
+  [{:keys [repo host] :as ctx} {:keys [id] :as asked}]
+  (let [sources [[:local (saved ctx)]
+                 [:host (if (and repo host) (read-answers (host-file ctx)) {})]]]
+    (first (for [[source answers] sources
+                 :let [value (get answers id)]
+                 :when (fits? asked value)]
+             {:value value :source source}))))
+
+(defn- remember!
+  "Merge answers into this host's local ones."
+  [{:keys [state-dir] :as env} answers]
+  (when state-dir
+    (write-answers! (answers-file env) (merge (saved env) answers))))
+
+(defn- read-answers [file]
+  (if (fs/regular-file? file)
+    (edn/read-string (slurp (fs/file file)))
+    {}))
+
+(defn- write-answers!
+  "One answer per line, sorted, so the tracked file diffs cleanly."
+  [file answers]
+  (let [entries (for [[id value] (sort answers)] (str (pr-str id) " " (pr-str value)))]
+    (fs/create-dirs (fs/parent file))
+    (spit (fs/file file) (str "{" (str/join "\n " entries) "}\n"))))
+
+(defn- fits? [{:keys [type]} value]
+  (if (= type :yes-no) (boolean? value) (string? value)))
+
+(defn- steps-of
+  "[ctx step] for every step of the plan's modules."
+  [env {:keys [modules definitions]}]
+  (for [module modules
+        :let [{:keys [module-dir requires install]} (definitions module)
+              ctx (assoc env :module module :module-dir module-dir)]
+        step (concat (requires ctx) (install ctx))]
+    [ctx step]))
+
+(defn- applies? [ctx {:keys [skip-if run-if]}]
+  (and (not (and skip-if (skip-if ctx)))
+       (or (not run-if) (boolean (run-if ctx)))))
+
+(defn- declared-types
+  "id to type for every question the plan's steps declare, whether or not it applies now."
+  [env plan]
+  (into (sorted-map)
+        (keep (fn [[ctx step]]
+                (when-let [{:keys [id type]} (question step ctx)] [id type])))
+        (steps-of env plan)))
+
+(defn- flag-problem [types id value]
+  (let [type (types id)]
+    (cond
+      (not type) (str "Unknown question id: " id
+                      (if (seq types)
+                        (str " (known: " (str/join ", " (keys types)) ")")
+                        " (these modules ask nothing)"))
+      (fits? {:type type} value) nil
+      (= type :yes-no) (str id " is a yes/no question; use --yes " id " or --no " id ".")
+      :else (str id " takes text; use --set " id "=VALUE."))))
+
+(defn- answers-file [{:keys [state-dir host]}]
+  (fs/file state-dir "answers" (str host ".edn")))
