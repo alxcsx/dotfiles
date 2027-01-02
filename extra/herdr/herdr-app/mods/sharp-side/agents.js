@@ -1,3 +1,4 @@
+// Modified from Herdr's sheet-side/agents.js (Apache-2.0): see ../NOTICE.
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";

@@ -1,0 +1,15 @@
+These files are modified copies of mods shipped with the Herdr app
+(https://github.com/herdrdev/herdr-app), licensed under the Apache License 2.0
+(LICENSE-APACHE). They were changed here: square corners, full-width rows and
+layout changes.
+
+| File | From (defaults/mods/) |
+|---|---|
+| sharp-pane/main.js | sheet-pane/main.js |
+| sharp-side/agents.js | sheet-side/agents.js |
+| sharp-side/main.js | sheet-side/main.js |
+| sharp-side/menus.js | sheet-side/menus.js |
+| sharp-side/spaces.js | sheet-side/spaces.js |
+| sharp-side/sidebar.js | sheet-tabs/sidebar.js |
+| sharp-side/tabs.js | sheet-tabs/main.js |
+| sharp-side/preview.svg | sheet-tabs/preview.svg (unchanged) |

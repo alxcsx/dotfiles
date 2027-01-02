@@ -1,3 +1,4 @@
+// Modified from Herdr's sheet-tabs/main.js (Apache-2.0): see ../NOTICE.
 // Tab row of the agents layout. Always on screen, so it also announces
 // permission requests even when the board is closed.
 

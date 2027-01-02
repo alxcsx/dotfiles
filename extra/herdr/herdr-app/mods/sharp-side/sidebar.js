@@ -1,3 +1,4 @@
+// Modified from Herdr's sheet-tabs/sidebar.js (Apache-2.0): see ../NOTICE.
 import { layout, layoutOptions, run, setShared, shared, window } from "herdr";
 
 export const SIDEBAR = { id: "sidebar" };

@@ -1,3 +1,4 @@
+// Modified from Herdr's sheet-side/menus.js (Apache-2.0): see ../NOTICE.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
