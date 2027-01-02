@@ -32,9 +32,9 @@
                    (toggle-row [:module "c"])
                    (state/update-state {:type :options
                                         :modules ["b" "a" "c"]
-                                        :options [{:id "saved-no" :default true :saved false}
-                                                  {:id "default-yes" :default true :saved nil}
-                                                  {:id "chosen" :default false :saved nil}]})
+                                        :options [{:id "saved-no" :module "a" :default true :saved false}
+                                                  {:id "default-yes" :module "a" :default true :saved nil}
+                                                  {:id "chosen" :module "a" :default false :saved nil}]})
                    (toggle-row [:option "chosen"])
                    (toggle-row [:dry-run nil])
                    (toggle-row [:install nil]))]
@@ -191,15 +191,20 @@
         (is (re-find #"▸ dev +1/2 ticked" (view/view folded)))
         (is (= (state/ticked-modules screen) (state/ticked-modules folded)))
         (is (= (state/rows screen) (state/rows (press folded :enter))))))
-    (testing "left goes to the group and folds it, right unfolds and goes in"
+    (testing "f folds and unfolds; on a module it folds its group"
+      (let [folded (press (press screen :down) "f")]
+        (is (= [0 #{"dev"}] [(:cursor folded) (:folded folded)]))
+        (is (= #{} (:folded (press folded "f"))))))
+    (testing "right goes to the other panel and left comes back; up and down stay in it"
       (let [child (press screen :down)
-            parent (press child :left)
-            folded (press parent :left)]
-        (is (= [0 #{}] [(:cursor parent) (:folded parent)]))
-        (is (= #{"dev"} (:folded folded)))
-        (is (= #{} (:folded (press folded :right))))
-        (is (= 1 (:cursor (press (press folded :right) :right))))
-        (is (= :modules (:tab folded)) "left and right no longer change tabs")))
+            panel (press child :right)
+            n (count (state/rows child))]
+        (is (= [:dry-run nil] (nth (state/rows panel) (:cursor panel))))
+        (is (= [:doctor nil] (nth (state/rows panel) (:cursor (press panel :up)))))
+        (is (= (:cursor child) (:cursor (press panel :left))))
+        (is (= (:cursor panel) (:cursor (press panel :right))))
+        (is (= 0 (:cursor (nth (iterate #(press % :down) screen) (- n 3)))))
+        (is (= :modules (:tab panel)) "left and right do not change tabs")))
     (testing "the mouse folds on the name and ticks on the box"
       (is (= #{"dev"} (:folded (click screen "▾ dev"))))
       (let [ticked (click screen "[-]")]
@@ -258,6 +263,18 @@
         host-wide (state/update-state (press (opened) "2") report)]
     (is (= {:kind :doctor :modules ["b" "a"]} (:effect (press checked "r"))))
     (is (= {:kind :doctor} (:effect (press host-wide "r"))))))
+
+(deftest the-panel-shows-the-options-of-the-selected-module-only
+  (let [screen (state/update-state (opened) {:type :options
+                                             :modules ["b" "a"]
+                                             :options [{:id "sshd" :type :yes-no :module "a" :text "Serve?" :default false}
+                                                       {:id "key" :type :yes-no :module "b" :text "Key?" :default true}]})
+        options #(filter (comp #{:option} first) (state/rows %))]
+    (is (= [[:option "sshd"]] (options screen)))
+    (is (= [[:option "key"]] (options (press screen :down))))
+    (is (= [[:option "key"]] (options (press (press screen :down) :right))) "the other panel keeps it")
+    (is (= {"key" true "sshd" false} (:answers (:effect (toggle-row screen [:install nil]))))
+        "hidden options are still sent")))
 
 (defn- with-prompts []
   (state/update-state (opened) {:type :options

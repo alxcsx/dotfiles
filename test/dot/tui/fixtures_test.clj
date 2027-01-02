@@ -7,7 +7,7 @@
             [dot.tui.state :as state]
             [dot.tui.view :as view]))
 
-(declare opened grouped type-keys logged plain widest press toggle-row click env put!)
+(declare opened grouped type-keys logged plain widest press on-row toggle-row click env put!)
 
 (def model
   {:modules [{:name "a" :state "installed"} {:name "b" :state "missing"} {:name "c" :state "not installed"}]
@@ -40,8 +40,17 @@
 (defn press [screen key]
   (state/update-state screen {:type :key-press :key key}))
 
+(defn on-row
+  "screen with the cursor on the row; for an option, with its module selected first."
+  [screen [kind id :as row]]
+  (let [module (when (= kind :option) (:module (first (filter #(= id (:id %)) (:options screen)))))
+        screen (cond-> screen
+                 module (assoc :cursor (.indexOf (state/rows screen) [:module module]))
+                 module (as-> s (assoc s :anchor (:cursor s))))]
+    (assoc screen :cursor (.indexOf (state/rows screen) row))))
+
 (defn toggle-row [screen row]
-  (press (assoc screen :cursor (.indexOf (state/rows screen) row)) :enter))
+  (press (on-row screen row) :enter))
 
 (defn click
   "Click on the text, found on the screen drawn without colors."

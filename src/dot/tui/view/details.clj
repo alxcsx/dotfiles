@@ -30,8 +30,9 @@
 (defn plan
   "The parts of the panel's content, above the actions: :header lines, then :shown README lines of
    :total from :top, in :window rows, then :option-rows rows of options."
-  [{:keys [options readmes readme-scroll] :as screen}]
-  (let [[_ right] (widths screen)
+  [{:keys [readmes readme-scroll] :as screen}]
+  (let [options (tree/shown-options screen)
+        [_ right] (widths screen)
         room (- right 4)
         subject (tree/subject screen)
         above (max 0 (- (boxes/body-height screen) 2 4))
@@ -71,7 +72,7 @@
   [{:keys [modules options prompts ticked listed cursor] :as screen} room subject]
   (let [current (first (filter #(= subject (:name %)) modules))
         group (first (filter #(and (= :group (:kind %)) (= subject (:id %))) (tree/nodes screen)))
-        option (get (vec options) (- cursor (count (tree/nodes screen))))
+        option (get (tree/shown-options screen) (- cursor (count (tree/nodes screen))))
         asked (count (filter #(= subject (:module %)) (concat options prompts)))
         lines (cond
                 current (let [[dot style] (mark (:state current))]

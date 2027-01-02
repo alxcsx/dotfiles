@@ -28,6 +28,7 @@
    :answers {}
    :dry-run? false
    :cursor 0
+   :anchor 0
    :folded #{}
    :readmes {}
    :readme-scroll 0
@@ -98,9 +99,9 @@
 
 (defn rows
   "The selectable rows of the Modules tab, as [kind id]: the visible tree, options and buttons."
-  [{:keys [options] :as screen}]
+  [screen]
   (-> (mapv (juxt :kind :id) (tree/nodes screen))
-      (into (map (fn [{:keys [id]}] [:option id])) options)
+      (into (map (fn [{:keys [id]}] [:option id])) (tree/shown-options screen))
       (conj [:dry-run nil] [:install nil] [:doctor nil])))
 
 (defn ticked-modules
@@ -127,15 +128,18 @@
     screen))
 
 (defn- finished [screen {:keys [type modules options lines error]}]
-  (let [screen (assoc screen :busy nil)]
+  (let [here (get (rows screen) (:cursor screen))
+        screen (assoc screen :busy nil)]
     (if (= type :options)
       (let [text? #(= :text (:type %))
             screen (cond-> (assoc screen
                                   :options (vec (remove #(and (text? %) (nil? (:saved %))) options))
                                   :prompts (filterv #(and (text? %) (nil? (:saved %))) options)
                                   :options-for modules)
-                     error (assoc :message error))]
-        (update screen :cursor min (dec (count (rows screen)))))
+                     error (assoc :message error))
+            ;; The cursor stays on its row when the options above it change.
+            found (.indexOf (rows screen) here)]
+        (assoc screen :cursor (if (neg? found) (min (:cursor screen) (dec (count (rows screen)))) found)))
       (assoc screen type lines :scroll 0))))
 
 (defn- follow
@@ -224,21 +228,24 @@
       :else screen)))
 
 (defn- tree-key
-  "Keys of the tree: enter folds or ticks, space ticks, left and right move in and out of groups."
-  [{:keys [cursor] :as screen} key]
+  "Keys of the Modules tab: left and right change panel, f folds a group, enter folds or ticks and
+   space ticks."
+  [{:keys [cursor anchor] :as screen} key]
   (let [{:keys [kind id group folded?]} (tree/node-at screen)
-        group? (= kind :group)]
+        group? (= kind :group)
+        size (count (tree/nodes screen))
+        right? (>= cursor size)]
     (cond
       (= key :enter) (if group? (fold screen id (not folded?)) (activate screen))
       (#{:space " "} key) (activate screen)
-      (#{:left "h"} key) (cond
-                           (and group? (not folded?)) (fold screen id true)
-                           group (go-to screen (.indexOf (rows screen) [:group group]))
-                           :else screen)
-      (#{:right "l"} key) (cond
-                            (and group? folded?) (fold screen id false)
-                            group? (go-to screen (inc cursor))
-                            :else screen)
+      (#{:left "h"} key) (if right? (go-to screen anchor) screen)
+      (#{:right "l"} key) (if right? screen (go-to screen size))
+      (= key "f") (cond
+                    group? (fold screen id (not folded?))
+                    group (-> screen
+                              (go-to (.indexOf (rows screen) [:group group]))
+                              (fold group true))
+                    :else screen)
       (#{:page-up :page-down} key) (scroll-readme screen (* (if (= key :page-up) -1 1)
                                                             (max 1 (dec (:window (details/plan screen))))))
       :else screen)))
@@ -314,10 +321,12 @@
     (assoc screen :scroll n :follow? (= n end))))
 
 (defn- go-to
-  "Move the cursor, which starts the next README from its top."
+  "Move the cursor, which starts the next README from its top. A row of the tree is remembered for
+   the right panel."
   [screen cursor]
   (cond-> (assoc screen :cursor cursor)
-    (not= cursor (:cursor screen)) (assoc :readme-scroll 0)))
+    (not= cursor (:cursor screen)) (assoc :readme-scroll 0)
+    (< cursor (count (tree/nodes screen))) (assoc :anchor cursor)))
 
 (defn- fold
   "Fold or unfold a group, the cursor staying on it."
@@ -331,11 +340,13 @@
       (assoc screen :readme-scroll (max 0 (min (- total window) (+ top step)))))))
 
 (defn- scroll
-  "Move the cursor on Modules or the text on a report tab."
-  [{:keys [tab popup run] :as screen} step]
+  "Move the cursor within its panel on Modules, or the text on a report tab."
+  [{:keys [tab popup run cursor] :as screen} step]
   (cond
     (or popup (and (= tab :modules) run)) screen
-    (= tab :modules) (go-to screen (mod (+ (:cursor screen) step) (count (rows screen))))
+    (= tab :modules) (let [size (count (tree/nodes screen))
+                           [from length] (if (< cursor size) [0 size] [size (- (count (rows screen)) size)])]
+                       (go-to screen (+ from (mod (+ (- cursor from) step) length))))
     (#{:doctor :drift :log} tab) (to-line screen (+ (report/top screen) step))
     :else screen))
 

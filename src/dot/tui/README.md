@@ -48,7 +48,7 @@ palette, or 24-bit colour when `COLORTERM` is `truecolor` or `24bit`. Set
 | Where | Controls |
 |---|---|
 | Any tab | `Tab` and `Shift-Tab` cycle tabs; `1`–`5` jump to a tab. `↑`/`↓` or `k`/`j` move or scroll on Modules and report tabs. `q` or `Esc` quits when idle. |
-| Modules | `Space` ticks a module or group. `Enter` folds or unfolds a group or activates the focused row. `←`/`→` or `h`/`l` fold and unfold groups or move between parent and child. `PgUp`/`PgDn` scroll the README. |
+| Modules | `Space` ticks a module or group. `f` or `Enter` folds or unfolds a group; `Enter` also activates the focused row. `←`/`→` or `h`/`l` move between the module list and the panel with the selected module's options and buttons; `↑`/`↓` stay in the panel. `PgUp`/`PgDn` scroll the README. |
 | Doctor and Drift | `r` reruns the report. `g`/`Home` and `G`/`End` jump to the top and bottom. |
 | Log | `/` starts a search, `Enter` submits it, `n`/`N` jump to the next or previous match, and `Esc` clears it. `g`/`Home` and `G`/`End` jump to the top and bottom. |
 

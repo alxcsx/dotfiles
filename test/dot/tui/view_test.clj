@@ -4,7 +4,7 @@
             [clojure.test :refer [deftest is testing]]
             [dot.tui.ansi :as ansi]
             [dot.tui.boxes :as boxes]
-            [dot.tui.fixtures-test :refer [click grouped logged model opened plain press toggle-row widest]]
+            [dot.tui.fixtures-test :refer [click grouped logged model on-row opened plain press toggle-row widest]]
             [dot.tui.state :as state]
             [dot.tui.theme :as theme]
             [dot.tui.view :as view]
@@ -26,7 +26,7 @@
 
 (deftest a-short-screen-keeps-the-cursor-in-view-and-lines-in-width
   (let [screen (assoc (opened) :height 7 :width 20)
-        bottom (press screen :up)
+        bottom (press (press screen :right) :up)
         text (view/view bottom)]
     (is (str/includes? text "> [ Doctor ]"))
     (is (not (str/includes? text "[x] a")))
@@ -86,7 +86,7 @@
   (let [question "No SSH key found here, should one be generated for this host now?"
         screen (state/update-state (opened) {:type :options :modules ["b" "a"]
                                              :options [{:id "ssh-key" :module "a" :text question :default false}]})
-        text (view/view (assoc screen :cursor (.indexOf (state/rows screen) [:option "ssh-key"])))]
+        text (view/view (on-row screen [:option "ssh-key"]))]
     (is (str/includes? text "for this host now?"))
     (is (not (str/includes? (view/view screen) "for this host now?")))))
 

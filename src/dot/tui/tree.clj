@@ -2,7 +2,7 @@
   "The modules as a tree grouped by their first path segment. Pure."
   (:require [clojure.string :as str]))
 
-(declare group-of)
+(declare focused group-of)
 
 (defn nodes
   "The visible rows in order: {:kind :group :id g :members names :folded? b}, each followed by its
@@ -26,12 +26,16 @@
   (get (nodes screen) cursor))
 
 (defn subject
-  "The module or group the cursor is about: the row's own, or the option's module."
-  [{:keys [cursor options] :as screen}]
-  (let [visible (nodes screen)]
-    (if (< cursor (count visible))
-      (:id (visible cursor))
-      (:module (get (vec options) (- cursor (count visible)))))))
+  "The module or group the right panel is about."
+  [screen]
+  (:id (focused screen)))
+
+(defn shown-options
+  "The options of the module, or of the group's modules, that the right panel is about."
+  [{:keys [options] :as screen}]
+  (let [{:keys [kind id members]} (focused screen)
+        wanted (if (= kind :group) (set members) #{id})]
+    (filterv #(contains? wanted (:module %)) options)))
 
 (defn toggle-members
   "ticked with the whole group ticked, or unticked when it already was."
@@ -39,6 +43,12 @@
   (if (every? ticked members)
     (reduce disj ticked members)
     (into ticked members)))
+
+(defn- focused
+  "The row under the cursor, or below the tree the row it last was on (:anchor)."
+  [{:keys [cursor anchor] :as screen}]
+  (let [visible (nodes screen)]
+    (get visible (if (< cursor (count visible)) cursor anchor))))
 
 (defn- group-of [name]
   (when-let [at (str/index-of name "/")]

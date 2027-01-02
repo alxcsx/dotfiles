@@ -102,7 +102,7 @@
                                   :modules (cond
                                              (state/running? screen) []
                                              run [["enter" "close"]]
-                                             :else [["↑↓" "move"] ["←→" "fold"] ["space" "tick"] ["enter" "open"]
+                                             :else [["↑↓" "move"] ["←→" "panel"] ["f" "fold"] ["space" "tick"]
                                                     ["pgup/dn" "readme"]])
                                   (:doctor :drift) [["↑↓" "scroll"] ["r" "run again"]]
                                   :log (concat [["↑↓" "scroll"] ["g/G" "top/end"] ["/" "search"]]

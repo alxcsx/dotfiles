@@ -16,8 +16,9 @@
 
 (defn- side-by-side
   "Each panel scrolls to keep the cursor in view; dry run and the buttons stay at the bottom."
-  [{:keys [modules options cursor ticked] :as screen}]
-  (let [height (boxes/body-height screen)
+  [{:keys [modules cursor ticked] :as screen}]
+  (let [options (tree/shown-options screen)
+        height (boxes/body-height screen)
         inner (- height 2)
         [left-width right-width] (details/widths screen)
         room (- right-width 4)
@@ -50,8 +51,9 @@
 
 (defn- stacked
   "Everything in one scrolling column."
-  [{:keys [options cursor width] :as screen}]
-  (let [height (boxes/body-height screen)
+  [{:keys [cursor width] :as screen}]
+  (let [options (tree/shown-options screen)
+        height (boxes/body-height screen)
         room (if (boxes/boxed? height) (- width 4) width)
         tree (tree-rows screen room)
         node-count (count tree)
@@ -109,7 +111,7 @@
                    (boxes/seg (str dot " " (:state found)) style))])))
 
 (defn- option-lines [screen width first-row]
-  (when (seq (:options screen))
+  (when-let [options (seq (tree/shown-options screen))]
     (into [[(boxes/seg "Options" :title)]]
           (map-indexed (fn [n {:keys [id module text type] :as option}]
                          (selectable screen width (+ first-row n)
@@ -118,7 +120,7 @@
                                         (tick-box (state/checked? screen option)))
                                       (boxes/seg (str " " id ": " text))
                                       (boxes/seg (str " (" module ")") :dim)])))
-          (:options screen))))
+          options)))
 
 (defn- action-rows
   "Dry run, Install and Doctor."
