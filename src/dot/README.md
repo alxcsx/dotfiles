@@ -91,7 +91,7 @@ dotted namespace (`core.unix`), and include one `install` form. For example:
    :packages ["cask:kitty" "linux:kitty"]})
 
 (install
-  (link "kitty.conf" "theme.conf" "kitty.app.png" "kitty.app.icns" :into (config "kitty")))
+  (link "kitty.conf" "theme.conf" :into (config "kitty")))
 ```
 
 Keep recipes under the module root, including vendored modules or submodules.
