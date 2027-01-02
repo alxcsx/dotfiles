@@ -83,7 +83,8 @@ with `:on-step`. Only counted module steps advance the progress bar.
 elevation, and `:stopped?` prevents new steps and commands after cancellation.
 
 Use `(step ... :interactive true ...)` or `sh-interactive` for interactive
-steps, and declare install questions with `:ask`. Output capture wraps
+steps, and declare install questions with `:ask`. A question whose step's `:unless` already
+holds is listed greyed out as done. Output capture wraps
 `babashka.process/process`, which `sh` uses. When `script` is available,
 non-sudo interactive child commands can be recorded while using a terminal.
 

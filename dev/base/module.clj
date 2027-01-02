@@ -45,7 +45,7 @@
 
 (defn- git-identity-step [desc key id prompt]
   (step desc
-    :when (str/blank? (out "git" "config" "--global" key))
+    :unless (not (str/blank? (out "git" "config" "--global" key)))
     :ask {:id id :question (str "Enter your " prompt " for Git") :default ""}
     (let [value (:answer (ctx))]
       (if (and (str/blank? value) (not (ui/console?)))

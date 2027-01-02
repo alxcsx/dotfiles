@@ -113,13 +113,14 @@
 (defn- option-lines [screen width first-row]
   (when-let [options (seq (tree/shown-options screen))]
     (into [[(boxes/seg "Options" :title)]]
-          (map-indexed (fn [n {:keys [id module text type] :as option}]
+          (map-indexed (fn [n {:keys [id module text type done] :as option}]
                          (selectable screen width (+ first-row n)
-                                     [(if (= :text type)
-                                        (boxes/seg (str "= " (state/checked? screen option)) :ok)
-                                        (tick-box (state/checked? screen option)))
-                                      (boxes/seg (str " " id ": " text))
-                                      (boxes/seg (str " (" module ")") :dim)])))
+                                     [(cond
+                                        done (boxes/seg "[✓]" :dim)
+                                        (= :text type) (boxes/seg (str "= " (state/checked? screen option)) :ok)
+                                        :else (tick-box (state/checked? screen option)))
+                                      (boxes/seg (str " " id ": " text) (when done :dim))
+                                      (boxes/seg (str " (" module ")" (when done " done")) :dim)])))
           options)))
 
 (defn- action-rows

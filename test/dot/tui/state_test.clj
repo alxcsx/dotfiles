@@ -270,6 +270,17 @@
     (is (= {"key" true "sshd" false} (:answers (:effect (toggle-row screen [:install nil]))))
         "hidden options are still sent")))
 
+(deftest a-done-option-is-shown-but-neither-set-nor-sent
+  (let [screen (state/update-state (opened) {:type :options
+                                             :modules ["b" "a"]
+                                             :options [{:id "ssh-key" :type :yes-no :module "a" :text "Key?" :default true :done true}
+                                                       {:id "git-name" :type :text :module "a" :text "Name" :default "" :done true}]})
+        tried (toggle-row screen [:option "ssh-key"])]
+    (is (str/includes? (view/view screen) "[✓] ssh-key: Key? (a) done"))
+    (is (= "Already done; nothing to set." (:message tried)))
+    (is (= [] (:prompts screen)))
+    (is (= {} (:answers (:effect (toggle-row screen [:install nil])))))))
+
 (defn- with-prompts []
   (state/update-state (opened) {:type :options
                                 :modules ["b" "a"]

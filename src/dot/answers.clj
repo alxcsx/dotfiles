@@ -10,7 +10,7 @@
             [dot.ui :as ui]))
 
 (declare preset stored remember! read-answers write-answers! fits? steps-of applies?
-         declared-types flag-problem answers-file)
+         declared-types flag-problem answers-file satisfied?)
 
 (def never-saved
   "Ids whose answers are personal: asked each time they are needed."
@@ -80,15 +80,20 @@
 
 (defn questions
   "The questions that apply to a resolved plan, in step order. Builds the steps and checks their
-   conditions, and runs none of them."
-  [env plan]
-  (vec (for [[ctx step] (steps-of env plan)
-             :when (and (:ask step) (applies? ctx step))
-             :let [asked (question step ctx)]
-             :when asked]
-         (let [{:keys [value source]} (stored ctx asked)]
-           (-> (select-keys asked [:id :type :text :default])
-               (assoc :module (:module ctx) :saved value :source source))))))
+   conditions, and runs none of them. With :done? true, also those of the steps whose :unless
+   already holds, marked :done."
+  ([env plan] (questions env plan {}))
+  ([env plan {:keys [done?]}]
+   (vec (for [[ctx step] (steps-of env plan)
+              :when (:ask step)
+              :let [done (boolean (and done? (satisfied? ctx step)))]
+              :when (or done (applies? ctx step))
+              :let [asked (question step ctx)]
+              :when asked]
+          (let [{:keys [value source]} (stored ctx asked)]
+            (cond-> (-> (select-keys asked [:id :type :text :default])
+                        (assoc :module (:module ctx) :saved value :source source))
+              done (assoc :done true)))))))
 
 (defn check-flags!
   "Reject flags that name no question of the plan's modules, or answer it with the wrong type."
@@ -145,6 +150,11 @@
 (defn- applies? [ctx {:keys [skip-if run-if]}]
   (and (not (and skip-if (skip-if ctx)))
        (or (not run-if) (boolean (run-if ctx)))))
+
+(defn- satisfied?
+  "Whether the step is skipped because what it does is already there."
+  [ctx {:keys [skip-if run-if]}]
+  (boolean (and skip-if (or (not run-if) (run-if ctx)) (skip-if ctx))))
 
 (defn- declared-types
   "id to question for every question the plan's steps declare, whether or not it applies now."

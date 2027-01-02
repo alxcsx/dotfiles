@@ -249,7 +249,7 @@ A step that needs a decision declares it with `:ask`. Modules never prompt by ha
 - The Git identity answers (`git-name`, `git-email`) are never saved or read from
   answer files. See `never-saved` in [`answers.clj`](answers.clj).
 
-`(dot.answers/questions env plan)` returns the applying questions of a resolved plan as
+`(dot.answers/questions env plan)` returns the applying questions (with `{:done? true}`, also the already satisfied ones, marked `:done`) of a resolved plan as
 `{:module :id :type :text :default :saved :source}` maps, without running any step. `:saved`
 is the stored answer and `:source` is `:local` or `:host`; both are nil when there is none.
 

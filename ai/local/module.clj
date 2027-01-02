@@ -96,7 +96,8 @@
        (show-diff! dst (expected) (label)))
      (step "Replace llama.cpp preset"
        :interactive true
-       :when (differs?)
+       :when (and (not @rejected) (fs/regular-file? dst))
+       :unless (not (differs?))
        :ask {:id "llama-preset" :default false
              :question (str "Replace installed preset with " (label) " (backup kept)?")}
        (fs/copy dst (str dst ".bak-" (timestamp)) {:replace-existing true})

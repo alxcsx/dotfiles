@@ -132,10 +132,10 @@
   (let [here (get (rows screen) (:cursor screen))
         screen (assoc screen :busy nil)]
     (if (= type :options)
-      (let [text? #(= :text (:type %))
+      (let [unasked? #(and (= :text (:type %)) (nil? (:saved %)) (not (:done %)))
             screen (cond-> (assoc screen
-                                  :options (vec (remove #(and (text? %) (nil? (:saved %))) options))
-                                  :prompts (filterv #(and (text? %) (nil? (:saved %))) options)
+                                  :options (vec (remove unasked? options))
+                                  :prompts (filterv unasked? options)
                                   :options-for modules)
                      error (assoc :message error))
             ;; The cursor stays on its row when the options above it change.
@@ -178,7 +178,8 @@
                   ;; An untouched saved text is left to the install, which reads it itself.
                   :answers (into (sorted-map)
                                  (concat (for [{:keys [id type] :as option} (:options screen)
-                                               :when (or (not= :text type) (contains? (:answers screen) id))]
+                                               :when (and (not (:done option))
+                                                          (or (not= :text type) (contains? (:answers screen) id)))]
                                            [id (checked? screen option)])
                                          typed))
                   :dry-run? (:dry-run? screen)}))
@@ -385,9 +386,10 @@
         :module (refresh (update screen :ticked toggle id))
         :group (refresh (update screen :ticked tree/toggle-members (:members (tree/node-at screen))))
         :option (let [option (first (filter #(= id (:id %)) options))]
-                  (if (= :text (:type option))
-                    (assoc screen :popup (popup/edit option (checked? screen option)))
-                    (assoc-in screen [:answers id] (not (checked? screen option)))))
+                  (cond
+                    (:done option) (assoc screen :message "Already done; nothing to set.")
+                    (= :text (:type option)) (assoc screen :popup (popup/edit option (checked? screen option)))
+                    :else (assoc-in screen [:answers id] (not (checked? screen option)))))
         :dry-run (update screen :dry-run? not)
         :install (install screen)))))
 

@@ -61,7 +61,7 @@
                 :modules modules
                 :options (binding [*out* (java.io.StringWriter.)
                                    *err* (java.io.StringWriter.)]
-                           (answers/questions env (resolve/plan env modules)))}
+                           (answers/questions env (resolve/plan env modules) {:done? true}))}
                (catch Exception e
                  {:type :options :modules modules :options [] :error (ex-message e)}))
     ;; What ./dotsh doctor reports for this host.
