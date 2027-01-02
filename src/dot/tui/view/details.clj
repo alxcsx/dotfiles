@@ -72,7 +72,8 @@
   [{:keys [modules options prompts ticked listed cursor] :as screen} room subject]
   (let [current (first (filter #(= subject (:name %)) modules))
         group (first (filter #(and (= :group (:kind %)) (= subject (:id %))) (tree/nodes screen)))
-        option (get (tree/shown-options screen) (- cursor (count (tree/nodes screen))))
+        option (when-not (:reading? screen)
+                 (get (tree/shown-options screen) (- cursor (count (tree/nodes screen)))))
         asked (count (filter #(= subject (:module %)) (concat options prompts)))
         lines (cond
                 current (let [[dot style] (mark (:state current))]

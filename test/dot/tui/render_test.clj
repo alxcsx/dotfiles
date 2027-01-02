@@ -37,8 +37,16 @@
             (is (not (details/over? screen 3 5)))
             (let [wheeled (state/update-state screen {:type :wheel :step 1 :details? true})]
               (is (= [3 0] [(:readme-scroll wheeled) (:cursor wheeled)]))))
+          (testing "down reads to the end before it reaches the rows below"
+            (let [panel (press screen :right)
+                  read (first (drop-while :reading? (iterate #(press % :down) panel)))]
+              (is (:reading? panel))
+              (is (= (:cursor panel) (:cursor read)))
+              (is (pos? (:readme-scroll read)))
+              (is (= panel (press panel " ")) "nothing is selected while reading")
+              (is (:reading? (press read :up)))))
           (testing "the controls stay"
-            (doseq [control ["sshd" "Dry run" "[ Install ]" "[ Doctor ]"]]
+            (doseq [control ["sshd" "Dry run" "[ Install ]"]]
               (is (str/includes? (view/view screen) control)))))))))
 
 (deftest markdown-headings-and-paragraphs

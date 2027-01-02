@@ -5,7 +5,7 @@
             [dot.tui.ansi :as ansi]
             [dot.tui.boxes :as boxes]))
 
-(declare doctor-title empty-text doctor-lines drift-lines group-of row-style log-line engine-style box-title)
+(declare empty-text doctor-lines drift-lines group-of row-style log-line engine-style box-title)
 
 (defn content
   "Every line of the Doctor or Drift tab that can scroll."
@@ -14,7 +14,7 @@
         boxed? (boxes/boxed? (boxes/body-height screen))]
     (cond
       (empty? lines) [[(boxes/seg (empty-text screen) :dim)]]
-      (= tab :doctor) (into [[(boxes/seg (doctor-title screen) :bold)]]
+      (= tab :doctor) (into [[(boxes/seg "Doctor · host" :bold)]]
                             (doctor-lines screen lines boxed? width))
       :else (drift-lines (if boxed? (- width 4) width) lines))))
 
@@ -77,20 +77,13 @@
                   :active? true}
                  shown))))
 
-(defn- box-title [{:keys [tab drift] :as screen}]
+(defn- box-title [{:keys [tab drift]}]
   (case tab
-    :doctor (doctor-title screen)
+    :doctor "Doctor · host"
     :log "Log"
     :drift (if-let [n (some->> drift (remove #(str/starts-with? % "[")) seq count)]
              (str "Drift · " n " undeclared")
              "Drift")))
-
-(defn- doctor-title
-  "Doctor with what the last run covered."
-  [{:keys [doctor-scope]}]
-  (str "Doctor · " (if-let [n (some-> doctor-scope count)]
-                     (str n (if (= n 1) " module" " modules"))
-                     "host")))
 
 (def ^:private drift-intro
   [["Packages installed by hand that no module declares, so a fresh install would not have them." :bold]

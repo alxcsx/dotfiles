@@ -25,7 +25,7 @@
                (:effect (state/update-state again {:type :options :modules ["b"] :options []}))))))
     (testing "install and doctor wait for the running work"
       (is (nil? (:effect (toggle-row screen [:install nil]))))
-      (is (nil? (:effect (toggle-row screen [:doctor nil])))))))
+      (is (nil? (:effect (press screen "2")))))))
 
 (deftest install-carries-the-ticks-and-every-option-answer
   (let [screen (-> (opened)
@@ -77,9 +77,6 @@
     (is (= :log (:tab (back about))))
     (is (= :about (:tab (click log "5 About"))))
     (is (= :about (:tab (click (assoc log :width 20) "5"))))))
-
-(deftest the-doctor-button-checks-the-ticked-modules
-  (is (= {:kind :doctor :modules ["b" "a"]} (:effect (toggle-row (opened) [:doctor nil])))))
 
 (deftest progress-counts-steps-and-the-result-stays
   (let [screen (toggle-row (opened) [:install nil])
@@ -200,10 +197,10 @@
             panel (press child :right)
             n (count (state/rows child))]
         (is (= [:dry-run nil] (nth (state/rows panel) (:cursor panel))))
-        (is (= [:doctor nil] (nth (state/rows panel) (:cursor (press panel :up)))))
+        (is (= [:install nil] (nth (state/rows panel) (:cursor (press panel :up)))))
         (is (= (:cursor child) (:cursor (press panel :left))))
         (is (= (:cursor panel) (:cursor (press panel :right))))
-        (is (= 0 (:cursor (nth (iterate #(press % :down) screen) (- n 3)))))
+        (is (= 0 (:cursor (nth (iterate #(press % :down) screen) (- n 2)))))
         (is (= :modules (:tab panel)) "left and right do not change tabs")))
     (testing "the mouse folds on the name and ticks on the box"
       (is (= #{"dev"} (:folded (click screen "▾ dev"))))
@@ -257,12 +254,9 @@
     (is (= {"profile" "gpu"} (answers edited)))
     (is (= "" (:message (press editing :escape))))))
 
-(deftest rerunning-doctor-keeps-its-scope
-  (let [report {:type :doctor :lines []}
-        checked (state/update-state (toggle-row (opened) [:doctor nil]) report)
-        host-wide (state/update-state (press (opened) "2") report)]
-    (is (= {:kind :doctor :modules ["b" "a"]} (:effect (press checked "r"))))
-    (is (= {:kind :doctor} (:effect (press host-wide "r"))))))
+(deftest r-reruns-doctor
+  (let [screen (state/update-state (press (opened) "2") {:type :doctor :lines []})]
+    (is (= {:kind :doctor} (:effect (press screen "r"))))))
 
 (deftest the-panel-shows-the-options-of-the-selected-module-only
   (let [screen (state/update-state (opened) {:type :options

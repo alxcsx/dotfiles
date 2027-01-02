@@ -23,11 +23,10 @@
                      ["Author   " "Alex Candido"]
                      ["Licence  " "AGPL-3.0"]])
         source [(boxes/seg "https://github.com/alxcsx/dotfiles" :md-link)]
-        tested [(boxes/seg "Tested on Arch Linux and macOS." :dim)]
         full (boxes/beside (mapv #(vector (boxes/seg % :active) (boxes/seg "  "))
                                  (conj mark (apply str (repeat (count (first mark)) " "))))
-                           (into [heading] (concat summary [[]] facts [source tested])))
+                           (into [heading] (concat summary [[]] facts [source])))
         block (if (and (< (count mark) room) (every? #(<= (boxes/line-width %) width) full))
                 full
-                (into [heading] (concat facts summary [source tested])))]
+                (into [heading] (concat facts summary [source])))]
     (boxes/centred width room block)))

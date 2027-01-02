@@ -3,7 +3,6 @@
   (:require [babashka.fs :as fs]
             [dot.answers :as answers]
             [dot.catalog :as catalog]
-            [dot.doctor :as doctor]
             [dot.drift :as drift]
             [dot.main :as main]
             [dot.resolve :as resolve]
@@ -65,10 +64,8 @@
                            (answers/questions env (resolve/plan env modules)))}
                (catch Exception e
                  {:type :options :modules modules :options [] :error (ex-message e)}))
-    ;; Without modules, what ./dotsh doctor reports for this host.
-    :doctor {:type :doctor :lines (captured #(if modules
-                                               (doctor/run! env (resolve/plan env modules))
-                                               (main/run-cli! ["doctor"] (constantly env))))}
+    ;; What ./dotsh doctor reports for this host.
+    :doctor {:type :doctor :lines (captured #(main/run-cli! ["doctor"] (constantly env)))}
     :drift {:type :drift :lines (captured #(drift/run! env))}))
 
 (defn install

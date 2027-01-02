@@ -11,7 +11,8 @@
 
 (declare rows ticked-modules press click scroll finished refresh request run-report
          switch-tab activate installed follow popup-result start-install fold go-to scroll-readme
-         tree-key log-key type-search to-line)
+         tree-key log-key type-search to-line
+         readme-end panel-step)
 
 (def tabs [:modules :doctor :drift :log :about])
 
@@ -32,11 +33,11 @@
    :folded #{}
    :readmes {}
    :readme-scroll 0
+   :reading? false
    :scroll 0
    :follow? true
    :search nil
    :doctor nil
-   :doctor-scope nil
    :drift nil
    :log []
    :busy nil
@@ -102,7 +103,7 @@
   [screen]
   (-> (mapv (juxt :kind :id) (tree/nodes screen))
       (into (map (fn [{:keys [id]}] [:option id])) (tree/shown-options screen))
-      (conj [:dry-run nil] [:install nil] [:doctor nil])))
+      (conj [:dry-run nil] [:install nil])))
 
 (defn ticked-modules
   "The ticked modules: those of the list in its order, then the others."
@@ -156,14 +157,11 @@
             (refresh (installed (update screen :run merge run) exit log model modules)))))
 
 (defn- run-report
-  "Run doctor or drift, unless something is already running. Doctor covers the given modules, or
-   this host when there are none."
-  ([screen kind] (run-report screen kind nil))
-  ([screen kind modules]
-   (if (:busy screen)
-     (assoc screen :message "Still working; try again in a moment.")
-     (cond-> (assoc screen :busy kind :effect (cond-> {:kind kind} modules (assoc :modules modules)))
-       (= kind :doctor) (assoc :doctor-scope modules)))))
+  "Run doctor or drift, unless something is already running."
+  [screen kind]
+  (if (:busy screen)
+    (assoc screen :message "Still working; try again in a moment.")
+    (assoc screen :busy kind :effect {:kind kind})))
 
 (defn- start-install
   "Ask for the install, with the answer of every option and the typed ones."
@@ -223,7 +221,7 @@
       (#{:up "k"} key) (scroll screen -1)
       (#{:down "j"} key) (scroll screen 1)
       tree? (tree-key screen key)
-      (and (#{:doctor :drift} tab) (= key "r")) (run-report screen tab (when (= tab :doctor) (:doctor-scope screen)))
+      (and (#{:doctor :drift} tab) (= key "r")) (run-report screen tab)
       (#{:doctor :drift :log} tab) (log-key screen key)
       :else screen)))
 
@@ -239,7 +237,10 @@
       (= key :enter) (if group? (fold screen id (not folded?)) (activate screen))
       (#{:space " "} key) (activate screen)
       (#{:left "h"} key) (if right? (go-to screen anchor) screen)
-      (#{:right "l"} key) (if right? screen (go-to screen size))
+      (#{:right "l"} key) (if right?
+                            screen
+                            (let [moved (go-to screen size)]
+                              (assoc moved :reading? (< (:readme-scroll moved) (readme-end moved)))))
       (= key "f") (cond
                     group? (fold screen id (not folded?))
                     group (-> screen
@@ -324,7 +325,7 @@
   "Move the cursor, which starts the next README from its top. A row of the tree is remembered for
    the right panel."
   [screen cursor]
-  (cond-> (assoc screen :cursor cursor)
+  (cond-> (assoc screen :cursor cursor :reading? false)
     (not= cursor (:cursor screen)) (assoc :readme-scroll 0)
     (< cursor (count (tree/nodes screen))) (assoc :anchor cursor)))
 
@@ -339,34 +340,56 @@
     (let [{:keys [top total window]} (details/plan screen)]
       (assoc screen :readme-scroll (max 0 (min (- total window) (+ top step)))))))
 
+(defn- readme-end
+  "The top line that shows the README's last one, 0 without a README to scroll."
+  [screen]
+  (if (details/wide? screen)
+    (let [{:keys [total window]} (details/plan (assoc screen :reading? true))]
+      (if (pos? window) (max 0 (- total window)) 0))
+    0))
+
+(defn- panel-step
+  "Up and down in the right panel go through the README, then through the rows below it."
+  [{:keys [cursor readme-scroll reading?] :as screen} size step]
+  (let [last-row (dec (count (rows screen)))
+        end (readme-end screen)
+        top (min readme-scroll end)
+        forward? (pos? step)]
+    (cond
+      (and reading? forward?) (assoc screen :readme-scroll (min end (inc top)) :reading? (< (inc top) end))
+      reading? (assoc screen :readme-scroll (max 0 (dec top)))
+      (and (not forward?) (= cursor size) (pos? top)) (assoc screen :readme-scroll (dec top) :reading? true)
+      (pos? end) (go-to screen (max size (min last-row (+ cursor step))))
+      :else (go-to screen (+ size (mod (+ (- cursor size) step) (- (inc last-row) size)))))))
+
 (defn- scroll
   "Move the cursor within its panel on Modules, or the text on a report tab."
   [{:keys [tab popup run cursor] :as screen} step]
   (cond
     (or popup (and (= tab :modules) run)) screen
-    (= tab :modules) (let [size (count (tree/nodes screen))
-                           [from length] (if (< cursor size) [0 size] [size (- (count (rows screen)) size)])]
-                       (go-to screen (+ from (mod (+ (- cursor from) step) length))))
+    (= tab :modules) (let [size (count (tree/nodes screen))]
+                       (if (< cursor size)
+                         (go-to screen (mod (+ cursor step) size))
+                         (panel-step screen size step)))
     (#{:doctor :drift :log} tab) (to-line screen (+ (report/top screen) step))
     :else screen))
 
 (defn- toggle [members member]
   (if (contains? members member) (disj members member) (conj members member)))
 
-(defn- activate [{:keys [cursor options] :as screen}]
-  (let [[kind id] (nth (rows screen) cursor)]
-    (case kind
-      :module (refresh (update screen :ticked toggle id))
-      :group (refresh (update screen :ticked tree/toggle-members (:members (tree/node-at screen))))
-      :option (let [option (first (filter #(= id (:id %)) options))]
-                (if (= :text (:type option))
-                  (assoc screen :popup (popup/edit option (checked? screen option)))
-                  (assoc-in screen [:answers id] (not (checked? screen option)))))
-      :dry-run (update screen :dry-run? not)
-      :install (install screen)
-      :doctor (if (empty? (ticked-modules screen))
-                (assoc screen :message "Tick a module first.")
-                (run-report (assoc screen :tab :doctor :scroll 0) :doctor (ticked-modules screen))))))
+(defn- activate [{:keys [cursor options reading?] :as screen}]
+  (if reading?
+    screen
+    (let [[kind id] (nth (rows screen) cursor)]
+      (case kind
+        :module (refresh (update screen :ticked toggle id))
+        :group (refresh (update screen :ticked tree/toggle-members (:members (tree/node-at screen))))
+        :option (let [option (first (filter #(= id (:id %)) options))]
+                  (if (= :text (:type option))
+                    (assoc screen :popup (popup/edit option (checked? screen option)))
+                    (assoc-in screen [:answers id] (not (checked? screen option)))))
+        :dry-run (update screen :dry-run? not)
+        :install (install screen)))))
 
 (defn clean-lines
   "Captured output as plain lines: no escape sequences or control characters, tabs widened."

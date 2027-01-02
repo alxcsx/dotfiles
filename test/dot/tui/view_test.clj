@@ -7,8 +7,7 @@
             [dot.tui.fixtures-test :refer [click grouped logged model on-row opened plain press toggle-row widest]]
             [dot.tui.state :as state]
             [dot.tui.theme :as theme]
-            [dot.tui.view :as view]
-            [dot.tui.view.report :as report]))
+            [dot.tui.view :as view]))
 
 (declare busy-screens)
 
@@ -28,7 +27,7 @@
   (let [screen (assoc (opened) :height 7 :width 20)
         bottom (press (press screen :right) :up)
         text (view/view bottom)]
-    (is (str/includes? text "> [ Doctor ]"))
+    (is (str/includes? text "> [ Install ]"))
     (is (not (str/includes? text "[x] a")))
     (is (= 7 (count (str/split-lines text))))
     (is (every? #(<= (count %) 20) (str/split-lines text)))))
@@ -79,7 +78,7 @@
         (is (nil? (view/hit screen (inc border) y)))))
     (testing "a narrow terminal stacks and keeps every control"
       (let [text (view/view (assoc screen :width 50))]
-        (doseq [control ["[x] a" "sshd" "Dry run" "[ Install ]" "[ Doctor ]"]]
+        (doseq [control ["[x] a" "sshd" "Dry run" "[ Install ]"]]
           (is (str/includes? text control)))))))
 
 (deftest the-question-of-the-option-under-the-cursor-is-shown-in-full
@@ -159,18 +158,6 @@
     (is (str/includes? text "no module declares, so a fresh install would not have them"))
     (is (str/includes? text ":packages"))
     (is (str/includes? text "htop"))))
-
-(deftest doctor-title-shows-its-scope
-  (let [shown (fn [screen lines]
-                (->> (report/lines (assoc (state/update-state screen {:type :doctor :lines lines})
-                                          :tab :doctor))
-                     (mapcat #(map :text %))
-                     (str/join)))
-        scoped (toggle-row (opened) [:doctor nil])
-        host-wide (press (opened) "2")]
-    (doseq [lines [[] ["[!] one"]]]
-      (is (str/includes? (shown scoped lines) "Doctor · 2 modules"))
-      (is (str/includes? (shown host-wide lines) "Doctor · host")))))
 
 (defn- busy-screens
   "Each kind of screen with long and wide text."

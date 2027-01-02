@@ -126,10 +126,8 @@
 
 (deftest a-failing-effect-becomes-part-of-the-result
   (fs/with-temp-dir [root {}]
-    (let [message (effects/perform (env root) {:kind :doctor :modules ["absent"]})]
-      (is (= ["[!] Unknown module: absent"] (:lines message)))
-      (testing "without modules, doctor reports what ./dotsh doctor would for the host"
-        (is (str/includes? (first (:lines (effects/perform (env root) {:kind :doctor}))) "No module list for testhost"))))))
+    (testing "doctor reports what ./dotsh doctor would for the host"
+      (is (str/includes? (first (:lines (effects/perform (env root) {:kind :doctor}))) "No module list for testhost")))))
 
 (deftest a-broken-module-is-listed-with-its-error
   (fs/with-temp-dir [root {}]

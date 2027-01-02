@@ -73,7 +73,7 @@
    own target keeps it."
   [screen width n parts]
   (let [target [:row (nth (state/rows screen) n)]
-        here? (= n (:cursor screen))
+        here? (and (= n (:cursor screen)) (not (:reading? screen)))
         line (into [(boxes/seg (if here? "> " "  ") nil target)]
                    (map #(update % :hit (fn [own] (or own target))))
                    parts)]
@@ -123,17 +123,16 @@
           options)))
 
 (defn- action-rows
-  "Dry run, Install and Doctor."
+  "Dry run and Install."
   [screen width first-row]
   (let [button (fn [n label]
-                 (if (= n (:cursor screen))
+                 (if (and (= n (:cursor screen)) (not (:reading? screen)))
                    ;; The highlighted row stands in for the pill.
                    (selectable screen width n [(boxes/seg (str "[ " label " ]"))])
                    (let [target [:row (nth (state/rows screen) n)]]
                      (into [(boxes/seg "  " nil target)] (boxes/pill screen :button label target)))))]
     [(selectable screen width first-row [(tick-box (:dry-run? screen)) (boxes/seg " Dry run")])
-     (button (inc first-row) "Install")
-     (button (+ first-row 2) "Doctor")]))
+     (button (inc first-row) "Install")]))
 
 (defn- tick-box [on?]
   (if on? (boxes/seg "[x]" :ok) (boxes/seg "[ ]" :dim)))
