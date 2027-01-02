@@ -1,15 +1,16 @@
 (ns dot.drift
   "Read-only list of explicitly installed packages that no module declares for this OS."
   (:refer-clojure :exclude [run!])
-  (:require [babashka.fs :as fs]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
+            [dot.catalog :as catalog]
             [dot.compat :as compat]
             [dot.exec :as exec]
             [dot.module :as module]
             [dot.os :as os]
-            [dot.pkg :as pkg]))
+            [dot.pkg :as pkg]
+            [dot.system :as system]))
 
-(declare manager installed declared module-packages load-packages module-dirs query package-key declared?)
+(declare manager installed declared module-packages load-packages query package-key declared?)
 
 (defn run!
   "Print the undeclared packages, one per line. Returns 0; throws when they cannot be listed."
@@ -50,25 +51,18 @@
 
 (defn- declared [env]
   (let [steps (concat (compat/compat-ensure-deps env)
-                      (mapcat #(module-packages env %) (module-dirs env)))
+                      (mapcat #(module-packages env %) (catalog/discover (system/root env :module-root))))
         names (concat (mapcat :pkgs steps) (undeclared-installs (manager env)))]
     (into #{} (map package-key) names)))
 
-(defn module-dirs [{:keys [repo]}]
-  (->> (fs/glob repo "**/module.clj")
-       (remove #(#{"src" "test"} (str (first (fs/components (fs/relativize repo %))))))
-       (map (comp str fs/parent))
-       sort))
-
 (defn- module-packages
   "The steps of one module, or none when it does not support this OS or cannot be loaded."
-  [env dir]
-  (let [name (str (fs/relativize (:repo env) dir))]
-    (try
-      (load-packages env name dir)
-      (catch Exception e
-        (binding [*out* *err*]
-          (println (str "[WARNING] " name ": skipped: " (ex-message e))))))))
+  [env {:keys [id dir]}]
+  (try
+    (load-packages env id dir)
+    (catch Exception e
+      (binding [*out* *err*]
+        (println (str "[WARNING] " id ": skipped: " (ex-message e)))))))
 
 (defn- load-packages [env name dir]
   (let [{:keys [requires install] constraints :os} (module/load-module dir)

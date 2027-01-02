@@ -1,4 +1,4 @@
-;; Monitor rules come from host.fnl (override per machine via hosts/<hostname>/hypr/host.fnl).
+;; Monitor rules come from host.fnl (override per machine via hosts/<hostname>/arch/desktop/hypr/host.fnl).
 ;; Generic hosts get no rules: Hyprland auto-configures (preferred mode, auto layout).
 (local c (require :constants))
 

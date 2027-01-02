@@ -117,8 +117,8 @@
 
 (defn available []
   (let [bin-dir (state/tool-bin-dir)
-        roles (fs/path (fs/parent (fs/absolutize bin-dir)) "config" "roles.json")]
-    (choices (state/parse-json! (slurp (str roles))) (disabled/entries bin-dir))))
+        roles (state/config-file (into {} (System/getenv)) (fs/parent (fs/absolutize bin-dir)) "roles.json")]
+    (choices (state/parse-json! (slurp roles)) (disabled/entries bin-dir))))
 
 (defn unknown?
   "True when the agent's own model list, which costs no tokens to read, lacks the model.

@@ -1,7 +1,8 @@
 (ns dot.state
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [dot.system :as system])
   (:import (java.security MessageDigest)))
 
 (def renamed
@@ -10,7 +11,7 @@
    "emacs" "dev/emacs", "kitty" "extra/kitty", "local-ai" "ai/local", "macos" "macos/desktop",
    "syncthing" "extra/syncthing", "unix_base" "core/unix", "zsh" "core/zsh"})
 
-(declare current-row row-module content-hash)
+(declare current-row row-module module-hash content-hash)
 
 (defn read-state
   "The state file's rows, old module names read as the new ones."
@@ -32,16 +33,16 @@
     (boolean (some #(str/starts-with? % prefix) rows))))
 
 (defn changed?
-  "True when the module folder differs from the hash recorded at install. Rows without a hash never do."
-  [{:keys [repo]} rows module]
+  "True when the module's files differ from the hash recorded at install. Rows without a hash never do."
+  [env rows module]
   (let [recorded (some #(let [[name _ digest] (str/split % #"\|")]
                           (when (= name module) digest))
                        rows)]
-    (boolean (and recorded (not= recorded (content-hash (fs/file repo module)))))))
+    (boolean (and recorded (not= recorded (module-hash env module))))))
 
 (defn write-installed!
   "Record the module's row. Other rows stay, even for modules this checkout does not have."
-  [{:keys [repo state-file] :as env} module]
+  [{:keys [state-file] :as env} module]
   (let [parent (fs/parent (fs/absolutize state-file))
         rows (read-state env)]
     (fs/create-dirs parent)
@@ -52,7 +53,7 @@
                   :let [name (row-module row)]
                   :when (not= module name)]
             (.write out (str row "\n")))
-          (.write out (str module "|installed|" (content-hash (fs/file repo module)) "\n")))
+          (.write out (str module "|installed|" (module-hash env module) "\n")))
         (fs/move tmp state-file {:replace-existing true :atomic-move true})
         (finally (fs/delete-if-exists tmp))))))
 
@@ -62,14 +63,23 @@
       (fs/create-dirs state-dir)
       (spit file (str host "\n")))))
 
+(defn- module-hash
+  "The hash of the module folder and of what the config root adds to it on this host."
+  [env module]
+  (content-hash (fs/file (system/root env :module-root) module)
+                (system/config-dirs env module)
+                (system/root env :config-root)))
+
 (defn- content-hash
-  "SHA-256 over the relative path, size and bytes of every file in dir."
-  [dir]
+  "SHA-256 over the relative path, size and bytes of every file in dir, then in the extra folders,
+  whose paths are taken from config."
+  [dir extra config]
   (let [digest (MessageDigest/getInstance "SHA-256")]
-    (doseq [file (sort-by str (fs/glob dir "**" {:hidden true}))
+    (doseq [[base folder] (cons [dir dir] (map (fn [folder] [config folder]) extra))
+            file (sort-by str (fs/glob folder "**" {:hidden true}))
             :when (fs/regular-file? file)]
       (let [content (fs/read-all-bytes file)]
-        (.update digest (.getBytes (str (fs/relativize dir file) "\u0000" (count content) "\u0000") "UTF-8"))
+        (.update digest (.getBytes (str (fs/relativize base file) "\u0000" (count content) "\u0000") "UTF-8"))
         (.update digest content)))
     (format "%064x" (BigInteger. 1 (.digest digest)))))
 

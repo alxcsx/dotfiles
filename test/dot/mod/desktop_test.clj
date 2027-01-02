@@ -130,7 +130,7 @@
           config (fs/path root "config")
           live (write! config "hypr/host.lua" "last good\n")
           base (fs/path module-dir "hypr")
-          overlay (fs/path module-dir "hosts" "janga" "hypr")
+          overlay (fs/path root "hosts" "janga" "arch" "desktop" "hypr")
           _ (doseq [dir ["noctalia" "satty" "fontconfig" "mpv" "environment.d"]]
               (fs/create-dirs (fs/path module-dir dir)))
           _ (write! base "host.fnl" "base\n")
@@ -149,7 +149,8 @@
                                 "! grep -q 'syntax error' \"$2\"\n"))
           luajit (write! root "luajit" (checker-script "-bl"))
           luac (write! root "luac" (checker-script "-p"))
-          ctx (assoc (context root "janga" module) :module-dir (str module-dir))
+          ;; The host's folder comes from the config root, here outside the module's tree.
+          ctx (assoc (context root "janga" module) :module-dir (str module-dir) :config-root (str root))
           build (first (filter #(str/starts-with? (:desc %) "Build Hyprland config")
                                ((:install (manifest module)) ctx)))
           cleaned? #(not-any? (fn [p] (str/starts-with? (str (fs/file-name p)) ".hypr-build."))
@@ -169,7 +170,7 @@
             (write! base "host.fnl" "new base\n")
             (write! overlay "host.fnl" contents)
             (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                  (re-pattern (str message ": .*hosts/janga/hypr/host\\.fnl"))
+                                  (re-pattern (str message ": .*hosts/janga/arch/desktop/hypr/host\\.fnl"))
                                   ((:fn build) ctx)))
             (is (= "overlay\n" (slurp (fs/file live))))
             (is (cleaned?)))))

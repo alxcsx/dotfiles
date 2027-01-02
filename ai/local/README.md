@@ -13,7 +13,7 @@ The module also installs presets for the host or hardware profile and a model do
 The install asks and changes:
 
 1. **Hardware profile** (`llama-profile`): `gpu-16gb`, `gpu-8gb` or `cpu`, asked only when there
-   is no `ai/local/hosts/<host>/preset.ini` and no `~/.config/llamacpp/models-preset.ini`. The
+   is no host `preset.ini` and no `~/.config/llamacpp/models-preset.ini`. The
    default is detected from `nvidia-smi` VRAM: 14000 MB or more is `gpu-16gb`, 7000 MB or more is
    `gpu-8gb`, otherwise `cpu`.
 2. **Preset**: copies `ai/local/profiles/<profile>.ini` (or the host's `preset.ini`) to
@@ -34,7 +34,8 @@ Packages: `llama-cpp` on Arch or `llama.cpp` on macOS, `deno`, `jq`, `curl`; `uv
 
 ## Models
 
-The global list is [models.manifest](models.manifest), with columns
+The module's [models.manifest](models.manifest) is empty; this repo's global list is
+[overrides/ai/local/models.manifest](../../overrides/ai/local/models.manifest), with columns
 `alias|profiles|hf_repo|filename|approx_gb`. The hardware profiles are `gpu-16gb`, `gpu-8gb` and
 `cpu`.
 
@@ -48,7 +49,7 @@ The global list is [models.manifest](models.manifest), with columns
 | `local-general` | `gpu-8gb` | 6 GB |
 | `local-fast` | `gpu-16gb`, `gpu-8gb`, `cpu` | 3 GB |
 
-A host manifest in `ai/local/hosts/<host>/models.manifest` replaces the global list for that host.
+A host manifest in `hosts/<host>/ai/local/models.manifest` replaces the global list for that host.
 Its columns are `alias|hf_repo|remote_filename|local_filename|approx_gb`; it maps a model from
 `hf_repo` to a different local filename, and can add extra entries such as the `mmproj` file.
 For example, `janga` downloads about 70 GB across four aliases, while `derby` uses one 5 GB model
@@ -69,8 +70,8 @@ Add `--dry-run` to print the commands. The downloader uses `hf`, `huggingface-cl
 
 ## Adding a host
 
-Create `ai/local/hosts/<host>/models.manifest` in the host format above, and a matching
-`ai/local/hosts/<host>/preset.ini` with the same local filenames (keep `__MODELS_DIR__` placeholders).
+Create `hosts/<host>/ai/local/models.manifest` in the host format above, and a matching
+`hosts/<host>/ai/local/preset.ini` with the same local filenames (keep `__MODELS_DIR__` placeholders).
 Then:
 
 ```sh
@@ -80,7 +81,7 @@ local-ai-pull --host <host>
 ```
 
 The host `preset.ini` replaces the hardware-profile question, and the host manifest replaces the
-global list. `ai/local/hosts/janga/` and `ai/local/hosts/derby/` are working examples.
+global list. `overrides/ai/local/hosts/janga/` and `overrides/ai/local/hosts/derby/` are working examples.
 
 ## Running
 

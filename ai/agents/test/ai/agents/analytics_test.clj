@@ -234,7 +234,7 @@
                               ["unused" "open"] ["proof" "not_run"]])))))
 
 (deftest kit-suggestions-require-ten-graded-runs-and-a-better-pass-rate
-  (let [roles-path (state/join-path (state/module-dir) "config" "roles.json")
+  (let [roles-path (state/config-file (into {} (System/getenv)) (state/module-dir) "roles.json")
         before (slurp roles-path)
         baseline (first (get-in (json/parse-string before) ["implement" "agents"]))
         base (graded-runs "base" baseline nil ["pass" "fail"])

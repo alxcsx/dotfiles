@@ -82,3 +82,19 @@
   (is (= ["ab" "ab" ""] [(text/first-n "abcdef" 2) (text/first-n "ab" 4) (text/first-n nil 3)]))
   (is (= ["ab  " "longer"] [(text/pad-right "ab" 4) (text/pad-right "longer" 4)]))
   (is (= "a b c" (text/norm-space " a \n b\t\tc "))))
+
+(deftest config-files-come-from-the-checkout-before-the-module
+  (fs/with-temp-dir [checkout {}]
+    (let [module (fs/path checkout "ai" "agents")
+          env {"DOT_HOST" "Box.lan" "XDG_STATE_HOME" (str (fs/path checkout "state"))}
+          put! (fn [& parts]
+                 (let [file (apply fs/path checkout parts)]
+                   (fs/create-dirs (fs/parent file))
+                   (spit (str file) "{}")
+                   (str file)))
+          found #(state/config-file env module "roles.json")]
+      (is (= (str (fs/path module "config" "roles.json")) (found)) "the module's path, there or not")
+      (let [shared (put! "overrides" "ai" "agents" "config" "roles.json")]
+        (is (= shared (found))))
+      (let [hosted (put! "hosts" "box" "ai" "agents" "config" "roles.json")]
+        (is (= hosted (found)))))))

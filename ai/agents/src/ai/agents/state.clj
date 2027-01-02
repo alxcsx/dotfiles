@@ -11,7 +11,7 @@
            [java.security MessageDigest]
            [java.util HexFormat]))
 
-(declare read-jsonl-with xdg-dir)
+(declare read-jsonl-with xdg-dir host-name)
 
 (defn join-path
   "Join path segments with the platform separator."
@@ -32,6 +32,33 @@
   (xdg/dir kind env (home env) value/present join-path))
 
 (defn state-home [env] (xdg-dir :state-home env))
+
+(defn config-file
+  "config/<file> as this machine sees it, for the module folder `root` of a checkout: the checkout's
+  hosts/<host>/ai/agents/, then its overrides/ai/agents/ (hosts/<host>/ inside first), else the
+  module's own. The installer's rule (dot.system), repeated so the gate loads no installer code."
+  [env root file]
+  (let [checkout (fs/parent (fs/parent (fs/absolutize root)))
+        override (fs/path checkout "overrides" "ai" "agents")
+        host (host-name env)
+        rel (fs/path "config" file)
+        copies (cond->> [(fs/path override rel)]
+                 host (concat [(fs/path checkout "hosts" host "ai" "agents" rel)
+                               (fs/path override "hosts" host rel)]))]
+    (str (or (first (filter fs/exists? copies))
+             (fs/path root rel)))))
+
+(defn- host-name
+  "DOT_HOST, else the name the installer saved for this machine; nil before the first install."
+  [env]
+  (let [saved (fs/file (state-home env) "dotfiles" "host")]
+    (some-> (or (value/present (get env "DOT_HOST"))
+                (when (fs/regular-file? saved) (first (str/split-lines (slurp saved)))))
+            (str/split #"\." 2)
+            first
+            str/trim
+            str/lower-case
+            value/present)))
 
 (defn config-home [env] (xdg-dir :config env))
 

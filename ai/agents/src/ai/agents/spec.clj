@@ -130,7 +130,7 @@
 (defn mono-now [ctx] ((:mono-fn ctx)))
 
 (defn roles-path [ctx]
-  (str (fs/path (fs/parent (fs/absolutize (:bin-dir ctx))) "config" "roles.json")))
+  (state/config-file (:env ctx) (fs/parent (fs/absolutize (:bin-dir ctx))) "roles.json"))
 
 (defn roles-data [ctx]
   (state/parse-json! (fs/slurp (roles-path ctx))))

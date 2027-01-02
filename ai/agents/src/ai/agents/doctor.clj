@@ -80,9 +80,9 @@
              (concat
               (for [[id] (remove local? missing)]
                 (finding "models" "warn" (str role " lists " id ", which its agent does not offer")
-                         "edit ai/agents/config/roles.json, then ask --sync"))
+                         "edit overrides/ai/agents/config/roles.json, then ask --sync"))
               (when (and (seq listed) (every? local? listed) (= (count missing) (count listed)))
-                [(finding "models" "bad" (str role " has no model on this machine") "see ai/local/hosts")]))))))
+                [(finding "models" "bad" (str role " has no model on this machine") "see overrides/ai/local/hosts")]))))))
 
 (defn check-local [status]
   (for [{:strs [id] :as model} status :when (get-in model ["status" "failed"])]
@@ -128,7 +128,7 @@
           :let [window (get windows alias) usual (median sizes)]
           :when (and window (> usual (* 0.4 window)))]
       (finding "context" "warn" (str alias " starts with " usual " of its " window " tokens used")
-               "give the role `context: false` and fewer `tools` in ai/agents/config/roles.json"))))
+               "give the role `context: false` and fewer `tools` in overrides/ai/agents/config/roles.json"))))
 
 (defn check-habits [history now]
   (let [recent (filter #(> (or (get % "at") 0) (- now recent-s)) history)

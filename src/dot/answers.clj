@@ -6,6 +6,7 @@
   (:require [babashka.fs :as fs]
             [clojure.edn :as edn]
             [clojure.string :as str]
+            [dot.system :as system]
             [dot.ui :as ui]))
 
 (declare preset stored remember! read-answers write-answers! fits? steps-of applies?
@@ -43,8 +44,8 @@
 
 (defn host-file
   "The tracked answers of this host."
-  [{:keys [repo host]}]
-  (str (fs/file repo "hosts" host "answers.edn")))
+  [{:keys [host] :as env}]
+  (str (fs/file (system/root env :config-root) "hosts" host "answers.edn")))
 
 (defn preset
   "The answer given ahead by a flag, the local answers or the host file, or nil."
@@ -100,9 +101,9 @@
 
 (defn- stored
   "{:value :source} from the local answers (:local) or else the host file (:host), or nil."
-  [{:keys [repo host] :as ctx} {:keys [id] :as asked}]
+  [{:keys [host] :as ctx} {:keys [id] :as asked}]
   (let [sources [[:local (saved ctx)]
-                 [:host (if (and repo host) (read-answers (host-file ctx)) {})]]]
+                 [:host (if (and (system/root ctx :config-root) host) (read-answers (host-file ctx)) {})]]]
     (first (for [[source answers] sources
                  :let [value (get answers id)]
                  :when (and (not (never-saved id)) (fits? asked value))]

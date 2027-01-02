@@ -2,6 +2,7 @@
   "Disabling a provider affects both the launch router and omp configuration."
   (:require [ai.agents.disabled :as disabled]
             [ai.agents.spawn :as spawn]
+            [ai.agents.state :as state]
             [babashka.fs :as fs]
             [clj-yaml.core :as yaml]
             [clojure.test :refer [deftest is]]))
@@ -14,7 +15,8 @@
 (deftest committed-omp-config-is-in-sync
   (fs/with-temp-dir [root {}]
     (doseq [dir ["bin" "config" "omp"]] (fs/create-dirs (fs/path root dir)))
-    (doseq [file ["config/roles.json" "config/disabled.json" "omp/config.yml"]]
+    (fs/copy (state/config-file {} ai-dir "roles.json") (fs/path root "config" "roles.json"))
+    (doseq [file ["config/disabled.json" "omp/config.yml"]]
       (fs/copy (fs/path ai-dir file) (fs/path root file)))
     (disabled/sync! (str (fs/path root "bin")))
     (is (= (slurp (str (fs/path ai-dir "omp/config.yml")))

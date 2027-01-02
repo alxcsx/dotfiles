@@ -42,7 +42,7 @@
       (write-suite! root "b" "(is (no-such-function))")
       (is (= 1 (:exit (run-in root "--all"))) "a suite that cannot load fails the run"))))
 
-(def ^:private source (str (fs/absolutize "test")))
+(def ^:private source (str (fs/absolutize "test") java.io.File/pathSeparator (fs/absolutize "src")))
 
 (defn- with-repo [f]
   (fs/with-temp-dir [dir {}]

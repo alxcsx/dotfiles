@@ -4,7 +4,8 @@
             [dot.module :as module]
             [dot.os :as os]
             [dot.state :as state]
-            [dot.step :as step]))
+            [dot.step :as step]
+            [dot.system :as system]))
 
 (declare strip-old-zsh-blocks! stale-shell-links)
 
@@ -32,12 +33,12 @@
 
 (defn global-migrations
   "The installer's own cleanups, recorded once per host like a module's."
-  [{:keys [dirs repo] :as ctx}]
+  [{:keys [dirs] :as ctx}]
   (let [zdot (or (not-empty (os/env ctx "ZDOTDIR"))
                  (fs/path (:config dirs) "zsh"))
         snippets (fs/path zdot ".dotsh")
         rc (fs/absolutize (fs/path zdot ".zshrc.local"))
-        stale (delay (stale-shell-links repo (fs/path zdot "conf.d")))
+        stale (delay (stale-shell-links (system/roots ctx) (fs/path zdot "conf.d")))
         migration (fn [id step] {:id (str "dot/" id) :steps (constantly [step])})]
     [(migration "2027-01-01-dotsh-snippets"
                 {:desc "Remove obsolete .dotsh snippets"
@@ -55,10 +56,10 @@
                  :fn (fn [_] (run! fs/delete @stale))})]))
 
 (defn- stale-shell-links
-  "Links below conf.d that point into the repo and are dangling or named after an old module name.
+  "Links below conf.d that point into a checkout and are dangling or named after an old module name.
    An old name's dangling link counts wherever it points."
-  [repo conf]
-  (let [roots (when repo (distinct [(str (fs/absolutize repo) "/") (str (fs/real-path repo) "/")]))]
+  [checkouts conf]
+  (let [roots (distinct (mapcat (fn [root] [(str (fs/absolutize root) "/") (str (fs/real-path root) "/")]) checkouts))]
     (vec (for [kind ["env" "rc"]
                link (sort (fs/glob (fs/path conf kind) "*.zsh"))
                :when (fs/sym-link? link)

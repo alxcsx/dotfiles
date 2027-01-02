@@ -3,6 +3,7 @@
             [babashka.fs :as fs]
             [babashka.process :as proc]
             [clojure.string :as str]
+            [dot.catalog :as catalog]
             [clojure.test :as t])
   (:import (java.util.concurrent Callable Executors)))
 
@@ -115,7 +116,10 @@
     (println (format "slow: %.1fs %s" seconds test))))
 
 (def ^:private extra-globs
-  {'dot.runner-test ["test/dot/runner.clj" "bb.edn"]
+  {'dot.runner-test ["test/dot/runner.clj" "bb.edn" "src/dot/catalog.clj"]
+   'dot.catalog-test ["src/dot/**"]
+   'dot.roots-test ["src/dot/**"]
+   'dot.overrides-test ["src/dot/**" "overrides/**"]
    'dot.mod.arch-server-test ["arch/server/**" "extra/backup/**" "hosts/**" "src/dot/**" "lib/**"]
    'dot.readme-test ["README.md" "**/module.clj" "**/README.md"]
    'dot.dot-test ["dotsh" "src/dot/**" "lib/**" "hosts/**" "**/module.clj" "**/shell/**"]
@@ -137,11 +141,11 @@
    'dot.tui.state-test ["src/dot/**" "test/dot/tui/fixtures_test.clj"]
    'dot.tui.view-test ["src/dot/**" "test/dot/tui/fixtures_test.clj"]
    'dot.compat-test ["src/dot/compat.clj" "src/dot/pkg.clj"]
-   'dot.mod.ai-test ["ai/agents/**" "extra/herdr/**" "src/dot/**" "lib/**"]
+   'dot.mod.ai-test ["ai/agents/**" "extra/herdr/**" "overrides/**" "src/dot/**" "lib/**"]
    'dot.mod.base-test ["core/unix/**" "core/zsh/**" "extra/kitty/**" "extra/mntssh/**" "dev/emacs/**" "macos/**" "hosts/**"
-                       "src/dot/**" "lib/**"]
-   'dot.mod.desktop-test ["arch/desktop/**" "arch/server/**" "extra/backup/**" "hosts/**" "src/dot/**" "lib/**"]
-   'dot.mod.dev-test ["dev/base/**" "dev/backend/**" "dev/gamedev/**" "dev/devops/**" "ai/local/**" "src/dot/**" "lib/**"]})
+                       "overrides/**" "src/dot/**" "lib/**"]
+   'dot.mod.desktop-test ["arch/desktop/**" "arch/server/**" "extra/backup/**" "hosts/**" "overrides/**" "src/dot/**" "lib/**"]
+   'dot.mod.dev-test ["dev/base/**" "dev/backend/**" "dev/gamedev/**" "dev/devops/**" "ai/local/**" "overrides/**" "src/dot/**" "lib/**"]})
 
 (defn- glob-pattern [glob]
   (let [sb (StringBuilder. "^")]
@@ -177,7 +181,7 @@
 
 (defn- test-roots []
   (filter fs/directory? (cons (fs/path "test")
-                              (sort (map #(fs/path (fs/parent %) "test") (fs/glob "." "**/module.clj"))))))
+                              (map #(fs/path (:id %) "test") (catalog/discover ".")))))
 
 (defn- suite-mappings []
   (sort-by first
@@ -187,7 +191,7 @@
                  :when (fs/regular-file? file)
                  :let [suite (suite-name root file)
                        globs (cond-> (into [(str (fs/relativize "." file))] (extra-globs suite))
-                               module (conj (str module "/**") "src/dot/**" "lib/**"))]]
+                               module (conj (str module "/**") (str "overrides/" module "/**") "src/dot/**" "lib/**"))]]
              [suite globs])))
 
 (defn- list-suites []

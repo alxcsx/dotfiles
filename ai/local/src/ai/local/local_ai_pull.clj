@@ -3,11 +3,12 @@
             [clojure.string :as str]
             [dot.cli :as cli]
             [dot.exec :as exec]
-            [dot.os :as os]))
+            [dot.os :as os]
+            [dot.system :as system]))
 
 (declare usage-text parse-args detect-host parse-manifest pad-fields pull-one! normalize-entry
          installed? profile-matches? format-list free-gb pull-commands download-plan
-         prepare-download! run-download! move-download! module-dir)
+         prepare-download! run-download! move-download! module-dir find-manifest)
 
 (defn run-cli [args {:keys [vars] :as opts}]
   (let [vars (into (into {} (System/getenv)) vars)
@@ -18,9 +19,8 @@
       error (do (binding [*out* *err*] (println usage-text)) 2)
       :else
       (let [mdir (module-dir opts vars)
-            [manifest kind scope] (if (= mode :host)
-                                    [(str mdir "/hosts/" host-name "/models.manifest") :host host-name]
-                                    [(str mdir "/models.manifest") :global nil])
+            [kind scope] (if (= mode :host) [:host host-name] [:global nil])
+            manifest (find-manifest mdir scope)
             models-dir (or (:models-dir opts)
                            (not-empty (get vars "LLAMACPP_MODELS_DIR"))
                            (str (fs/path (:config (os/dirs vars)) "llamacpp" "models")))
@@ -47,6 +47,20 @@
                             (let [code (pull-one! entry run-opts)]
                               (if (zero? code) code (reduced code))))
                           0 selected))))))))))
+
+(defn- find-manifest
+  "The host's manifest, or the global one without a host, found as the installer finds it: the
+  checkout two levels above the module may replace the module's. The path it was looked for when
+  there is none."
+  [mdir host]
+  (let [mdir (fs/absolutize mdir)
+        checkout (str (fs/parent (fs/parent mdir)))
+        ctx {:config-root checkout :module "ai/local" :host host}]
+    (str (if host
+           (or (system/host-file ctx mdir "models.manifest")
+               (fs/path checkout "hosts" host "ai" "local" "models.manifest"))
+           (or (system/override ctx mdir "models.manifest")
+               (fs/path mdir "models.manifest"))))))
 
 (defn -main [& args]
   (let [module (-> (System/getProperty "babashka.file") fs/real-path fs/parent fs/parent)]

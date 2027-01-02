@@ -12,7 +12,8 @@
 
    Steps may be nested in vectors and may be nil; a shell/ folder is linked automatically.
    Sections below: header, loading, steps, verbs. Running the steps stays in dot.step."
-  (:require [babashka.fs :as fs]
+  (:require [babashka.classpath :as cp]
+            [babashka.fs :as fs]
             [cheshire.core :as json]
             [clojure.string :as str]
             [dot.exec :as exec]
@@ -36,9 +37,13 @@
 (defn declare-header! [header]
   (swap! *loading* assoc :header header))
 
+(def ^:private header-keys #{:os :needs :after :packages :require})
+
 (defmacro defmodule
   "Replace the ns form: create the namespace with the verbs referred and record the header."
-  [module-name {:keys [os needs after packages] extra :require}]
+  [module-name {:keys [os needs after packages] extra :require :as header}]
+  (when-let [unknown (seq (remove header-keys (keys header)))]
+    (throw (ex-info (str "Unknown header keys in " module-name ": " (str/join " " unknown)) {})))
   (let [edges (fn [kind modules] (for [m modules] {:to (str m) :kind kind}))]
     `(do (~'ns ~module-name (:require [dot.module :refer ~verbs] ~@extra))
          (declare-header! {:depends ~(vec (concat (edges :hard needs) (edges :order-only after)))
@@ -67,7 +72,7 @@
 
 ;; --- loading ---
 
-(declare packages shell-links)
+(declare packages shell-links layers)
 
 (defn- flat [steps]
   (into [] (remove nil?) (flatten steps)))
@@ -94,6 +99,13 @@
                         {:file (str file)}
                         e))))))
 
+(defn- add-src!
+  "Put the module's src/, when it has one, on the classpath."
+  [dir]
+  (let [src (fs/path dir "src")]
+    (when (fs/directory? src)
+      (cp/add-classpath (str src)))))
+
 (defmacro migration
   "The steps of one <module>/migrations/<yyyy-mm-dd>-<name>.clj file, run once per host."
   [& steps]
@@ -103,6 +115,7 @@
   "Load a migration file of the module in `dir` into (fn [ctx] steps)."
   [dir file]
   (let [loading (atom {})]
+    (add-src! dir)
     (binding [*loading* loading]
       (load-source file))
     (let [steps-fn (:migration @loading)]
@@ -117,6 +130,7 @@
   (let [dir (str (fs/absolutize dir))
         file (str (fs/path dir "module.clj"))
         loading (atom {})]
+    (add-src! dir)
     (binding [*loading* loading]
       (load-source file))
     (let [{:keys [header] requires-fn :requires install-fn :install checks-fn :checks} @loading]
@@ -131,7 +145,7 @@
                                            (when requires-fn (requires-fn)))))
        :install (fn [ctx]
                   (build ctx dir #(vector (install-fn)
-                                          (when (fs/directory? (fs/path (:module-dir *ctx*) "shell"))
+                                          (when (seq (layers "shell"))
                                             (shell-links (link-name *ctx*) (:module-dir *ctx*))))))})))
 
 ;; --- steps ---
@@ -192,14 +206,25 @@
 (defn units [& parts] (under :units parts))
 
 (defn here
-  "A path inside the module folder."
+  "A path inside the module folder. Use resource for a file the config root may replace."
   [& parts]
   (apply fs/path (:module-dir *ctx*) parts))
 
 (defn host-file
-  "The module's hosts/<host>/rel-path, or nil."
+  "This host's copy of rel-path, from the config root's hosts/<host>/<module>/, or nil."
   [rel-path]
   (system/host-file *ctx* (:module-dir *ctx*) rel-path))
+
+(defn resource
+  "The copy of rel that applies on this host: the config root's hosts/<host>/<module>/rel, then its
+   overrides/<module>/rel, then the module's own; nil when there is none. Call it as dot.module/resource."
+  [rel]
+  (system/resource *ctx* (:module-dir *ctx*) rel))
+
+(defn layers
+  "Every copy of rel, the module's own first, for folders whose files are combined."
+  [rel]
+  (system/layers *ctx* (:module-dir *ctx*) rel))
 
 (defn which [program]
   (boolean (exec/which program)))
@@ -232,12 +257,16 @@
 (defn mkdir [& dirs]
   (apply link/ensure-dir dirs))
 
-(defn- from-module [src]
-  (if (fs/absolute? src) (fs/path src) (here src)))
+(defn- from-module
+  "An absolute src as is; else the module file that applies here."
+  [src]
+  (cond
+    (fs/absolute? src) (fs/path src)
+    :else (fs/path (or (resource (str src)) (here src)))))
 
 (defn link
   "(link src... :into dir) links each file under its own name; (link src :to dest) names it.
-   Sources are relative to the module folder. :desc overrides the step name."
+   Sources are relative to the module folder, unless the config root overrides them. :desc overrides the step name."
   [& args]
   (let [[sources opts] (split-with (complement keyword?) args)
         {:keys [into to desc]} (apply hash-map opts)]
@@ -247,9 +276,13 @@
            (link/link-file {:desc desc} (from-module src) (or to (fs/path into (fs/file-name src))))))))
 
 (defn link-tree
-  "Link every file below src into dest. Options: :backup (default true), :prune."
+  "Link every file below src into dest, a config-root file replacing the module's one of the same
+   name. Options: :backup (default true), :prune."
   [src dest & {:as opts}]
-  (link/link-dir-content (or opts {}) (from-module src) dest))
+  (link/link-dir-content (or opts {})
+                         (or (when-not (fs/absolute? src) (seq (layers (str src))))
+                             (from-module src))
+                         dest))
 
 (defn shell-links
   "Link dir/shell/{env,rc}.zsh into zsh's conf.d as `module-name`."
@@ -297,10 +330,11 @@
     patch))
 
 (defn merged-json-state
-  "Compute {:before map :after map} for merging module rel-path (and optional host overlay) into dest."
+  "Compute {:before map :after map} for merging module rel-path (or its override, and the optional
+  host overlay) into dest."
   [{:keys [module-dir] :as ctx} rel-path dest]
   (let [before (read-json-map dest)
-        base (read-json-map (fs/path module-dir rel-path))
+        base (read-json-map (system/override ctx module-dir rel-path))
         overlay-path (system/host-file ctx module-dir rel-path)
         after (cond-> (deep-merge-patch before base)
                 overlay-path (deep-merge-patch (read-json-map overlay-path)))]

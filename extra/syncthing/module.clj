@@ -1,5 +1,6 @@
 ;; Peer-to-peer file sync over the LAN (or Tailscale): no cloud, no relays.
-;; What syncs is in folders.edn, who syncs is in devices.edn.
+;; What syncs is in folders.edn, who syncs is in devices.edn; the config root's
+;; overrides/extra/syncthing/ replaces either.
 (dot.module/defmodule extra.syncthing
   {:needs [dev/base]
    :after [core/zsh]
@@ -27,8 +28,8 @@
        (sh (pkg/brew) "services" "start" "syncthing")))
    (step "Configure syncthing folders and devices"
      (configure! (ctx)
-                 (edn/read-string (slurp (str (here "folders.edn"))))
-                 (edn/read-string (slurp (str (here "devices.edn"))))))])
+                 (edn/read-string (slurp (dot.module/resource "folders.edn")))
+                 (edn/read-string (slurp (dot.module/resource "devices.edn")))))])
 
 (defn- lingering? []
   (= "Linger=yes" (some-> (out "loginctl" "show-user" (System/getProperty "user.name") "-p" "Linger")
@@ -91,7 +92,7 @@
                    (= host hub) (assoc :versioning {:type "staggered" :params {:maxAge "31536000"}})))
         (request api-key :post (str "db/ignores?folder=" id) {:ignore ignore}))
       (when (not= own-id (get-in devices [host :id]))
-        (ui/line! "Add to extra/syncthing/devices.edn: \"" host "\" {:id \"" own-id "\"}"))
+        (ui/line! "Add to overrides/extra/syncthing/devices.edn: \"" host "\" {:id \"" own-id "\"}"))
       0)
     (do (ui/line! "Syncthing did not answer on 127.0.0.1:8384")
         1)))

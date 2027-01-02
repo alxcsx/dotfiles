@@ -432,7 +432,7 @@
                                         (mapv first))
                                    [])]
                 :when (seq candidates)]
-            (str "Add to ai/agents/config/roles.json: "
+            (str "Add to overrides/ai/agents/config/roles.json: "
                  (state/json-string
                   (ordered/ordered-map role (ordered/ordered-map "kits" (ordered/ordered-map kit candidates))))))))
       (sort-by first by-role-kit)))))

@@ -56,7 +56,7 @@ Runs on Linux and macOS and depends on [dev/base](../../dev/base/README.md). See
 |---|---|
 | [config/AGENTS.md](config/AGENTS.md) | Shared rules linked as every agent's `AGENTS.md`/`CLAUDE.md`/`GEMINI.md` |
 | [config/DELEGATING.md](config/DELEGATING.md) | Delegation guide printed by `ask --guide` |
-| [config/roles.json](config/roles.json) | Roles (`implement`, `hard`, `review`, `review-deep`, `local`, `read`, `quick`, `explore`, `ui`), their candidate models, effort, kits and limits |
+| [overrides/ai/agents/config/roles.json](../../overrides/ai/agents/config/roles.json) | Roles (`implement`, `hard`, `review`, `review-deep`, `local`, `read`, `quick`, `explore`, `ui`), their candidate models, effort, kits and limits |
 | [config/kits.json](config/kits.json) | Kits: skills, briefs and stop checks |
 | [config/boosts.json](config/boosts.json) | Temporary quota boosts (`until`, `days`) |
 | [config/disabled.json](config/disabled.json) | Agents, providers, models or providers/models switched off; currently `["github-copilot"]` |

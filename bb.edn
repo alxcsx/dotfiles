@@ -1,10 +1,19 @@
-{:paths ["src" "test" "lib/src" "ai/agents/src" "ai/agents/test" "extra/backup/test" "ai/local/src" "ai/local/test" "extra/mntssh/src" "extra/mntssh/test" "core/zsh/test"]
+{:paths ["src" "test" "lib/src"]
  :deps {metosin/malli {:mvn/version "0.16.4"}}
  :tasks
  {:requires ([babashka.fs :as fs]
+             [dot.catalog :as catalog]
              [dot.runner :as runner])
-  :init (do (def clj-dirs (filterv fs/directory? (:paths (clojure.edn/read-string (slurp "bb.edn")))))
-            (def clj-files (concat ["lib/launch.clj"] (map str (concat (fs/glob "." "**/module.clj") (fs/glob "." "**/migrations/*.clj")))))
+  :init (do (def modules (mapv :id (catalog/discover ".")))
+            ;; The shared folders, plus each module's own sources and tests.
+            (def clj-dirs (into (:paths (clojure.edn/read-string (slurp "bb.edn")))
+                                (for [id modules, sub ["src" "test"]
+                                      :let [dir (str id "/" sub)]
+                                      :when (fs/directory? dir)]
+                                  dir)))
+            (def clj-files (concat ["lib/launch.clj"]
+                                   (for [id modules] (str id "/module.clj"))
+                                   (map str (fs/glob "." "**/migrations/*.clj"))))
             (def clj-roots (into clj-dirs clj-files)))
   test {:doc "Run the named clojure.test suites, or all of them, side by side"
         :task (apply runner/-main (or (seq *command-line-args*) ["--all"]))}
@@ -14,8 +23,8 @@
              :task (runner/-main "--list")}
   test:deno {:doc "Run Deno tests in modules that have them; skip if Deno is unavailable"
              :task (when-let [deno (fs/which "deno")]
-                     (doseq [manifest (sort (fs/glob "." "**/module.clj"))
-                             :let [dir (fs/parent manifest)
+                     (doseq [id modules
+                             :let [dir (fs/path id)
                                    tests (sort (fs/glob dir "**.test.ts"))]
                              :when (seq tests)]
                        (let [agent-flags ["--allow-env" "--allow-read" (str "--allow-write=" (or (System/getenv "TMPDIR") "/tmp"))

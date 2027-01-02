@@ -1,4 +1,4 @@
-;; Monitor/workspace layout comes from host.fnl (override via hosts/<hostname>/hypr/host.fnl)
+;; Monitor/workspace layout comes from host.fnl (override via hosts/<hostname>/arch/desktop/hypr/host.fnl)
 (local host (require :host))
 
 (local main-monitor host.mainMonitor)

@@ -1,6 +1,5 @@
 ;; Machines that sync, by host name. Clients connect to the hub only.
-;; `./dotsh install` prints this machine's id: paste it here, commit, and install again everywhere.
-{:hub "derby"
- :devices {"derby" {:id nil}
-           "janga" {:id nil}
-           "varzea" {:id nil}}}
+;; Your own list goes in the config root's overrides/extra/syncthing/devices.edn, e.g.
+;; {:hub "server" :devices {"server" {:id "..."} "laptop" {:id "..."}}}
+{:hub nil
+ :devices {}}

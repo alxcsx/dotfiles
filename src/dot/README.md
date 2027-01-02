@@ -15,9 +15,10 @@ instead of `ns`. Add one `install` form. This is all of `extra/kitty/module.clj`
   (link "kitty.conf" "theme.conf" "kitty.app.png" "kitty.app.icns" :into (config "kitty")))
 ```
 
-Modules must live inside this repository: a module name is a path under the repo root, resolved
-by `module-source` in `src/dot/resolve.clj`. To use modules from another repository, include it as
-a submodule or folder in this checkout; there are no external module paths.
+Modules must live inside this repository: a module name is a path under the repo root, and
+`dot.catalog/discover` is the one place that finds them. To use modules from another repository,
+include it as a submodule or folder in this checkout; there are no external module paths. A
+module's own `src/` is on the classpath when it loads, so `:require` can name it.
 
 Use `step` for a custom action. Put steps that run before `install` in `requires`:
 
@@ -34,7 +35,7 @@ Use `step` for a custom action. Put steps that run before `install` in `requires
 
 ## Header
 
-All keys are optional.
+All keys are optional, and unknown ones are rejected.
 
 - `:needs [dev/base]` runs that module first on every install.
 - `:after [core/zsh]` puts `core/zsh` first if it is already selected. Both `:needs` and
@@ -60,8 +61,8 @@ The verbs are referred by `defmodule`; the list is `verbs` in `src/dot/module.cl
 | `os?` | True when running on the named OS or distro (`:linux`, `:macos`, `:arch`, ...) |
 | `on` | Keep steps for one OS or distro: `(on :macos step...)` |
 | `ctx` | The run context map (`:module`, `:module-dir`, `:repo`, `:host`, `:os`, `:distro`, `:arch`, `:dirs`, `:dry-run`) |
-| `here` | A path inside the module folder |
-| `host-file` | The module's `hosts/<host>/rel-path`, or nil |
+| `here` | A path inside the module folder; see [Your own files](#your-own-files) |
+| `host-file` | This host's copy of a file, or nil |
 | `home`, `config`, `bin`, `data`, `cache`, `state-home`, `units` | XDG path helpers; `units` is `~/.config/systemd/user` |
 | `mkdir` | Ensure directories exist |
 | `link` | `(link src... :into dir)` links each file under its own name; `(link src :to dest)` names it. `:desc` overrides the step name |
@@ -74,7 +75,23 @@ The verbs are referred by `defmodule`; the list is `verbs` in `src/dot/module.cl
 | `migration` | Add the steps of a `<module>/migrations/<yyyy-mm-dd>-<name>.clj` file |
 | `merge-json-step` | Deep-merge the module's JSON file (and the host copy) into a destination |
 
-`dot.module/checks` is called namespaced; see [Doctor and drift](#doctor-and-drift).
+`dot.module/checks`, `dot.module/resource` and `dot.module/layers` are called namespaced; see
+[Doctor and drift](#doctor-and-drift) and [Your own files](#your-own-files).
+
+## Your own files
+
+A module ships neutral defaults. What is yours goes in the config root (this checkout), outside
+the module folder, under the module's full name. The first copy that exists wins:
+
+1. `hosts/<host>/<module>/<rel>`
+2. `overrides/<module>/<rel>`
+3. `<module>/<rel>`
+
+`(dot.module/resource rel)` returns that copy, and `link`, `link-tree`, `shell-links` and
+`merge-json-step` use the same rule, so read with `resource` what a user may replace. `link-tree`
+and `(dot.module/layers rel)` combine folders file by file. `(here rel)` is always the module's
+own. A host's file can also sit in `overrides/<module>/hosts/<host>/<rel>`, which comes after
+`hosts/<host>/<module>/<rel>`. This host's files count towards a module's `changed` status.
 
 ## Package prefixes
 
@@ -210,7 +227,7 @@ the module's `:packages` and steps. The body takes the same steps as `install`.
 ## JSON settings
 
 `(merge-json-step desc "claude/settings.json" dest)` deep-merges the module's JSON
-file, and then the host's copy under `<module>/hosts/<host>/`, into `dest`. A `null`
+file (or its `overrides/<module>/` replacement), and then the host's copy, into `dest`. A `null`
 value removes the key.
 
 ## Shell snippets

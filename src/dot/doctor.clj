@@ -4,6 +4,7 @@
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
             [dot.os :as os]
+            [dot.system :as system]
             [dot.systemd :as systemd]))
 
 (declare module-problems link-problems unit-problems scan-roots dangling-links entries target inside-repo?)
@@ -46,8 +47,9 @@
                (str "unit " unit (when user? " (user)") " is not " (str/join " or " missing)))
       no-bus? (cons "cannot check user units: no user session bus"))))
 
-(defn- link-problems [{:keys [repo] :as env}]
-  (let [roots (distinct [(str (fs/absolutize repo)) (str (fs/real-path repo))])]
+(defn- link-problems [env]
+  (let [roots (distinct (mapcat (fn [root] [(str (fs/absolutize root)) (str (fs/real-path root))])
+                                (system/roots env)))]
     (for [link (distinct (mapcat (fn [[dir depth]] (dangling-links dir depth)) (scan-roots env)))
           :when (inside-repo? roots (target link))]
       (str "dangling link " link " -> " (fs/read-link link)))))

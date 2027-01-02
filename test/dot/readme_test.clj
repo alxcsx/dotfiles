@@ -1,14 +1,12 @@
 (ns dot.readme-test
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]]
+            [dot.catalog :as catalog]))
 
 (deftest every-module-has-a-linked-readme
   (let [index (slurp "README.md")
-        ;; glob skips hidden folders such as the lint hooks; test fixtures are not modules.
-        modules (->> (fs/glob "." "**/module.clj")
-                     (map (comp str #(fs/relativize "." %) fs/parent fs/normalize))
-                     (remove #(str/starts-with? % "test/")))]
+        modules (map :id (catalog/discover "."))]
     (is (seq modules))
     (doseq [module modules
             :let [readme (str module "/README.md")]]

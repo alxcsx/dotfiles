@@ -5,7 +5,7 @@
 (hl.env "LC_CTYPE" "pt_BR.UTF-8")
 
 ;; Both layouts loaded on every host; Alt+Shift cycles. First listed = boot
-;; default. Per-machine order lives in hosts/<hostname>/hypr/host.fnl
+;; default. Per-machine order lives in hosts/<hostname>/arch/desktop/hypr/host.fnl
 (local kb (or c.host.keyboard {:layout "us,br" :variant "intl,abnt2"}))
 
 (hl.config

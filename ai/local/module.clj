@@ -82,7 +82,7 @@
   "Install the preset of this host or hardware profile, asking before replacing an edited one."
   [dst host-preset models-dir profile rejected]
   (let [label #(if host-preset (:host (ctx)) (profile))
-        expected #(-> (str (or host-preset (here "profiles" (str (profile) ".ini"))))
+        expected #(-> (str (or host-preset (dot.module/resource (str "profiles/" (profile) ".ini"))))
                       slurp
                       (str/replace "__MODELS_DIR__" models-dir))
         differs? #(and (not @rejected) (fs/regular-file? dst) (not= (expected) (slurp (str dst))))]
@@ -117,7 +117,7 @@
 
 (defn- model-download-step [profile models-dir rejected]
   (let [host-manifest (host-file "models.manifest")
-        manifest (or host-manifest (here "models.manifest"))
+        manifest (or host-manifest (dot.module/resource "models.manifest"))
         args #(if host-manifest ["--host" (:host (ctx))] ["--profile" (profile)])
         label #(str/join " " (args))]
     (step "Download local AI models"

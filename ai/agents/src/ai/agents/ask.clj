@@ -312,7 +312,7 @@
                                    (cli/print-disabled (disabled/set-disabled! (:bin-dir ctx) arg1 (= flag "--disable")))
                                    0)
       "--watch" (do (cli/require-cli-args args 3) (apply watch-child ctx (take 3 args)))
-      "--guide" (do (print (slurp (str (fs/path (fs/parent (spec/roles-path ctx)) "DELEGATING.md")))) (flush) 0)
+      "--guide" (do (print (slurp (state/config-file (:env ctx) (fs/parent (fs/absolutize (:bin-dir ctx))) "DELEGATING.md"))) (flush) 0)
       "--sync" (do (disabled/sync! (:bin-dir ctx)) 0)
       "--disabled" (do (cli/print-disabled (disabled/entries (:bin-dir ctx)))
                        (doseq [entry (vals (cooldown/active ctx))]

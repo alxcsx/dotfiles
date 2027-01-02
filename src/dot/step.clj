@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [dot.answers :as answers]
             [dot.exec :as exec]
+            [dot.system :as system]
             [dot.ui :as ui]
             [malli.core :as m]
             [malli.error :as me]))
@@ -46,8 +47,8 @@
            (recur (next steps) (inc n) results exit)))
        {:exit exit :next-number n :results results}))))
 
-(defn- backup! [{:keys [repo state-dir] :as ctx} target]
-  (let [path (fs/path (if (fs/absolute? target) target (fs/path repo target)))]
+(defn- backup! [{:keys [state-dir] :as ctx} target]
+  (let [path (fs/path (if (fs/absolute? target) target (fs/path (system/root ctx :module-root) target)))]
     (when (or (fs/regular-file? path) (fs/sym-link? path))
       (let [absolute (str (fs/real-path (fs/parent path)) "/" (fs/file-name path))
             backup (str state-dir "/backups" absolute)]
@@ -55,7 +56,7 @@
         (fs/copy (fs/real-path path) backup {:replace-existing true})
         (ui/line! (ui/paint ctx :blue "[BACKUP]") " Saved " (ui/paint ctx :yellow target) " to " backup)))))
 
-(defn- run-action! [{:keys [verbose repo] :as ctx} {:keys [cmd backup interactive] action :fn}]
+(defn- run-action! [{:keys [verbose] :as ctx} {:keys [cmd backup interactive] action :fn}]
   (let [quiet? (not (or interactive verbose)), verbose? (and verbose (not interactive))]
     (when-let [target (cond
                         (string? backup) backup
@@ -64,7 +65,7 @@
     (when verbose? (ui/line! "\t" (ui/paint ctx :yellow "--- Verbose Output ---")))
     (try
       (if cmd
-        (select-keys @(exec/process {:cmd cmd :dir repo :in (if interactive :inherit "")
+        (select-keys @(exec/process {:cmd cmd :dir (system/root ctx :module-root) :in (if interactive :inherit "")
                                      :out (if quiet? :discard :inherit)
                                      :err (if quiet? :string :inherit)})
                      [:exit :err])

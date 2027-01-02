@@ -70,8 +70,8 @@
 
 (defn run-command!
   "Run an install action, forwarding stderr to the step and returning the exit status."
-  [{:keys [repo verbose]} cmd opts]
-  (let [{:keys [exit err]} @(process (merge {:cmd cmd :dir repo :in ""
+  [{:keys [repo module-root verbose]} cmd opts]
+  (let [{:keys [exit err]} @(process (merge {:cmd cmd :dir (or module-root repo) :in ""
                                              :out (if verbose :inherit :discard)
                                              :err :string}
                                             opts))]
@@ -136,8 +136,9 @@
        started)
     #(not (zero? (:exit @%)))))
 
-(defn- install-env [{:keys [repo dirs env dry-run]}]
-  (let [base (merge (into {} (System/getenv)) env
+(defn- install-env [{:keys [repo module-root dirs env dry-run]}]
+  (let [repo (or module-root repo) ; dot.system requires this namespace, so not system/root
+        base (merge (into {} (System/getenv)) env
                     (into {} (keep (fn [[k dir]] (when-let [path (dirs dir)] [k path])))
                           {"HOME" :home, "XDG_CONFIG_HOME" :config, "XDG_DATA_HOME" :data
                            "XDG_CACHE_HOME" :cache, "XDG_STATE_HOME" :state-home, "XDG_BIN_HOME" :bin}))

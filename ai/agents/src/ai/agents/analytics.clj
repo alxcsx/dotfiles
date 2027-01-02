@@ -177,7 +177,7 @@
                  events)
          config (fn [file]
                   (try
-                    (state/parse-json! (slurp (state/join-path (state/module-dir) "config" file)))
+                    (state/parse-json! (slurp (state/config-file env (state/module-dir) file)))
                     (catch Exception _ {})))
          runs (reduce-kv (fn [runs name quality]
                            (if (contains? runs name) (assoc-in runs [name :quality] quality) runs))
@@ -216,7 +216,7 @@
   "Roles, scored models and kits for the Herdr Models panel (`--ranking`, always JSON)."
   [env events days]
   (let [bin-dir (state/tool-bin-dir)
-        config #(state/parse-json! (slurp (state/join-path (state/module-dir) "config" %)))
+        config #(state/parse-json! (slurp (state/config-file env (state/module-dir) %)))
         report (analyze env (ranking/across-roles events) days)]
     (assoc (ranking/build (config "roles.json") (disabled/entries bin-dir)
                           (partial models/prices (models/catalog env))

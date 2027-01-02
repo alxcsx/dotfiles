@@ -2,11 +2,13 @@
   "What the screen asks for, done with the same functions as ./dotsh."
   (:require [babashka.fs :as fs]
             [dot.answers :as answers]
+            [dot.catalog :as catalog]
             [dot.doctor :as doctor]
             [dot.drift :as drift]
             [dot.main :as main]
             [dot.resolve :as resolve]
             [dot.state :as state]
+            [dot.system :as system]
             [dot.tui.markdown :as markdown]
             [dot.tui.state :as screen]
             [dot.tui.view.details :as details]))
@@ -22,8 +24,8 @@
 
 (defn- readme-lines
   "The module's README.md at width."
-  [{:keys [repo]} name width]
-  (let [file (fs/path repo name "README.md")]
+  [env name width]
+  (let [file (fs/path (system/root env :module-root) name "README.md")]
     (markdown/render (if (fs/regular-file? file)
                        (slurp (str file))
                        (str "No README.md in " name "."))
@@ -31,13 +33,13 @@
 
 (defn load-model
   "Every module this host can install with its status, and the host's list."
-  [{:keys [repo] :as env}]
+  [env]
   (try
     (let [listed (vec (distinct (resolve/host-modules env)))
           rows (state/read-state env)
           needed (binding [*err* (java.io.StringWriter.)]
                    (main/dependencies env listed))
-          names (map #(str (fs/relativize repo %)) (drift/module-dirs env))]
+          names (map :id (catalog/discover (system/root env :module-root)))]
       {:listed listed
        :modules (into [] (keep #(model-row env rows (set listed) needed %)) names)})
     (catch Exception e

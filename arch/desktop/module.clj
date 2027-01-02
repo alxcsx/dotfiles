@@ -16,8 +16,7 @@
 (declare hypr-links checked! stage-lua! publish-lua! hypr-build! video-mimes)
 
 (install
-  (let [base (here "hypr")
-        overlay (host-file "hypr")
+  (let [[base & overlays] (dot.module/layers "hypr")
         hypr (config "hypr")
         template (host-file "noctalia-settings.toml")
         settings (state-home "noctalia" "settings.toml")]
@@ -33,8 +32,8 @@
      (link-tree "fontconfig" (config "fontconfig"))
      (link-tree "mpv" (config "mpv"))
      (step "Build Hyprland config (Fennel to Lua)"
-       (hypr-build! (config) base overlay))
-     (hypr-links overlay hypr)
+       (hypr-build! (config) base overlays))
+     (mapcat #(hypr-links % hypr) overlays)
      (step "Reload Hyprland config"
        :when (and (seq (os/env (ctx) "HYPRLAND_INSTANCE_SIGNATURE"))
                   (which "hyprctl"))
@@ -58,9 +57,8 @@
      (systemd/systemd-reload (ctx) {:user? true})]))
 
 (defn- hypr-links [source dest]
-  (when source
-    (mapcat #(link % :to (fs/path dest (fs/relativize source %)))
-            (remove #(str/ends-with? (str %) ".fnl") (link/files-under source)))))
+  (mapcat #(link % :to (fs/path dest (fs/relativize source %)))
+          (remove #(str/ends-with? (str %) ".fnl") (link/files-under source))))
 
 (defn- checked! [label source opts & args]
   (try
@@ -121,7 +119,7 @@
                                         "; recovery files: " previous)))
                             {:file (str target) :keep-build? (boolean (seq unrestored))} e))))))))
 
-(defn- hypr-build! [config-dir base overlay]
+(defn- hypr-build! [config-dir base overlays]
   (let [fennel (or (fs/which "fennel") (throw (ex-info "fennel not found; cannot build Hyprland config" {})))
         checker (if-let [luajit (fs/which "luajit")]
                   [(str luajit) "-bl"]
@@ -133,7 +131,7 @@
           keep-build? (volatile! false)]
       (try
         (let [staging (fs/create-dirs (fs/path build "lua"))]
-          (stage-lua! staging (cond-> [base] overlay (conj overlay)) fennel checker)
+          (stage-lua! staging (cons base overlays) fennel checker)
           (publish-lua! build (fs/path config-dir "hypr")))
         (catch Exception e
           (vreset! keep-build? (:keep-build? (ex-data e)))

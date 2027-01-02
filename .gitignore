@@ -11,7 +11,8 @@ __pycache__/
 /extra/herdr/herdr-app/mods/**/jsconfig.json
 # Hyprland config is compiled from Fennel at install time
 /arch/desktop/hypr/*.lua
-/arch/desktop/hosts/*/hypr/*.lua
+/hosts/*/arch/desktop/hypr/*.lua
+/overrides/arch/desktop/**/*.lua
 .lsp/
 /.cache/
 .clj-kondo/.cache/

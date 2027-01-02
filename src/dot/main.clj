@@ -289,7 +289,8 @@
           (do (ui/line! (ui/paint env :green "[OK]") " All tasks complete! 🎉\n") 0))))))
 
 (defn cli-env
-  "The context of a run in the current checkout."
+  "The context of a run in the current checkout. :repo is that checkout, where the engine, config and
+  module roots all are unless set (see dot.system/root)."
   []
   (let [vars (into {} (System/getenv))
         env (os/platform vars)]

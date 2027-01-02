@@ -1,0 +1,10 @@
+# Aliases name a use, not a model: local-code (coding agents), local-read (summaries, email,
+# documents: fewest made-up facts), local-general (questions), local-fast (short tasks; every profile).
+# alias|profiles|hf_repo|filename|approx_gb
+local-code|gpu-16gb|bartowski/Qwen4-35B-A3B-GGUF|Qwen4-35B-A3B-Q4_K_M.gguf|35
+local-code|gpu-8gb|ornith-ai/Ornith-1.5-9B-GGUF|Ornith-1.5-9B-Q4_K_M.gguf|6
+local-read|gpu-16gb|unsloth/gemma-4-26B-A4B-it-GGUF|gemma-4-26B-A4B-it-MXFP4_MOE.gguf|17
+local-read|gpu-8gb|unsloth/gemma-4-E4B-it-GGUF|gemma-4-E4B-it-Q4_K_M.gguf|5
+local-general|gpu-16gb|unsloth/Qwen3.5-9B-GGUF|Qwen3.5-9B-UD-Q6_K_XL.gguf|9
+local-general|gpu-8gb|unsloth/Qwen3.5-9B-GGUF|Qwen3.5-9B-Q4_K_M.gguf|6
+local-fast|gpu-16gb,gpu-8gb,cpu|unsloth/Qwen3.5-4B-GGUF|Qwen3.5-4B-Q4_K_M.gguf|3

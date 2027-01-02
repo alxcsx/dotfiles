@@ -2,6 +2,7 @@
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
             [dot.os :as os]
+            [dot.system :as system]
             [dot.systemd :as systemd]))
 
 (declare dangling? resolved-target removal-step file-steps files-under resolved-path inside?)
@@ -33,40 +34,45 @@
           entries)))
 
 (defn link-dir-content
+  "Link the files of src-dir into dest-dir. A vector of folders is combined, the later one winning."
   ([src-dir dest-dir] (link-dir-content {} src-dir dest-dir))
   ([{:keys [backup prune] :or {backup true}} src-dir dest-dir]
-   (let [src (fs/real-path src-dir)
+   (let [srcs (mapv fs/real-path (if (sequential? src-dir) src-dir [src-dir]))
+         files (into (sorted-map)
+                     (for [src srcs
+                           file (files-under src #(fs/regular-file? % {:nofollow-links true}))]
+                       [(str (fs/relativize src file)) file]))
          steps (into []
-                     (mapcat (fn [file]
-                               (let [rel (fs/relativize src file)
-                                     dest (fs/path dest-dir rel)]
+                     (mapcat (fn [[rel file]]
+                               (let [dest (fs/path dest-dir rel)]
                                  (file-steps (str "Link " rel " (" file " -> " dest ")")
                                              backup file dest))))
-                     (files-under src #(fs/regular-file? % {:nofollow-links true})))]
+                     files)]
      (if (and prune (fs/directory? dest-dir))
        (let [paths (files-under (fs/real-path dest-dir) dangling?)
-             owned? (fn [{:keys [repo]} link]
+             owned? (fn [ctx link]
                       (when (dangling? link)
                         (let [target (resolved-path (resolved-target link (fs/read-link link)) 40)]
-                          (or (inside? target src)
-                              (inside? target (when repo (resolved-path (fs/absolutize repo) 40)))))))]
+                          (some #(inside? target %)
+                                (concat srcs (map (fn [root] (resolved-path (fs/absolutize root) 40))
+                                                  (system/roots ctx)))))))]
          (cond-> steps (seq paths) (conj (removal-step "Prune stale links" owned? paths))))
        steps))))
 
-(defn link-shell-module [{:keys [dirs repo] :as ctx} module-name module-dir]
-  (let [src (fs/path (fs/absolutize module-dir) "shell")
+(defn link-shell-module [{:keys [dirs] :as ctx} module-name module-dir]
+  (let [module-dir (fs/absolutize module-dir)
         zdot (os/env ctx "ZDOTDIR")
         conf (fs/path (or (not-empty zdot) (fs/path (:config dirs) "zsh")) "conf.d")
-        repo (fs/real-path repo)
+        repos (mapv fs/real-path (system/roots ctx))
         check! (fn [dir]
-                 (when (inside? (resolved-path (fs/absolutize dir) 40) repo)
+                 (when (some #(inside? (resolved-path (fs/absolutize dir) 40) %) repos)
                    (throw (ex-info (str dir " resolves inside the repo; refusing to link shell modules")
                                    {:dir dir}))))]
     (check! conf)
     (into [] (mapcat (fn [kind]
-                       (let [snippet (fs/path src (str kind ".zsh"))
+                       (let [snippet (system/resource ctx module-dir (str "shell/" kind ".zsh"))
                              dest-dir (fs/path conf kind)]
-                         (when (fs/regular-file? snippet)
+                         (when (and snippet (fs/regular-file? snippet))
                            (check! dest-dir)
                            (link-file {:desc (str "Shell module '" module-name "' (" kind ")")}
                                       snippet (fs/path dest-dir (str module-name ".zsh")))))))

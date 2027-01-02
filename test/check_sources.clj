@@ -4,6 +4,7 @@
   (:require [babashka.fs :as fs]
             [babashka.process :as proc]
             [clojure.string :as str]
+            [dot.catalog :as catalog]
             [dot.compat :as compat]
             [dot.module :as module]
             [dot.os :as os]))
@@ -35,11 +36,9 @@
   "Every step of every module that supports this OS."
   [{:keys [repo] :as env}]
   (concat (compat/compat-ensure-deps env)
-          (for [file (sort (map str (fs/glob repo "**/module.clj")))
-                :when (not (re-find #"^(src|test)/" (str (fs/relativize repo file))))
-                :let [dir (str (fs/parent file))
-                      {:keys [requires install] constraints :os} (module/load-module dir)
-                      ctx (assoc env :module (str (fs/relativize repo dir)) :module-dir dir)]
+          (for [{:keys [id dir]} (catalog/discover repo)
+                :let [{:keys [requires install] constraints :os} (module/load-module dir)
+                      ctx (assoc env :module id :module-dir dir)]
                 :when (or (empty? constraints) (apply os/is-os env constraints))
                 step (concat (requires ctx) (install ctx))]
             (assoc step :ctx ctx))))
@@ -47,7 +46,8 @@
 (defn- urls
   "Addresses written in the modules, plus those in plain commands. Ones completed at run time are skipped."
   [{:keys [repo]} steps]
-  (let [files (cons (fs/path repo "src/dot/compat.clj") (fs/glob repo "**/module.clj"))
+  (let [files (cons (fs/path repo "src/dot/compat.clj")
+                    (map #(fs/path (:dir %) "module.clj") (catalog/discover repo)))
         written (mapcat #(re-seq #"https://[^\s\"')]+" (slurp (str %))) files)
         commands (for [{:keys [cmd ctx]} steps
                        :when cmd

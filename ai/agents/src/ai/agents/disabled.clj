@@ -68,7 +68,8 @@
             text (slurp path)]
         (spit path (omp-sync/render text
                                     (yaml/parse-string text)
-                                    (state/parse-json! (slurp (tool-file bin-dir "config" "roles.json")))
+                                    (state/parse-json! (slurp (spec/roles-path {:bin-dir bin-dir
+                                                                                :env (into {} (System/getenv))})))
                                     providers
                                     #(not (disabled? model-off "omp" %))))))))
 

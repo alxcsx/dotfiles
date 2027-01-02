@@ -49,10 +49,10 @@
     ("array" "array-add") (str/replace value #"[\s()]" "")
     value))
 
-(defn- install-brew! [{:keys [repo]}]
+(defn- install-brew! [ctx]
   (let [{:keys [exit out]} @(proc/process {:cmd ["curl" "-fsSL" "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"]
                                            :out :string :err :inherit})]
     (if (zero? exit)
-      (:exit @(exec/process {:cmd ["/bin/bash" "-s"] :dir repo :in out :elevated? true
+      (:exit @(exec/process {:cmd ["/bin/bash" "-s"] :dir (system/root ctx :engine-root) :in out :elevated? true
                              :extra-env {"NONINTERACTIVE" "1"} :out :inherit :err :inherit}))
       exit)))

@@ -40,11 +40,13 @@
   [ctx root]
   (let [git (fn [& args]
               (let [{:keys [exit out]} (proc/run-capture {:cmd (into ["git" "-C" (str root)] args) :env (:env ctx)} 5000)]
-                (when (zero? exit) (str/trim out))))]
+                (when (zero? exit) (str/trim out))))
+        override (fs/path root ".." ".." "overrides" "ai" "agents")]
     (try
       (when-let [commit (git "rev-parse" "--short=12" "HEAD")]
         (state/omap "commit" commit
-                    "dirty" (not= "" (git "status" "--porcelain" "--" "."))))
+                    "dirty" (not= "" (apply git "status" "--porcelain" "--" "."
+                                            (when (fs/directory? override) [(str (fs/normalize override))])))))
       (catch Exception _ nil))))
 
 (defn- role-config
