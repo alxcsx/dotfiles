@@ -1,7 +1,8 @@
 (ns dot.answers
   "The answers to the questions steps declare with :ask. In order: a command-line flag, this host's
    local answer, the tracked hosts/<host>/answers.edn, the console prompt, the default. Flags and
-   console answers are kept locally; only save-host! writes the tracked file."
+   console answers are kept locally; only save-host! writes the tracked file. The Git identity is
+   never kept or read from a file, since the tracked ones are public."
   (:require [babashka.fs :as fs]
             [clojure.edn :as edn]
             [clojure.string :as str]
@@ -9,6 +10,10 @@
 
 (declare preset stored remember! read-answers write-answers! fits? steps-of applies?
          declared-types flag-problem answers-file)
+
+(def never-saved
+  "Ids whose answers are personal: asked each time they are needed."
+  #{"git-name" "git-email"})
 
 (defn question
   "The step's question as {:id :type :text :default :hint}, or nil when it asks nothing."
@@ -32,7 +37,7 @@
 (defn saved
   "This host's local answers, id to value."
   [{:keys [state-dir] :as env}]
-  (if state-dir (read-answers (answers-file env)) {}))
+  (if state-dir (apply dissoc (read-answers (answers-file env)) never-saved) {}))
 
 (defn host-file
   "The tracked answers of this host."
@@ -98,14 +103,15 @@
                  [:host (if (and repo host) (read-answers (host-file ctx)) {})]]]
     (first (for [[source answers] sources
                  :let [value (get answers id)]
-                 :when (fits? asked value)]
+                 :when (and (not (never-saved id)) (fits? asked value))]
              {:value value :source source}))))
 
 (defn- remember!
   "Merge answers into this host's local ones."
   [{:keys [state-dir] :as env} answers]
-  (when state-dir
-    (write-answers! (answers-file env) (merge (saved env) answers))))
+  (let [kept (apply dissoc answers never-saved)]
+    (when (and state-dir (seq kept))
+      (write-answers! (answers-file env) (merge (saved env) kept)))))
 
 (defn- read-answers [file]
   (if (fs/regular-file? file)
@@ -115,7 +121,7 @@
 (defn- write-answers!
   "One answer per line, sorted, so the tracked file diffs cleanly."
   [file answers]
-  (let [entries (for [[id value] (sort answers)] (str (pr-str id) " " (pr-str value)))]
+  (let [entries (for [[id value] (sort (apply dissoc answers never-saved))] (str (pr-str id) " " (pr-str value)))]
     (fs/create-dirs (fs/parent file))
     (spit (fs/file file) (str "{" (str/join "\n " entries) "}\n"))))
 

@@ -7,7 +7,7 @@
             [malli.core :as m]
             [malli.error :as me]))
 
-(declare interpret! perform! decline!)
+(declare interpret! perform! decline! resolve-answer announce! run-action!)
 
 (defn command
   "The step's argv. A :cmd given as a function of ctx is only called here, when it is needed."
@@ -55,7 +55,7 @@
         (fs/copy (fs/real-path path) backup {:replace-existing true})
         (ui/line! (ui/paint ctx :blue "[BACKUP]") " Saved " (ui/paint ctx :yellow target) " to .backups/")))))
 
-(defn- execute! [{:keys [verbose repo] :as ctx} {:keys [cmd backup interactive] action :fn}]
+(defn- run-action! [{:keys [verbose repo] :as ctx} {:keys [cmd backup interactive] action :fn}]
   (let [quiet? (not (or interactive verbose)), verbose? (and verbose (not interactive))]
     (when-let [target (cond
                         (string? backup) backup
@@ -76,6 +76,13 @@
            :err (when quiet? (str out))}))
       (finally
         (when verbose? (ui/line! "\t" (ui/paint ctx :yellow "----------------------")))))))
+
+(defn- execute!
+  "Run the step's action. An interactive one gets the real terminal from a frontend."
+  [ctx {:keys [interactive] :as step}]
+  (if interactive
+    (exec/with-terminal ctx #(run-action! ctx step) #(not (zero? (:exit %))))
+    (run-action! ctx step)))
 
 (def ^:private step-schema
   [:and
@@ -109,7 +116,8 @@
   (if (= mode :plan)
     :planned
     (do
-      (ui/step! ctx desc)
+      (exec/check-stopped! ctx)
+      (announce! ctx desc)
       (cond
         (and skip-if (skip-if ctx))
         (do (ui/result! ctx :green "[SKIP]" (ui/prefix ctx) " Skipping step \"" desc "\". Condition already met.")
@@ -122,13 +130,27 @@
         (= mode :dry-run) (perform! :dry-run ctx step)
         :else (perform! :run ctx step)))))
 
+(defn- announce! [{:keys [frontend module counted?] :as ctx} desc]
+  (when frontend
+    ((:on-step frontend) {:module module :desc desc :counted? counted?}))
+  (ui/step! ctx desc))
+
+(defn- resolve-answer
+  "The answer to a step's question. A dry run never prompts: only a flag or a saved answer counts.
+   A prompt needs the real terminal."
+  [{:keys [dry-run] :as ctx} asked]
+  (let [given (answers/preset ctx asked)]
+    (cond
+      dry-run given
+      (some? given) given
+      :else (exec/with-terminal ctx #(answers/answer ctx asked)))))
+
 (defn- perform!
   "Preview or execute a step whose conditions are met, once its question is answered."
   [mode ctx {:keys [desc cmd backup] :as step}]
   (let [asked (answers/question step ctx)
         dry? (= mode :dry-run)
-        ;; A dry run never prompts: only a flag or a saved answer can decline there.
-        answer (when asked ((if dry? answers/preset answers/answer) ctx asked))]
+        answer (when asked (resolve-answer (assoc ctx :dry-run dry?) asked))]
     (cond
       (false? answer) (decline! ctx desc asked)
       dry? (do (ui/result! ctx :yellow "[DRY-RUN]" "Would execute: " (if cmd (str/join " " (command step ctx)) desc))

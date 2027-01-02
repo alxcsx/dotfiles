@@ -1,14 +1,12 @@
 (ns dot.tui
-  "Entry point of the dotsh interface. Runs the screen until it asks to leave, and runs install on the
-   plain terminal in between. charm.clj is fetched and loaded here only, so ./dot never needs it."
+  "Entry point of the dotsh interface. Runs the screen until it quits, and lends the plain terminal
+   to a running install in between. charm.clj is fetched and loaded here only, so ./dot never needs it."
   (:require [babashka.deps :as deps]
             [dot.main :as main]
             [dot.tui.aside :as aside]
             [dot.tui.effects :as effects]
             [dot.tui.state :as state]
             [dot.ui :as ui]))
-
-(declare install!)
 
 (def ^:private charm {'de.timokramer/charm.clj {:mvn/version "0.2.126"}})
 
@@ -18,16 +16,17 @@
       (ui/line! "[!] Cannot determine the host name; set DOT_HOST.")
       (System/exit 1))
     (deps/add-deps {:deps charm})
-    (let [run (requiring-resolve 'dot.tui.program/run)]
+    (let [run (requiring-resolve 'dot.tui.program/run)
+          cancel! (requiring-resolve 'dot.tui.install/cancel!)
+          job (atom nil)]
       (loop [screen (state/initial (effects/load-model env) (ui/tty?))]
-        (let [screen (run env screen)]
-          (when (= :install (get-in screen [:effect :kind]))
-            (recur (install! env screen))))))))
-
-(defn- install!
-  "Step aside for the install the screen asked for, then return the screen that shows its result."
-  [env {:keys [effect] :as screen}]
-  (let [{:keys [modules dry-run?]} effect
-        title (str "dotsh · " (if dry-run? "dry run" "install"))
-        {:keys [exit log]} (aside/run screen title #(effects/install env effect))]
-    (state/installed screen exit log (effects/load-model env) modules)))
+        (let [screen (run env job screen)
+              effect (:effect screen)]
+          (if (= :aside (:kind effect))
+            (do (aside/hand-over screen effect)
+                (recur (state/returned screen)))
+            (when-let [running @job]
+              ;; Ends a run that Ctrl-C interrupted, and the worker thread of a finished one.
+              (let [stopped? (not (realized? (:worker running)))]
+                (cancel! running)
+                (System/exit (if stopped? 130 0))))))))))

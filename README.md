@@ -13,19 +13,27 @@ usage.
 
 | Tab | What it does |
 |---|---|
-| Modules | Tick modules and yes/no options, tick "Dry run", then press Install or Doctor |
-| Doctor | `doctor` for the ticked modules and their dependencies |
+| Modules | Tick modules and yes/no options, tick "Dry run", then press Install or Doctor. Install shows its progress here |
+| Doctor | What `./dot doctor` reports for this host; the Doctor button checks the ticked modules instead |
 | Drift | `drift` |
-| Log | What the installer printed in the last install |
+| Log | Everything the last or running install printed |
 
 Keys: `↑`/`↓` move or scroll, space or enter toggles or presses, `tab`, `←`/`→` or `1`-`4` change
-tabs, `r` runs a report again, `q` quits.
+tabs, `r` runs a report again, `q` quits. The mouse clicks tabs, checkboxes and buttons, and the
+wheel scrolls. Hold shift to select text with the mouse in most terminals.
 
 The ticked modules start as this host's selection or list. Install saves them as the selection (see
 `select` below) and keeps every shown option's tick as the answer, like `--yes` and `--no`. A dry run
-saves nothing. Install runs on the plain terminal, so passwords and text questions are asked there;
-press Enter to go back. Ctrl-C there quits. The Log tab holds the installer's own lines, not what
-commands print straight to the terminal (`--verbose` is not offered).
+saves nothing.
+
+Install runs inside the interface, with a progress bar by step, the current step and its last output
+line. `Ctrl-C` stops it and quits.
+
+- Popups ask for the Git name and email and the hardware profile before it starts, and for the
+  admin password when a command needs it and it is not cached. `Esc` cancels. The Git identity is
+  never saved, and the password only goes to the elevation command's input.
+- Logins and other prompts get the plain terminal. The interface comes back by itself, after Enter
+  only when the step failed.
 
 The first start downloads [charm.clj](https://github.com/TimoKramer/charm.clj); `./dot` never needs
 it.

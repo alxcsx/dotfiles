@@ -8,13 +8,14 @@
               "arch:libatomic"] ; node needs it
    :require [[babashka.fs :as fs]
              [clojure.string :as str]
-             [dot.systemd :as systemd]]})
+             [dot.systemd :as systemd]
+             [dot.ui :as ui]]})
 
 (declare mise-step git-identity-step migrate-gitconfig-step npm-typescript-step macos-podman-step)
 
 (install
-  (git-identity-step "Set default Git name" "user.name" "full name")
-  (git-identity-step "Set global Git email" "user.email" "email")
+  (git-identity-step "Set default Git name" "user.name" "git-name" "full name")
+  (git-identity-step "Set global Git email" "user.email" "git-email" "email")
   (migrate-gitconfig-step)
   (mise-step)
   (mise "python")
@@ -42,12 +43,14 @@
     :unless (which "mise")
     (sh "sh" "-c" "installer=$(curl -fsSL https://mise.run) && printf '%s\\n' \"$installer\" | sh")))
 
-(defn- git-identity-step [desc key prompt]
+(defn- git-identity-step [desc key id prompt]
   (step desc
     :when (str/blank? (out "git" "config" "--global" key))
-    :interactive true
-    (sh "bash" "-c" "read -r -p \"$1\" value && git config --global \"$2\" \"$value\""
-        "bash" (str "  -> Enter your " prompt " for Git: ") key)))
+    :ask {:id id :question (str "Enter your " prompt " for Git") :default ""}
+    (let [value (:answer (ctx))]
+      (if (and (str/blank? value) (not (ui/console?)))
+        false
+        (sh "git" "config" "--global" key value)))))
 
 (defn- migrate-gitconfig-step []
   (let [old (home ".gitconfig")

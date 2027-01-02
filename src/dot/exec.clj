@@ -5,19 +5,44 @@
             [clojure.string :as str]
             [dot.ui :as ui]))
 
-(declare ^:dynamic *session* stdin-tty? refresh-sudo! install-env)
+(declare ^:dynamic *session* stdin-tty? refresh-sudo! keep-alive! install-env on-terminal without-prompt)
 
 (defn tty-input? []
   (boolean (and *session* @(:tty? *session*))))
 
+(defn check-stopped!
+  "Throw once the frontend of this run asked it to stop."
+  [{:keys [frontend]}]
+  (when (some-> frontend :stopped? deref)
+    (throw (ex-info "Stopped." {}))))
+
+(defn with-terminal
+  "Call f with the real terminal. A frontend that owns the screen steps aside for it and gets it back;
+   failed? tells it from f's result whether there is something left to read."
+  ([ctx f] (with-terminal ctx f (constantly false)))
+  ([{:keys [frontend]} f failed?]
+   (if frontend
+     ((:terminal! frontend) f failed?)
+     (f))))
+
 (defn process
-  "Start a command. Direct sudo commands and installers that invoke sudo share a run-scoped cache."
+  "Start a command. Direct sudo commands and installers that invoke sudo share a run-scoped cache.
+   Under a frontend, output is not discarded, and a command that may prompt gets the terminal."
   [{:keys [cmd elevated?] :as opts}]
-  (let [sudo? (= "sudo" (first cmd))
-        tty? (and (or sudo? elevated?) (tty-input?))]
-    (when tty? @(:sudo *session*))
-    (proc/process (cond-> (dissoc opts :elevated?)
-                    (and sudo? (not tty?)) (assoc :cmd (into ["sudo" "-n"] (next cmd)))))))
+  (let [frontend (:frontend *session*)
+        sudo? (= "sudo" (first cmd))
+        tty? (and (or sudo? elevated?) (tty-input?))
+        opts (cond-> (dissoc opts :elevated?)
+               (and frontend (= :discard (:out opts))) (assoc :out :inherit))]
+    (check-stopped! *session*)
+    (cond
+      (and frontend tty?) (if (= :cached ((:sudo! frontend)))
+                            (do @(:keepalive *session*)
+                                (proc/process (cond-> opts sudo? without-prompt)))
+                            (on-terminal opts))
+      (and frontend (or (= :inherit (:in opts)) (:inherit opts))) (on-terminal opts)
+      :else (do (when tty? @(:sudo *session*))
+                (proc/process (cond-> opts (and sudo? (not tty?)) without-prompt))))))
 
 (defn which [program]
   (if-let [paths (:paths *session*)]
@@ -60,7 +85,9 @@
         session {:paths (str/split (env "PATH") #":" -1)
                  :tty? (delay (and (not (:dry-run ctx)) (stdin-tty?)))
                  :stopped? stopped?
-                 :sudo (delay (vreset! keepalive (refresh-sudo!)))}]
+                 :frontend (:frontend ctx)
+                 :sudo (delay (vreset! keepalive (refresh-sudo!)))
+                 :keepalive (delay (vreset! keepalive (keep-alive!)))}]
     (binding [*session* session
               proc/*defaults* (assoc proc/*defaults* :env env
                                      :program-resolver (fn [{:keys [program]}]
@@ -85,12 +112,29 @@
   (when-not (zero? (:exit @(proc/process {:cmd ["sudo" "-v"] :inherit true})))
     (throw (ex-info "Sudo authentication failed; installation requires admin rights." {})))
   (ui/line! "[OK] Sudo credentials cached.")
+  (keep-alive!))
+
+(defn- keep-alive! []
   (future
     (loop []
       (Thread/sleep refresh-ms)
       (when-not @(:stopped? *session*)
         @(proc/process {:cmd ["sudo" "-n" "-v"] :in :inherit :out :discard :err :discard})
         (recur)))))
+
+(defn- without-prompt
+  "sudo that fails instead of prompting."
+  [{:keys [cmd] :as opts}]
+  (assoc opts :cmd (into ["sudo" "-n"] (next cmd))))
+
+(defn- on-terminal
+  "Run the command to its end while it has the terminal."
+  [opts]
+  (with-terminal *session*
+    #(let [started (proc/process opts)]
+       @started
+       started)
+    #(not (zero? (:exit @%)))))
 
 (defn- install-env [{:keys [repo dirs env dry-run]}]
   (let [base (merge (into {} (System/getenv)) env

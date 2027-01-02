@@ -2,7 +2,7 @@
   (:require [babashka.fs :as fs]
             [babashka.process :as proc]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [dot.step :as step]))
 
 (declare run)
@@ -78,6 +78,27 @@
         (is (zero? (:exit result)))
         (is (not (str/includes? (:err result) "--- Verbose Output ---")))
         (is (= {:out :discard :err :string} (select-keys (first @calls) [:out :err])))))))
+
+(deftest a-frontend-sees-each-step-and-lends-the-terminal-to-interactive-ones
+  (let [events (atom [])
+        stopped? (atom false)
+        frontend {:stopped? stopped?
+                  :on-step #(swap! events conj (:desc %))
+                  :terminal! (fn [f failed?]
+                               (swap! events conj :lent)
+                               (let [result (f)]
+                                 (swap! events conj (if (failed? result) :failed :fine))
+                                 result))}
+        ctx {:module "m" :repo "." :frontend frontend :halt? false}]
+    (run :run ctx [{:desc "quiet" :fn (constantly true)}
+                   {:desc "skipped" :interactive true :skip-if (constantly true) :fn (constantly true)}
+                   {:desc "prompts" :interactive true :fn (constantly false)}])
+    (is (= ["quiet" "skipped" "prompts" :lent :failed] @events))
+    (testing "a stopped run starts no further step"
+      (reset! stopped? true)
+      (reset! events [])
+      (is (= 1 (:exit (run :run ctx [{:desc "late" :fn (fn [_] (swap! events conj :ran))}]))))
+      (is (= [] @events)))))
 
 (deftest invalid-steps-are-refused
   (let [ctx {:module "fixture" :repo "."}]

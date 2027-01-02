@@ -216,7 +216,8 @@
 (defn- install-module! [{:keys [module halt? dry-run] :as ctx} {:keys [requires install]}]
   (ui/module! ctx module)
   (try
-    (let [mode (if dry-run :dry-run :run)
+    (let [ctx (assoc ctx :counted? true)
+          mode (if dry-run :dry-run :run)
           migrated (:exit (migrate/run-pending! ctx 1 (migrate/module-migrations ctx)))
           required (when-not (and halt? (pos? migrated))
                      (step/run-steps! mode ctx (requires ctx)))]
@@ -259,7 +260,8 @@
         (let [{:keys [module-dir] :as definition} (definitions module)
               exit (install-module! (assoc env :module module :module-dir module-dir) definition)]
           (if (zero? exit)
-            (do (when-not dry-run
+            (do (exec/check-stopped! env)
+                (when-not dry-run
                   (try (state/write-installed! env module)
                        (catch java.io.IOException _ (fail (str "Cannot update " state-file)))))
                 (recur (next pending) failed))

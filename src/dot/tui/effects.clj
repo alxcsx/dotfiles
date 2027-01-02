@@ -36,10 +36,13 @@
                 :modules modules
                 :options (binding [*out* (java.io.StringWriter.)
                                    *err* (java.io.StringWriter.)]
-                           (filterv #(= :yes-no (:type %)) (answers/questions env (resolve/plan env modules))))}
+                           (answers/questions env (resolve/plan env modules)))}
                (catch Exception e
                  {:type :options :modules modules :options [] :error (ex-message e)}))
-    :doctor {:type :doctor :lines (captured #(doctor/run! env (resolve/plan env modules)))}
+    ;; Without modules, what ./dot doctor reports for this host.
+    :doctor {:type :doctor :lines (captured #(if modules
+                                               (doctor/run! env (resolve/plan env modules))
+                                               (main/run-cli! ["doctor"] (constantly env))))}
     :drift {:type :drift :lines (captured #(drift/run! env))}))
 
 (defn install
@@ -47,7 +50,11 @@
    ./dot would. A dry run only previews. Returns the exit status."
   [env {:keys [modules answers dry-run?]}]
   (let [cli (fn [args] (main/run-cli! (vec args) (constantly env)))
-        flags (mapcat (fn [[id yes?]] [(if yes? "--yes" "--no") id]) answers)
+        flags (mapcat (fn [[id value]]
+                        (if (string? value)
+                          ["--set" (str id "=" value)]
+                          [(if value "--yes" "--no") id]))
+                      answers)
         install-args (concat ["install"] flags modules)]
     (if dry-run?
       (cli (cons "--dry-run" install-args))
@@ -55,6 +62,19 @@
         (if (zero? selected)
           (cli install-args)
           selected)))))
+
+(defn step-total
+  "How many steps installing the modules goes through, or 0 when that cannot be told."
+  [env modules]
+  (try
+    (binding [*out* (java.io.StringWriter.)
+              *err* (java.io.StringWriter.)]
+      (let [{:keys [modules definitions]} (resolve/plan env modules)]
+        (reduce + (for [module modules
+                        :let [{:keys [module-dir requires install]} (definitions module)
+                              ctx (assoc env :module module :module-dir module-dir)]]
+                    (+ (count (requires ctx)) (count (install ctx)))))))
+    (catch Exception _ 0)))
 
 (defn- installable?
   "False for a module made for another OS."

@@ -258,7 +258,7 @@
 (defn run-now!
   "Run steps from inside another step, stopping at the first failure; returns the exit status."
   [& steps]
-  (:exit (step/run-steps! :run (assoc *ctx* :halt? true) (flat steps))))
+  (:exit (step/run-steps! :run (assoc (dissoc *ctx* :counted?) :halt? true) (flat steps))))
 
 ;; --- JSON settings ---
 

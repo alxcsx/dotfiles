@@ -49,6 +49,27 @@
         (is (= "name=a=b" (last (log-lines env))))
         (is (= {"go" false "name" "a=b"} (answers/saved env)))))))
 
+(deftest the-git-identity-is-never-kept-or-read-back
+  (fs/with-temp-dir [root {}]
+    (let [env (assoc (make-env root) :answer-flags {"git-name" "Somebody" "git-email" "a@example.org" "go" true})
+          name-question {:id "git-name" :type :text :text "Name" :default ""}]
+      (answers/save! env)
+      (is (= {"go" true} (answers/saved env)))
+      (with-redefs [ui/ask-input (fn [ctx & _]
+                                   ((:on-console-answer ctx) "Typed")
+                                   "Typed")]
+        (is (= "Typed" (answers/answer (dissoc env :answer-flags) name-question))))
+      (is (not (str/includes? (slurp (str (fs/path (:state-dir env) "answers" (str (:host env) ".edn")))) "git-")))
+      (testing "a hand-written entry is neither read nor carried to the tracked file"
+        (spit (str (fs/path (:state-dir env) "answers" (str (:host env) ".edn"))) "{\"git-name\" \"Hand\" \"go\" true}")
+        (is (= "" (answers/answer (dissoc env :answer-flags) name-question)))
+        (answers/save-host! env)
+        (is (not (str/includes? (slurp (answers/host-file env)) "git-name"))))
+      (testing "only the identity: nothing is written at all"
+        (answers/reset-local! env)
+        (answers/save! (assoc env :answer-flags {"git-name" "Somebody"}))
+        (is (not (fs/exists? (fs/path (:state-dir env) "answers" (str (:host env) ".edn")))))))))
+
 (deftest previews-save-nothing
   (fs/with-temp-dir [root {}]
     (let [env (make-env root)]

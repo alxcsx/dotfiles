@@ -85,6 +85,8 @@ A step that needs a decision declares it with `:ask`. Modules never prompt by ha
   directory. A default taken with no console is not saved. Only `./dot options --save-host`
   writes the tracked file.
 - Secrets are not questions: read them from the console in the body and never save them.
+- The Git identity (`git-name`, `git-email`) is a question whose answer is never saved or read
+  from a file, since tracked answers are public. See `never-saved` in `src/dot/answers.clj`.
 
 `(dot.answers/questions env plan)` returns the applying questions of a resolved plan as
 `{:module :id :type :text :default :saved :source}` maps, without running any step. `:saved`
@@ -122,12 +124,30 @@ calls the same functions as the CLI and never parses its output.
 
 | Namespace | Concern |
 |---|---|
-| `dot.tui` | Entry point: adds charm.clj, loops between the screen and install |
-| `dot.tui.state` | Pure data and key handling; work to do is returned as `:effect` |
-| `dot.tui.view` | Pure rendering to a string |
-| `dot.tui.effects` | Model, options, doctor, drift and install |
-| `dot.tui.aside` | The plain terminal during install: scroll region, log, restore |
+| `dot.tui` | Entry point: adds charm.clj, loops between the screen and the lent terminal |
+| `dot.tui.state` | Pure data, keys and clicks; work to do is returned as `:effect` |
+| `dot.tui.popup` | Pure: the text question and password popups |
+| `dot.tui.view` | Pure rendering, and what is at a clicked cell |
+| `dot.tui.effects` | Model, options, doctor, drift, install and step count |
+| `dot.tui.install` | The install's worker thread: events, progress, cancel |
+| `dot.tui.capture` | Keeps all output for the Log tab |
+| `dot.tui.sudo` | The password check for elevation |
+| `dot.tui.aside` | The plain terminal lent to the install: scroll region, restore |
 | `dot.tui.program` | The only user of charm.clj |
+
+The install runs in the same process. A context key `:frontend` connects it to the screen, and is
+absent under `./dot`:
+
+- `:on-step` receives every step. Only a module's own steps move the progress bar.
+- `:terminal!` takes a function and runs it with the real terminal: `:interactive` steps,
+  `sh-interactive` and unanswered questions. A module needs nothing more than those.
+- `:sudo!` is asked before each command that elevates. It returns `:cached`, or `:terminal` to
+  let the elevation command prompt on the terminal.
+- `:stopped?` is an atom; once true no further step or command starts.
+
+Output is collected by wrapping `babashka.process/process`, so use it (or `sh`) to start programs.
+On the lent terminal, an interactive program that does not elevate runs under `script`, which
+records it while it keeps a terminal of its own.
 
 ## Migrations
 
