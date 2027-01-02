@@ -1,7 +1,17 @@
 # Machines and host configuration
 
-Each host directory is named by the normalized `dot_host` value.
-`modules` contains the global modules selected by `./dotsh` for that host.
+Each host directory is named after the normalized host name: `DOT_HOST` when set, else the name
+saved in the state directory, else the macOS LocalHostName or `hostname -s`. The name is
+lowercased and cut at the first dot (`src/dot/os.clj`).
+
+`modules` contains the global modules selected by `./dotsh` for that host. Two other things
+override or extend it:
+
+- `./dotsh select module...` writes `$XDG_STATE_HOME/dotfiles/selection/<host>` and replaces
+  `modules` for `install`, `update`, `status`, `doctor` and `--plan` until `./dotsh select --reset`.
+- `hosts/<host>/answers.edn` holds tracked answers for the host's questions (written only by
+  `./dotsh options --save-host`).
+
 Additional global configuration may live beside `modules` in the host directory.
 Module-specific overrides belong under `<module>/hosts/<host>/`.
 

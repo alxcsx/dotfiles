@@ -1,10 +1,10 @@
 (ns dot.module
   "The module DSL. A module.clj reads top to bottom:
 
-     (dot.module/defmodule kitty
+     (dot.module/defmodule extra.kitty
        {:os #{:linux :macos}           ; omit for any OS
-        :needs [dev]                   ; hard dependencies
-        :after [zsh]                   ; order only
+        :needs [dev/base]              ; hard dependencies
+        :after [core/zsh]              ; order only
         :packages [\"linux:kitty\"]      ; installed before anything else
         :require [[babashka.fs :as fs]]})
      (requires step...)                ; optional, runs after :packages

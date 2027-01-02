@@ -13,7 +13,12 @@ never committed here.
 
 ## Install
 
+This expects the checkout at `~/dotfiles`: [caddy.container](caddy.container) mounts
+`%h/dotfiles/arch/server/services/caddy/Caddyfile`, and the link below points there. If the
+checkout is elsewhere, change the volume path in `caddy.container` and the link target.
+
 ```sh
+mkdir -p ~/files/static-sites ~/.config/containers/systemd
 install -d -m700 ~/.config/server ~/.local/share/server/caddy/{data,config}
 install -m600 /dev/null ~/.config/server/cloudflare.env   # then add CF_API_TOKEN=...
 install -Dm600 /dev/null ~/services/static-sites/env      # then add STATIC_SITES_DOMAIN=...
@@ -23,3 +28,5 @@ systemctl --user daemon-reload && systemctl --user start caddy
 
 Quadlet generates `caddy.service`, so `systemctl --user enable` refuses it; the `[Install]` section
 in [caddy.container](caddy.container) already starts it with the user session.
+
+User services and timers keep running without a login only with linger: `loginctl enable-linger`.

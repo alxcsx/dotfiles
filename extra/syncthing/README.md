@@ -5,6 +5,11 @@ File sync over the LAN, with Tailscale as an optional path. No cloud, discovery 
 - `folders.edn`: what syncs. Add an entry to sync something else.
 - `devices.edn`: who syncs. Clients connect to the hub (`derby`), which keeps old and deleted files for a year.
 
+The hub and hosts in `devices.edn` and the `notes` path (`Notes`) in `folders.edn` are this
+repository's setup. Change `hub` and every host name in `devices.edn`, and the folder paths in
+`folders.edn`, for your own machines. Only the folders and devices listed in these files are
+configured; other folders or devices added in the web UI are left alone.
+
 ## Pairing
 
 1. `./dotsh install extra/syncthing` on each machine prints its id.

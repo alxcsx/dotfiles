@@ -5,6 +5,35 @@ of the commands below. If `bb` cannot run, it
 fetches it with `curl` into `.cache/bb/`; [dev/base](dev/base/README.md) installs `mise` and the
 global Babashka. Set `DOT_NO_BOOTSTRAP=1` to skip the fetch.
 
+## Requirements
+
+- Arch Linux or macOS (the documented targets). Package installation also handles Ubuntu and Debian through `apt-get`; other distros fail with `No package manager defined for distro`.
+- `git` to clone the repository, a POSIX `sh`, `bash`, and `curl`.
+- `bb` (Babashka) is optional: `./dotsh` fetches it into `.cache/bb/` when it cannot run. `--plan` needs a working `bb` on `PATH`.
+- `sudo` for packages and system changes, and a terminal for prompts, passwords and interactive logins.
+- On Arch Linux, `yay` for `aur:` packages (used by [ai/agents](ai/agents/README.md), [arch/desktop](arch/desktop/README.md) and [dev/emacs](dev/emacs/README.md)). Nothing installs `yay`.
+
+State lives in `$XDG_STATE_HOME/dotfiles` (default `~/.local/state/dotfiles`): installed modules, saved answers, `select` choices, the remembered host name and backups.
+
+The host name is `DOT_HOST` when set, else the saved name, else the macOS LocalHostName or `hostname -s`. Override it with `DOT_HOST=<name>`.
+
+## Quick start
+
+```sh
+git clone https://github.com/alxcsx/dotfiles ~/dotfiles
+cd ~/dotfiles
+./dotsh init        # creates hosts/<host>/modules; default: dev/base core/zsh
+./dotsh install     # installs this host's list
+```
+
+To install a set of modules without changing the host list, use `select`:
+
+```sh
+./dotsh select dev/base core/zsh ai/agents ai/local
+./dotsh install
+./dotsh select --reset
+```
+
 ## Terminal interface
 
 `./dotsh` with no arguments opens an interface; with arguments it runs that command. `core/unix`
@@ -21,13 +50,17 @@ arguments prints the usage.
 Modules are a tree by folder (`core`, `dev`, …). Beside it are the `README.md` of the row under the
 cursor, and the options.
 
-Keys: `tab` or `1`-`4` change tabs, `↑`/`↓` move or scroll, `q` quits.
+Keys: `tab` and `Shift-Tab` change tabs, `1`-`4` jump to a tab, `↑`/`↓` or `k`/`j` move or
+scroll, `q` or `Esc` quits. `Esc` cancels a popup, a search, or the install result panel instead.
+`Enter`, `Esc` or space closes the install result panel. While an install runs, `q`/`Esc` only
+reminds you that `Ctrl-C` stops it.
 
 - Modules: space ticks a module or a whole group, enter folds or unfolds a group (and ticks a
-  module), `←`/`→` collapse and expand, `PgUp`/`PgDn` scroll the README.
-- Doctor and Drift: `r` runs the report again.
-- Log: `g` or `Home` goes to the top, `G` or `End` to the bottom, `/` searches (type, enter),
-  `n`/`N` move between matches, `Esc` clears.
+  module), `←`/`→` or `h`/`l` collapse and expand (or move to parent/child), `PgUp`/`PgDn` scroll
+  the README.
+- Doctor and Drift: `r` runs the report again; `g`/`Home` and `G`/`End` jump to top and bottom.
+- Log: `/` searches (type, enter), `n`/`N` move between matches, `Esc` clears the search;
+  `g`/`Home` goes to the top, `G`/`End` to the bottom.
 
 The mouse clicks tabs, checkboxes, buttons and group names, and the wheel scrolls, over the README
 too. Hold shift to select text with the mouse in most terminals.
@@ -67,6 +100,36 @@ covers dependencies and the module format.
 
 List a host's modules in `hosts/<host>/modules`. Put settings for one module and
 host under `<module>/hosts/<host>/`.
+
+## Commands and flags
+
+`./dotsh help` prints the same list.
+
+| Command | What it does |
+|---|---|
+| `install [module...]` | Install the named modules, or this host's selection or list when none are given |
+| `update` | Install this host's selection or list again (no module names) |
+| `status` | Show the state of this host's modules |
+| `doctor` | Report broken links, stopped units and pending manual steps |
+| `drift` | List installed packages that no module declares |
+| `init [module...]` | Create this host's module list (default: `dev/base core/zsh`) |
+| `select module...` | Use these modules on this host instead of its list (`--reset` undoes it) |
+| `options [module...]` | List the questions install would ask (`--save-host`, `--reset`) |
+| `help` | Show the help text |
+
+| Flag | What it does |
+|---|---|
+| `-h`, `--help` | Show the help text |
+| `-v`, `--verbose` | Show more output |
+| `--dry-run` | Show what would run without writing anything |
+| `--no-halt` | Continue after a failure |
+| `--plan` | Print the modules in install order (install or update only) |
+| `--no-deps` | Skip hard dependencies |
+| `--yes ID` | Answer yes to a question, and keep the answer |
+| `--no ID` | Answer no to a question, and keep the answer |
+| `--set ID=VALUE` | Answer a text question, and keep the answer |
+| `--save-host` | With `options`: merge local answers into `hosts/<host>/answers.edn` |
+| `--reset` | With `options`: delete local answers; with `select`: drop the selection |
 
 ## Usage
 
@@ -151,8 +214,8 @@ module names.
 - `drift` lists explicitly installed packages (`pacman -Qqe`, or `brew leaves` and casks)
   that no module declares for this OS. It exits 1 only when it fails.
 
-Run the test suites affected by commits you haven't pushed, or run all of them.
-`bb test:changed` ignores uncommitted changes, so commit first.
+Run the test suites affected by changes since upstream (including uncommitted and untracked
+files), or run all of them.
 
 ```sh
 bb test:changed

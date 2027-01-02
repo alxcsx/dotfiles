@@ -11,7 +11,34 @@ See [module.clj](module.clj) for the steps.
 An interactive install asks about each optional part: [network](network/README.md) and
 [healthguard](healthguard/README.md). Backups are a separate module, [extra/backup](../../extra/backup/README.md).
 
+## What install changes
+
+- Installs packages with sudo (`tailscale`, `openssh`, `tmux`, `yazi`, `btop`, `micro`, `deno`,
+  `curl`, `jq`), enables and starts the system units `tailscaled` and `sshd`.
+- Configures Tailscale interactively: `sudo tailscale set --operator=<user> --ssh` when Tailscale
+  is already up, or `sudo tailscale up --operator=<user> --ssh --hostname=<host>`. Set
+  `TAILSCALE_AUTHKEY` to pass an auth key (written to a mode 0600 temp file and removed after).
+- Installs `10-server-lid.conf` to `/etc/systemd/logind.conf.d/10-server-lid.conf` and reloads
+  `systemd-logind`.
+- If `/etc/kernel/cmdline` exists and has no `consoleblank=`, appends `consoleblank=60` with
+  `sudo sed -i` and runs `sudo mkinitcpio -P`. There is no confirmation prompt for this step.
+- Links `maint_console/bin/maint` and its shell snippet.
+- Offers [network](network/README.md) and [healthguard](healthguard/README.md): links their scripts
+  into `~/.local/bin`, their `.service`/`.timer` units into `~/.config/systemd/user/`, and runs
+  `systemctl --user daemon-reload`. It does not enable their timers; see the two READMEs for the
+  `systemctl --user enable --now` commands.
+
 `bin/server-users plan|apply|check|undo <owner>`, run as root, manages a separate `agent` account for all agents.
+
+## User services and linger
+
+User services and timers on a server (Caddy, cloudflared, healthguard, cloudflare-ddns, backup)
+keep running without an active login only after lingering is enabled for the user. `arch/server`
+does not run it; enable it once as that user:
+
+```sh
+loginctl enable-linger
+```
 
 The installer does not link `bin/svc`, [Caddy](services/caddy/README.md),
 [cloudflared](services/cloudflared/README.md) or the app templates in `services/samples/`
@@ -29,7 +56,7 @@ One contract for every service on a server host, for humans and agents. The tool
 |---|---|---|
 | **Core services** (Caddy, cloudflared) | `dotfiles/arch/server/services/<name>/` | linked by hand, see each README |
 | **Samples** (generic app templates) | `dotfiles/arch/server/services/samples/<app>/` | symlinked from a private service's `units/` |
-| **Host tools** (backup, network, healthguard) | `dotfiles/arch/server/<name>/` | `./dotsh install` |
+| **Host tools** (network, healthguard) | `dotfiles/arch/server/<name>/` | `./dotsh install` |
 | **Private** (anything not for the public repo; containerized or not; own repo, third-party or none) | `~/services/<name>/` on the host only | `svc` |
 
 `dotfiles` is public: never put hostnames, domains, service names, tokens or `env` files of private services there. Examples here use `example.com`.
@@ -57,7 +84,7 @@ the upstream ships stays in `app/`. Generic apps can symlink `units/<x>.containe
 | `RUN` | space-separated list of units to start/stop/status (`foo` or `foo.service`); empty for static/external |
 | `TIMERS` | space-separated list of timer units (`foo-backup` or `foo-backup.timer`) |
 | `PORTS` | space-separated `name:port/proto:scope` (`proto`: `tcp\|udp`, `scope`: `loopback\|tailnet\|lan\|world`). Unique `port/proto` across host. Hosts come from `site.caddy` only |
-| `BACKUP` | space-separated paths relative to the folder; `svc link` appends them to `~/.config/restic/paths` |
+| `BACKUP` | space-separated paths relative to the folder; `svc link` appends them to `~/.config/restic/paths` and keeps `~/dotfiles` listed |
 
 ### Rules
 

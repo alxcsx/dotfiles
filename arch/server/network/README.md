@@ -12,3 +12,13 @@ The record must be DNS-only.
 
 Run `cloudflare-ddns --dry-run` before enabling the timer; it reads the current record without
 changing it. `cloudflare-ddns --selftest` needs no config or network.
+
+`./dotsh install arch/server` links `cloudflare-ddns` into `~/.local/bin` and
+`cloudflare-ddns.service`/`cloudflare-ddns.timer` into `~/.config/systemd/user/`, but does not
+enable the timer. Enable it after writing the config files:
+
+```sh
+systemctl --user enable --now cloudflare-ddns.timer
+```
+
+User timers keep running without a login only with linger: `loginctl enable-linger`.

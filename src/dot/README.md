@@ -15,6 +15,10 @@ instead of `ns`. Add one `install` form. This is all of `extra/kitty/module.clj`
   (link "kitty.conf" "theme.conf" "kitty.app.png" "kitty.app.icns" :into (config "kitty")))
 ```
 
+Modules must live inside this repository: a module name is a path under the repo root, resolved
+by `module-source` in `src/dot/resolve.clj`. To use modules from another repository, include it as
+a submodule or folder in this checkout; there are no external module paths.
+
 Use `step` for a custom action. Put steps that run before `install` in `requires`:
 
 ```clojure
@@ -37,10 +41,58 @@ All keys are optional.
   `:after` order selected modules, even under `--no-deps`.
 - `:os #{:linux :macos}` limits the module to the named operating systems or
   distributions. Leave it out to allow all of them.
-- `:packages` are installed before the `requires` steps. See `src/dot/pkg.clj`
-  for package prefixes.
-- `:require` adds namespace requires as in `ns`. You can use `step`, `sh`, `link`,
-  `config`, `here`, and `on` without importing them. See `verbs` in `src/dot/module.clj`.
+- `:packages` are installed before the `requires` steps. See [Package prefixes](#package-prefixes).
+- `:require` adds namespace requires as in `ns`. You can use the verbs below without importing them.
+
+## Verbs
+
+The verbs are referred by `defmodule`; the list is `verbs` in `src/dot/module.clj`.
+
+| Verb | What it does |
+|---|---|
+| `requires`, `install` | Forms that add steps before (after `:packages`) and after the header |
+| `step` | `(step desc options... body...)`: one step with `:when`, `:unless`, `:ask`, `:interactive`, `:backup` |
+| `sh` | Run a command from the repo root with literal arguments; returns the exit status. An optional leading map takes `:env` plus process options |
+| `sh-interactive` | `sh` with the terminal attached, for commands that prompt |
+| `ok?` | True when the command exists and succeeds |
+| `out` | Trimmed stdout of a command, or nil when it fails |
+| `which` | True when a program is on `PATH` |
+| `os?` | True when running on the named OS or distro (`:linux`, `:macos`, `:arch`, ...) |
+| `on` | Keep steps for one OS or distro: `(on :macos step...)` |
+| `ctx` | The run context map (`:module`, `:module-dir`, `:repo`, `:host`, `:os`, `:distro`, `:arch`, `:dirs`, `:dry-run`) |
+| `here` | A path inside the module folder |
+| `host-file` | The module's `hosts/<host>/rel-path`, or nil |
+| `home`, `config`, `bin`, `data`, `cache`, `state-home`, `units` | XDG path helpers; `units` is `~/.config/systemd/user` |
+| `mkdir` | Ensure directories exist |
+| `link` | `(link src... :into dir)` links each file under its own name; `(link src :to dest)` names it. `:desc` overrides the step name |
+| `link-tree` | Link every file below `src` into `dest`: `(link-tree src dest :backup true :prune true)` (`:backup` defaults to true) |
+| `shell-links` | Link `shell/{env,rc}.zsh` into Zsh's `conf.d` as `module-name.zsh` |
+| `packages` | Build the package-install step for the given names |
+| `mise` | `(mise "tool")` or `(mise "tool" "version")` through mise |
+| `uv` | Install or update tools through `uv tool install` |
+| `run-now!` | Run steps from inside another step, stopping at the first failure; returns the exit status |
+| `migration` | Add the steps of a `<module>/migrations/<yyyy-mm-dd>-<name>.clj` file |
+| `merge-json-step` | Deep-merge the module's JSON file (and the host copy) into a destination |
+
+`dot.module/checks` is called namespaced; see [Doctor and drift](#doctor-and-drift).
+
+## Package prefixes
+
+| Prefix | Applies to | Installed with |
+|---|---|---|
+| none | all platforms | default manager (`pacman`, `brew`, `apt-get`) |
+| `arch:` | Arch Linux only | `pacman` |
+| `macos:` | macOS only | `brew` |
+| `linux:` | Linux only | default manager |
+| `ubuntu:` | Ubuntu only | `apt-get` |
+| `debian:` | Debian only | `apt-get` |
+| `aur:` | Arch Linux only | `yay` |
+| `cask:` | macOS only | `brew install --cask` |
+
+`require-pkgs` in `src/dot/pkg.clj` groups packages by kind. It runs
+`sudo pacman -S --needed --noconfirm` and `yay -S --needed --noconfirm` for `aur:` on Arch,
+`brew install --cask` then `brew install` on macOS, and `sudo apt-get install -y` on Ubuntu/Debian.
+Name translations (for example `fd` to `fd-find` on apt) are in `translations` in `src/dot/pkg.clj`.
 
 ## Steps
 
@@ -119,48 +171,16 @@ Declare a manual step next to the module that needs it:
 `:desc` says what to do and `:ok` is true once it is done. Only `doctor` evaluates
 the checks, with the same verbs and context as steps. Keep them read-only and offline.
 
-## The dotsh interface
+## Frontends and the TUI
 
-`dotsh` starts `dot.tui` on a terminal with no arguments, and `dot.main` otherwise. A frontend
-calls the same functions as the CLI and never parses its output.
+`dotsh` starts `dot.tui` on a terminal with no arguments, and `dot.main` otherwise. The install
+runs in the same process; a frontend connects through a `:frontend` context key, which only
+`dot.tui` sets. A module needs nothing more than `:interactive true`, `sh-interactive` and `sh`:
+interactive steps, `sh-interactive` and unanswered questions get the real terminal, and output is
+collected by wrapping `babashka.process/process`. Use `sh` or `babashka.process/process` to start
+programs.
 
-| Namespace | Concern |
-|---|---|
-| `dot.tui` | Entry point: adds charm.clj, loops between the screen and the lent terminal |
-| `dot.tui.state` | Pure data, keys and clicks; work to do is returned as `:effect` |
-| `dot.tui.popup` | Pure: the text question and password popups |
-| `dot.tui.view` | Pure: header, tabs, hints, and what is at a clicked cell |
-| `dot.tui.view.*` | Pure: one namespace per tab or overlay (`modules`, `details`, `run`, `report`, `popup`) |
-| `dot.tui.tree` | Pure: the modules grouped by their first path segment |
-| `dot.tui.markdown` | Pure: a README as themed lines at the panel's width |
-| `dot.tui.ansi` | Pure: keeps only the colour codes of printed text, as segment styles |
-| `dot.tui.boxes` | Pure: lines, widths, boxes and pills |
-| `dot.tui.theme` | The palette and every escape code |
-| `dot.tui.effects` | Model, options, doctor, drift, install, step count and READMEs |
-| `dot.tui.install` | The install's worker thread: events, progress, cancel |
-| `dot.tui.capture` | Keeps all output for the Log tab |
-| `dot.tui.sudo` | The password check for elevation |
-| `dot.tui.aside` | The plain terminal lent to the install: scroll region, restore |
-| `dot.tui.program` | The only user of charm.clj |
-
-The screen uses the Gruber Darker colours of the Emacs theme, in the 256-colour palette, or 24-bit
-when `COLORTERM` says so, and plain text under `NO_COLOR`, where the active panel has a heavy border.
-Modules are shown beside their details from 76 columns up, and in one column, without the README,
-below that. A README is rendered by `dot.tui.markdown` once for each module and width.
-
-The install runs in the same process. A context key `:frontend` connects it to the screen, and is
-absent under `./dotsh`:
-
-- `:on-step` receives every step. Only a module's own steps move the progress bar.
-- `:terminal!` takes a function and runs it with the real terminal: `:interactive` steps,
-  `sh-interactive` and unanswered questions. A module needs nothing more than those.
-- `:sudo!` is asked before each command that elevates. It returns `:cached`, or `:terminal` to
-  let the elevation command prompt on the terminal.
-- `:stopped?` is an atom; once true no further step or command starts.
-
-Output is collected by wrapping `babashka.process/process`, so use it (or `sh`) to start programs.
-On the lent terminal, an interactive program that does not elevate runs under `script`, which
-records it while it keeps a terminal of its own.
+See [The dotsh interface](tui/README.md) for the interface architecture and namespaces.
 
 ## Migrations
 

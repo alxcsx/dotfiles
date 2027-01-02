@@ -42,7 +42,12 @@ Small quotas: fewest tokens. The user tests and troubleshoots. Everything is dev
 - Keep `Bash` output small: pipe through `head`/`tail`/`rg`, pass quiet/summary flags, or redirect noisy logs to a file and read only what you need (large `Bash` outputs stay in context and re-bill every turn).
 - Batch related operations into one script or command instead of many separate tool calls to save tokens.
 - Stay in the repository you were started in.
-- Elevation: warn first, then one reviewed idempotent `privileged-request run "reason and rollback"`.
+- Elevation: warn first, then one reviewed idempotent command with the script on stdin:
+  ```sh
+  privileged-request run "reason and rollback" <<'EOF'
+  ...
+  EOF
+  ```
 - Start from `.agents/INDEX.md` only when the task needs history; open only what you need.
 - Small models (roles.json `quick`/`local`/`read`) only run well-scoped tasks, never design.
 - Firefox is the default browser for UI work; personal single-user projects use only Firefox.
