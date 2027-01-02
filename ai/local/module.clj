@@ -36,7 +36,9 @@
              :choices (pull/profiles (here "profiles"))}
        (reset! rejected true)
        (reset! chosen (pull/known-profile (here "profiles") (:answer (ctx))))
-       (reset! rejected false))
+       (reset! rejected false)
+       ;; A step that returns false fails.
+       nil)
      (preset-steps preset-dst host-preset models-dir profile rejected)
      (link "llamacpp/llama-router.sh" "llamacpp/llama-proxy.ts" :into config-dir)
      (link "bin/local-ai-pull" :into (bin))
