@@ -5,6 +5,31 @@ of the commands below. If `bb` cannot run, the launcher
 fetches it with `curl` into `.cache/bb/`; [dev/base](dev/base/README.md) installs `mise` and the
 global Babashka. Set `DOT_NO_BOOTSTRAP=1` to skip the fetch.
 
+## Terminal interface
+
+`./dotsh` with no arguments opens an interface; with arguments it is `./dot`. `core/unix` links it
+into `~/.local/bin`, so it also works as `dotsh` from any folder. Without a terminal it prints the
+usage.
+
+| Tab | What it does |
+|---|---|
+| Modules | Tick modules and yes/no options, tick "Dry run", then press Install or Doctor |
+| Doctor | `doctor` for the ticked modules and their dependencies |
+| Drift | `drift` |
+| Log | What the installer printed in the last install |
+
+Keys: `↑`/`↓` move or scroll, space or enter toggles or presses, `tab`, `←`/`→` or `1`-`4` change
+tabs, `r` runs a report again, `q` quits.
+
+The ticked modules start as this host's selection or list. Install saves them as the selection (see
+`select` below) and keeps every shown option's tick as the answer, like `--yes` and `--no`. A dry run
+saves nothing. Install runs on the plain terminal, so passwords and text questions are asked there;
+press Enter to go back. Ctrl-C there quits. The Log tab holds the installer's own lines, not what
+commands print straight to the terminal (`--verbose` is not offered).
+
+The first start downloads [charm.clj](https://github.com/TimoKramer/charm.clj); `./dot` never needs
+it.
+
 ## Modules
 
 A module is any folder with a `module.clj`, named by its path from the repo root

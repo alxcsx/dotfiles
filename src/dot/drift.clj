@@ -54,7 +54,7 @@
         names (concat (mapcat :pkgs steps) (undeclared-installs (manager env)))]
     (into #{} (map package-key) names)))
 
-(defn- module-dirs [{:keys [repo]}]
+(defn module-dirs [{:keys [repo]}]
   (->> (fs/glob repo "**/module.clj")
        (remove #(#{"src" "test"} (str (first (fs/components (fs/relativize repo %))))))
        (map (comp str fs/parent))

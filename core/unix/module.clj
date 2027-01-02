@@ -11,6 +11,7 @@
 
 (install
   (prewarm-step)
+  (link (str (fs/path (:repo (ctx)) "dotsh")) :into (bin))
   (let [linked-before? (delay (stub-linked? (ctx)))]
     (on :linux
       (systemd/systemd-enable (ctx) "systemd-resolved")

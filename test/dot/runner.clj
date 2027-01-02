@@ -132,6 +132,7 @@
    'dot.pkg-test ["src/dot/pkg.clj"]
    'dot.system-test ["src/dot/system.clj"]
    'dot.systemd-test ["src/dot/systemd.clj"]
+   'dot.tui-test ["dotsh" "dot" "src/dot/**"]
    'dot.compat-test ["src/dot/compat.clj" "src/dot/pkg.clj"]
    'dot.mod.ai-test ["ai/agents/**" "extra/herdr/**" "src/dot/**" "lib/**"]
    'dot.mod.base-test ["core/unix/**" "core/zsh/**" "extra/kitty/**" "extra/mntssh/**" "dev/emacs/**" "macos/**" "hosts/**"

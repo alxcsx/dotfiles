@@ -1,0 +1,19 @@
+#!/bin/sh
+# ./dot with a terminal interface: no arguments on a terminal opens it, anything else is ./dot.
+set -eu
+
+# Follow symlinks such as ~/.local/bin/dotsh to find the checkout.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+
+unset DOT_MAIN
+if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+  export DOT_MAIN=dot.tui
+fi
+exec "$(dirname "$self")/dot" "$@"

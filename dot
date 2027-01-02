@@ -32,4 +32,7 @@ if ! bb --version >/dev/null 2>&1; then
   export PATH
 fi
 
-exec bb -m dot.main "$@"
+# dotsh sets DOT_MAIN to open its interface; unset it so that no child run inherits it.
+main=${DOT_MAIN:-dot.main}
+unset DOT_MAIN
+exec bb -m "$main" "$@"

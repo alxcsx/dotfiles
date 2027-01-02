@@ -115,6 +115,20 @@ Declare a manual step next to the module that needs it:
 `:desc` says what to do and `:ok` is true once it is done. Only `doctor` evaluates
 the checks, with the same verbs and context as steps. Keep them read-only and offline.
 
+## The dotsh interface
+
+`dotsh` starts `dot.tui` through `./dot`, which takes the namespace from `DOT_MAIN`. A frontend
+calls the same functions as the CLI and never parses its output.
+
+| Namespace | Concern |
+|---|---|
+| `dot.tui` | Entry point: adds charm.clj, loops between the screen and install |
+| `dot.tui.state` | Pure data and key handling; work to do is returned as `:effect` |
+| `dot.tui.view` | Pure rendering to a string |
+| `dot.tui.effects` | Model, options, doctor, drift and install |
+| `dot.tui.aside` | The plain terminal during install: scroll region, log, restore |
+| `dot.tui.program` | The only user of charm.clj |
+
 ## Migrations
 
 A migration is a one-off change to a host, such as removing what a dropped feature

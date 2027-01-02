@@ -14,7 +14,7 @@
             [dot.ui :as ui]))
 
 (declare fail parse-args parse-arg add-answer init! select! stored-answers! modules-for dependencies show-status!
-         show-options! install! cli-env)
+         show-options! install! cli-env listed-state unlisted-state)
 
 (def ^:private usage
   ["Usage: ./dot --plan | ./dot [FLAGS] <command> [module...]"
@@ -179,7 +179,7 @@
                     (case source :local " local" :host " from host file" nil "")
                     "): " text)))))
 
-(defn- dependencies
+(defn dependencies
   "The modules the host list installs, including those pulled in through :needs."
   [env modules]
   (try
@@ -187,6 +187,19 @@
     (catch Exception e
       (ui/line! "[WARNING] Cannot resolve dependencies: " (ex-message e))
       #{})))
+
+(defn listed-state
+  "The status of a module of this host's list."
+  [env rows module]
+  (cond
+    (not (state/installed? rows module)) "missing"
+    (state/changed? env rows module) "changed"
+    :else "installed"))
+
+(defn unlisted-state
+  "The status of an installed module that is not in the list. needed holds the list's dependencies."
+  [needed module]
+  (if (contains? needed module) "dependency" "extra"))
 
 (defn- show-status! [env modules rows]
   (let [selected (set modules)
@@ -196,12 +209,9 @@
         line (str "%-" width "s | %s")]
     (println (format line "module" "state"))
     (doseq [module modules]
-      (println (format line module (cond
-                                     (not (state/installed? rows module)) "missing"
-                                     (state/changed? env rows module) "changed"
-                                     :else "installed"))))
+      (println (format line module (listed-state env rows module))))
     (doseq [module others]
-      (println (format line module (if (needed module) "dependency" "extra"))))))
+      (println (format line module (unlisted-state needed module))))))
 
 (defn- install-module! [{:keys [module halt? dry-run] :as ctx} {:keys [requires install]}]
   (ui/module! ctx module)
@@ -262,7 +272,9 @@
           (do (ui/line! (ui/paint env :red "[!]") " Failed modules: " (str/join " " failed)) 1)
           (do (ui/line! (ui/paint env :green "[OK]") " All tasks complete! 🎉\n") 0))))))
 
-(defn- cli-env []
+(defn cli-env
+  "The context of a run in the current checkout."
+  []
   (let [vars (into {} (System/getenv))
         env (os/platform vars)]
     (assoc env :env vars :repo (str (fs/cwd)) :host (os/host env (vars "DOT_HOST")))))
