@@ -3,6 +3,10 @@ These files are modified copies of mods shipped with the Herdr app
 (LICENSE-APACHE). They were changed here: square corners, full-width rows and
 layout changes.
 
+The changes made here are licensed under the GNU AGPL 3.0 (../../../../LICENSE).
+The original parts remain under the Apache License 2.0. Files marked unchanged
+are Apache-2.0 only.
+
 | File | From (defaults/mods/) |
 |---|---|
 | sharp-pane/main.js | sheet-pane/main.js |

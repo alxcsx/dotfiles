@@ -5,5 +5,5 @@ The Herdr terminal UI, the desktop app with its mods, and integrations for the a
 
 ## Licence
 
-The mods in `herdr-app/mods/` are [MIT](herdr-app/mods/LICENSE), except the files derived from Herdr's own
-mods, which stay Apache-2.0: see [NOTICE](herdr-app/mods/NOTICE).
+The mods in `herdr-app/mods/` are [AGPL-3.0](../../LICENSE), like the rest of the repo. The files derived
+from Herdr's own mods keep Apache-2.0 for their original parts: see [NOTICE](herdr-app/mods/NOTICE).
