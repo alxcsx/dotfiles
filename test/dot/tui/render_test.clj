@@ -44,7 +44,11 @@
               (is (= (:cursor panel) (:cursor read)))
               (is (pos? (:readme-scroll read)))
               (is (= panel (press panel " ")) "nothing is selected while reading")
-              (is (:reading? (press read :up)))))
+              (is (:reading? (press read :up)))
+              (testing "going on down keeps the README where it is and stops at the last row"
+                (let [bottom (nth (iterate #(press % :down) read) 20)]
+                  (is (= (:readme-scroll read) (:readme-scroll bottom)))
+                  (is (= bottom (press bottom :down)))))))
           (testing "the controls stay"
             (doseq [control ["sshd" "Dry run" "[ Install ]"]]
               (is (str/includes? (view/view screen) control)))))))))

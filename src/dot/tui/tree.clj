@@ -31,11 +31,12 @@
   (:id (focused screen)))
 
 (defn shown-options
-  "The options of the module, or of the group's modules, that the right panel is about."
+  "The options of the module the right panel is about; a group shows none."
   [{:keys [options] :as screen}]
-  (let [{:keys [kind id members]} (focused screen)
-        wanted (if (= kind :group) (set members) #{id})]
-    (filterv #(contains? wanted (:module %)) options)))
+  (let [{:keys [kind id]} (focused screen)]
+    (if (= kind :module)
+      (filterv #(= id (:module %)) options)
+      [])))
 
 (defn toggle-members
   "ticked with the whole group ticked, or unticked when it already was."

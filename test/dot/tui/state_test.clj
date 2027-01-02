@@ -177,6 +177,10 @@
         text (view/view screen)]
     (is (= [[:group "dev"] [:module "dev/a"] [:module "dev/b"] [:module "solo"]] (take 4 (state/rows screen))))
     (is (re-find #"▾ dev +1/2 ticked" text))
+    (testing "a group shows no options of its modules"
+      (let [asked (assoc screen :options [{:id "x" :type :bool :module "dev/a" :text "X?"}])]
+        (is (not-any? #{[:option "x"]} (state/rows asked)))
+        (is (some #{[:option "x"]} (state/rows (press asked :down))))))
     (testing "space ticks the whole group, then unticks it"
       (let [all (press screen " ")]
         (is (= ["dev/a" "dev/b"] (state/ticked-modules all)))
@@ -192,15 +196,15 @@
       (let [folded (press (press screen :down) "f")]
         (is (= [0 #{"dev"}] [(:cursor folded) (:folded folded)]))
         (is (= #{} (:folded (press folded "f"))))))
-    (testing "right goes to the other panel and left comes back; up and down stay in it"
+    (testing "right goes to the other panel and left comes back; up and down stop at its ends"
       (let [child (press screen :down)
             panel (press child :right)
             n (count (state/rows child))]
         (is (= [:dry-run nil] (nth (state/rows panel) (:cursor panel))))
-        (is (= [:install nil] (nth (state/rows panel) (:cursor (press panel :up)))))
+        (is (= (:cursor panel) (:cursor (press panel :up))))
         (is (= (:cursor child) (:cursor (press panel :left))))
         (is (= (:cursor panel) (:cursor (press panel :right))))
-        (is (= 0 (:cursor (nth (iterate #(press % :down) screen) (- n 2)))))
+        (is (= (- n 3) (:cursor (nth (iterate #(press % :down) screen) n))))
         (is (= :modules (:tab panel)) "left and right do not change tabs")))
     (testing "the mouse folds on the name and ticks on the box"
       (is (= #{"dev"} (:folded (click screen "▾ dev"))))

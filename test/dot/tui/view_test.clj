@@ -25,7 +25,7 @@
 
 (deftest a-short-screen-keeps-the-cursor-in-view-and-lines-in-width
   (let [screen (assoc (opened) :height 7 :width 20)
-        bottom (press (press screen :right) :up)
+        bottom (nth (iterate #(press % :down) (press screen :right)) 5)
         text (view/view bottom)]
     (is (str/includes? text "> [ Install ]"))
     (is (not (str/includes? text "[x] a")))

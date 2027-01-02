@@ -323,12 +323,13 @@
     (assoc screen :scroll n :follow? (= n end))))
 
 (defn- go-to
-  "Move the cursor, which starts the next README from its top. A row of the tree is remembered for
-   the right panel."
+  "Move the cursor. A row of the tree is remembered for the right panel. Another subject's README
+   starts from its top."
   [screen cursor]
-  (cond-> (assoc screen :cursor cursor :reading? false)
-    (not= cursor (:cursor screen)) (assoc :readme-scroll 0)
-    (< cursor (count (tree/nodes screen))) (assoc :anchor cursor)))
+  (let [moved (cond-> (assoc screen :cursor cursor :reading? false)
+                (< cursor (count (tree/nodes screen))) (assoc :anchor cursor))]
+    (cond-> moved
+      (not= (tree/subject screen) (tree/subject moved)) (assoc :readme-scroll 0))))
 
 (defn- fold
   "Fold or unfold a group, the cursor staying on it."
@@ -360,8 +361,7 @@
       (and reading? forward?) (assoc screen :readme-scroll (min end (inc top)) :reading? (< (inc top) end))
       reading? (assoc screen :readme-scroll (max 0 (dec top)))
       (and (not forward?) (= cursor size) (pos? top)) (assoc screen :readme-scroll (dec top) :reading? true)
-      (pos? end) (go-to screen (max size (min last-row (+ cursor step))))
-      :else (go-to screen (+ size (mod (+ (- cursor size) step) (- (inc last-row) size)))))))
+      :else (go-to screen (max size (min last-row (+ cursor step)))))))
 
 (defn- scroll
   "Move the cursor within its panel on Modules, or the text on a report tab."
@@ -370,7 +370,7 @@
     (or popup (and (= tab :modules) run)) screen
     (= tab :modules) (let [size (count (tree/nodes screen))]
                        (if (< cursor size)
-                         (go-to screen (mod (+ cursor step) size))
+                         (go-to screen (max 0 (min (dec size) (+ cursor step))))
                          (panel-step screen size step)))
     (#{:doctor :drift :log} tab) (to-line screen (+ (report/top screen) step))
     :else screen))
