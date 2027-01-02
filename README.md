@@ -2,7 +2,9 @@
 
 # Dotfiles
 
-`dotsh` installs and checks dotfiles, packages and services on Arch Linux and macOS. Use the command line to preview or apply a machine's module list, or open the terminal interface to browse modules, change install options and see what needs attention.
+`dotsh` installs and checks dotfiles, packages and services on Linux and macOS. Use the command line to preview or apply a machine's module list, or open the terminal interface to browse modules, change install options and see what needs attention.
+
+<sub>Tested on Arch Linux and macOS.</sub>
 
 ## Quick start
 

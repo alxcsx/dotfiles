@@ -4,9 +4,9 @@ Artwork and generated screenshots for the [root README](../README.md).
 
 ## Layout
 
-| A: Branch key | B: Folded prompt | C: Dotfile stack |
+| A: ds key | B: Folded prompt | C: Dotfile stack |
 | --- | --- | --- |
-| <img src="logo-a.svg" width="32" height="32" alt="Yellow key with a branching trace"> | <img src="logo-b.svg" width="32" height="32" alt="Folded shell prompt with a yellow cursor"> | <img src="logo-c.svg" width="32" height="32" alt="Overlapping files with a yellow dot"> |
+| <img src="logo-a.svg" width="32" height="32" alt="Yellow key with ds in a matching cutout"> | <img src="logo-b.svg" width="32" height="32" alt="Folded shell prompt with a yellow cursor"> | <img src="logo-c.svg" width="32" height="32" alt="Overlapping files with a yellow dot"> |
 
 [The banner](banner.png) uses A. To swap it, replace the artwork inside `banner-mark` in
 [`banner.svg`](banner.svg) with the shapes from B or C, leaving the nested SVG's position,
