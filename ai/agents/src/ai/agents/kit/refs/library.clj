@@ -338,6 +338,11 @@
        (sort-by (juxt #(str (get % "type")) #(str (get % "id"))))
        vec))
 
+(def montage-font
+  "Homebrew ImageMagick finds no default font for labels, so name one that macOS ships."
+  (let [font "/System/Library/Fonts/Geneva.ttf"]
+    (if (fs/exists? font) ["-font" font] [])))
+
 (defn build-contact-sheet!
   "Render one labelled contact sheet PNG for `cards` via magick montage.
   Returns the absolute PNG path, or nil when no images or magick are available."
@@ -360,7 +365,7 @@
                       0 12)
             out-path (state/join-path sheets-dir (str "sheet-" sig ".png"))
             tmp-path (str (fs/create-temp-file {:dir sheets-dir :prefix ".sheet-" :suffix ".png"}))
-            args (into (into ["magick" "montage"] magick-limits)
+            args (into (into ["magick" "montage"] (concat magick-limits montage-font))
                        (concat (mapcat (fn [[id img]] ["-label" id (str "png:" img)]) items)
                                ["-tile" "3x" "-geometry" "400x260+12+12"
                                 "-background" "#f5f5f5" (str "png:" tmp-path)]))]

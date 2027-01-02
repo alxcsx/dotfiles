@@ -20,7 +20,8 @@
 
 (deftest capture-local-fixture-page-measures-fonts-colours-grid-and-refreshes
   (fs/with-temp-dir [root {}]
-    (let [ctx (test-ctx root)
+    (let [root (fs/real-path root) ; recorded paths are resolved; macOS /var is a symlink
+          ctx (test-ctx root)
           server (fixture-server)
           base-url (str "http://127.0.0.1:" (srv/server-port server))]
       (try
@@ -395,7 +396,8 @@
 
 (deftest design-check-refs-and-ref-likeness-fires-and-stays-silent
   (fs/with-temp-dir [root {}]
-    (let [ctx (test-ctx root)
+    (let [root (fs/real-path root) ; recorded paths are resolved; macOS /var is a symlink
+          ctx (test-ctx root)
           env (:env ctx)
           p-a (fs/create-dirs (fs/path root "proj-a"))
           p-b (fs/create-dirs (fs/path root "proj-b"))

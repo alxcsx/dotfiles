@@ -34,7 +34,8 @@
 
 (defn notes [cwd root]
   (let [bases (parent-bases (relative-to cwd root))
-        root-abs (normalize-abs root)]
+        ;; `dir` is resolved below, so the root must be too: macOS /var is a symlink.
+        root-abs (state/resolve-path* root)]
     (vec
      (mapcat
       (fn [base]
@@ -118,7 +119,7 @@
     (let [root (project-root cwd)
           dir (str (fs/path root ".agents" "handoff"))
           resolved-dir (state/resolve-path* dir)]
-      (when-not (fs/starts-with? resolved-dir (first (folder-scope root)))
+      (when-not (fs/starts-with? resolved-dir (state/resolve-path* root))
         (die "Handoff directory outside project"))
       (mkdirs! dir)
       (let [path (str (fs/path dir (str topic "-" (random-hex 6) ".md")))

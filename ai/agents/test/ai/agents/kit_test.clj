@@ -613,7 +613,8 @@
 
 (deftest design-check-fires-and-stays-silent
   (fs/with-temp-dir [root {}]
-    (let [a-root (fs/create-dirs (fs/path root "a"))
+    (let [root (fs/real-path root) ; recorded paths are resolved; macOS /var is a symlink
+          a-root (fs/create-dirs (fs/path root "a"))
           b-root (fs/create-dirs (fs/path root "b"))
           c-root (fs/create-dirs (fs/path root "c"))
           _ (design-project! a-root "<html><body>clean page</body></html>")

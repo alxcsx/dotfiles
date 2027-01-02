@@ -140,6 +140,14 @@
               (is (refused! #(handoff/save-handoff other "escape"))))
             (is (= [external-note] (vec (fs/list-dir outside))))))))))
 
+(deftest a-project-reached-through-a-symlink-saves-and-lists-its-notes
+  (fs/with-temp-dir [base {}]
+    (let [real (fs/create-dirs (fs/path base "real"))
+          root (str (fs/create-sym-link (fs/path base "link") real))]
+      (binding [*in* (java.io.StringReader. "# Linked project")]
+        (is (not (refused! #(with-out-str (handoff/save-handoff root "linked"))))))
+      (is (= 1 (count (handoff/notes root root)))))))
+
 (deftest mark-refuses-ambiguous-or-invalid-updates-and-restores-exact-bytes
   (fs/with-temp-dir [base {}]
     (let [root (git-root! (fs/real-path base))

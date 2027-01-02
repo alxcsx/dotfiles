@@ -22,7 +22,9 @@
                                ["--no-sandbox" "--disable-gpu"]
                                ["--use-angle=gl" "--ignore-gpu-blocklist"]) ; many sites draw with WebGL
                              ["--disable-dev-shm-usage" "--hide-scrollbars"
-                              "--remote-debugging-port=0" (str "--user-data-dir=" profile) "about:blank"])))
+                              "--remote-debugging-port=0"
+                              ;; On macOS a new profile can block the first navigation on the Keychain.
+                              "--use-mock-keychain" (str "--user-data-dir=" profile) "about:blank"])))
        :env (fn [profile]
               (assoc (:env ctx) "TMPDIR" profile "XDG_CONFIG_HOME" profile "XDG_CACHE_HOME" profile))}
       (fn [browser profile log-file]

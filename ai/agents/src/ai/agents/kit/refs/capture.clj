@@ -372,7 +372,7 @@
       (when (empty? pages)
         (spec/die (str "design ref add: PDF produced no pages: " path)))
       (let [contact (str (fs/path tmp-dir "contact.png"))
-            montage-args (into (into ["magick" "montage"] library/magick-limits)
+            montage-args (into (into ["magick" "montage"] (concat library/magick-limits library/montage-font))
                                (concat (mapcat (fn [p]
                                                  ["-label" (str "p" (page-number p)) (str "png:" p)])
                                                pages)
