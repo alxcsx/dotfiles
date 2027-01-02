@@ -2,7 +2,7 @@
   {:needs [dev/base]
    :after [core/zsh]
    :os #{:linux :macos}
-   :packages ["jq" "curl" "arch:llama.cpp" "macos:llama.cpp" "arch:deno" "macos:deno"]
+   :packages ["jq" "curl" "arch:llama-cpp" "macos:llama.cpp" "arch:deno" "macos:deno"]
    :require [[babashka.fs :as fs]
              [babashka.process :as proc]
              [clojure.string :as str]

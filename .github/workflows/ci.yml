@@ -22,9 +22,9 @@ jobs:
         run: >
           pacman -Syu --noconfirm --needed git mise zsh bubblewrap socat jq deno shfmt which diffutils
           firefox chromium imagemagick poppler
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Maven Central throttles (429) repeated downloads.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: /home/ci/.m2
           key: m2-${{ hashFiles('bb.edn') }}
@@ -40,7 +40,8 @@ jobs:
             unset GITHUB_TOKEN
             export PATH="$HOME/.local/share/mise/shims:$PATH"
             for wait in 10 20 40; do bb -e nil && break; sleep $wait; done
-            bb ci'
+            bb ci
+            bb test/check_sources.clj'
 
   # Really installs on a fresh Arch, twice, then previews the Linux hosts. No bb beforehand, so ./dot has to fetch it.
   install:
@@ -50,7 +51,7 @@ jobs:
     steps:
       - name: Install what a fresh machine already has
         run: pacman -Syu --noconfirm --needed git sudo
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install twice as a normal user
         env:
           GITHUB_TOKEN: ${{ github.token }} # mise reads GitHub releases
@@ -75,7 +76,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Before anything is installed, so ./dot has to fetch bb.
       - name: Preview the varzea install
         run: test/dry_run.sh varzea
@@ -88,7 +89,7 @@ jobs:
           printf '#!/bin/sh\nexec "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "$@"\n' > "$RUNNER_TEMP/bin/chromium"
           chmod +x "$RUNNER_TEMP/bin/chromium"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.m2
           key: m2-macos-${{ hashFiles('bb.edn') }}
@@ -102,3 +103,4 @@ jobs:
           for wait in 10 20 40; do bb -e nil && break; sleep $wait; done
           bb test
           bb test:deno
+          bb test/check_sources.clj

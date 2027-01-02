@@ -105,6 +105,7 @@
               "jetbrains-mono" "cask:font-jetbrains-mono"
               "victor-mono" "cask:font-victor-mono"}
      "arch" {"symbols-nerd-font" "ttf-nerd-fonts-symbols-mono"
+             "wxwidgets" "wxwidgets-gtk3"
              "jetbrains-mono" "ttf-jetbrains-mono"
              "victor-mono" "aur:ttf-victor-mono"}}))
 
