@@ -1,6 +1,7 @@
 (ns ai.agents.kit.refs
   "CLI commands, printing, use logging and check logic for design references."
-  (:require [ai.agents.kit.refs.capture :as capture]
+  (:require [ai.agents.kit.flags :as flags]
+            [ai.agents.kit.refs.capture :as capture]
             [ai.agents.kit.refs.common :as common]
             [ai.agents.kit.refs.library :as library]
             [ai.agents.spec :as spec]
@@ -206,103 +207,52 @@
 ;; ---------------------------------------------------------------------------
 ;; Helpers
 
+(def ^:private add-flags
+  (into {} (for [k [:type :by :wait :source]
+                 :let [flag (str "--" (name k))]]
+             [flag {:key k :error (str "design ref add: " flag " needs a value")}])))
+
+(def ^:private refs-flags
+  {"--catalog" {:key :catalog :switch? true}
+   "--type" {:key :type :error "design refs: --type needs a value"}
+   "--density" {:key :density :error "design refs: --density needs a value"}
+   "--limit" {:key :limit :coerce parse-long :error "design refs: --limit needs an integer"}})
+
+(def ^:private use-flags
+  {"--axes" {:key :axes :error "design use: --axes needs a comma-separated list"}})
+
 (defn- parse-add-args [args]
-  (loop [rem args
-         opts {}
-         pos []]
-    (if (empty? rem)
-      (let [[target & why-parts] pos
-            wait (get opts "wait")
-            seconds (when wait (parse-long wait))]
-        (when-not target
-          (spec/die (str "usage: agent-kit design ref add <url|image|pdf> "
-                         "--by \"<designer, studio or team, and year>\" [--type app|slides|landing] "
-                         "[--source <url>] [--wait <seconds>] [why...]") 2))
-        (when (and wait (not (and seconds (<= 1 seconds capture/max-wait-s))))
-          (spec/die (str "design ref add: --wait must be 1 to " capture/max-wait-s " seconds") 2))
-        {:target target
-         :type (get opts "type")
-         :by (get opts "by")
-         :source (get opts "source")
-         :wait seconds
-         :why (when (seq why-parts) (str/join " " why-parts))})
-      (let [[_ flag inline] (re-matches #"(?s)--(type|by|wait|source)(?:=(.*))?" (first rem))
-            v (or inline (second rem))]
-        (cond
-          (nil? flag) (recur (rest rem) opts (conj pos (first rem)))
-          (nil? v) (spec/die (str "design ref add: --" flag " needs a value") 2)
-          :else (recur (if inline (rest rem) (nnext rem)) (assoc opts flag v) pos))))))
+  (let [{opts :opts [target & why-parts] :args} (flags/parse args add-flags)
+        wait (:wait opts)
+        seconds (when wait (parse-long wait))]
+    (when-not target
+      (spec/die (str "usage: agent-kit design ref add <url|image|pdf> "
+                     "--by \"<designer, studio or team, and year>\" [--type app|slides|landing] "
+                     "[--source <url>] [--wait <seconds>] [why...]") 2))
+    (when (and wait (not (and seconds (<= 1 seconds capture/max-wait-s))))
+      (spec/die (str "design ref add: --wait must be 1 to " capture/max-wait-s " seconds") 2))
+    {:target target
+     :type (:type opts)
+     :by (:by opts)
+     :source (:source opts)
+     :wait seconds
+     :why (when (seq why-parts) (str/join " " why-parts))}))
 
 (defn- parse-refs-args [args]
-  (loop [rem args
-         opts {:type nil :density nil :limit nil}
-         pos []]
-    (if (empty? rem)
-      (do
-        (when (and (:catalog opts) (or (seq pos) (:limit opts)))
-          (spec/die "design refs: --catalog lists every card; it takes no brief or --limit" 2))
-        (assoc opts :brief (when (seq pos) (str/join " " pos))))
-      (let [a (first rem)]
-        (cond
-          (= a "--catalog")
-          (recur (rest rem) (assoc opts :catalog true) pos)
-
-          (= a "--type")
-          (let [v (second rem)]
-            (when-not v (spec/die "design refs: --type needs a value" 2))
-            (recur (nnext rem) (assoc opts :type v) pos))
-
-          (str/starts-with? a "--type=")
-          (recur (rest rem) (assoc opts :type (subs a 7)) pos)
-
-          (= a "--density")
-          (let [v (second rem)]
-            (when-not v (spec/die "design refs: --density needs a value" 2))
-            (recur (nnext rem) (assoc opts :density v) pos))
-
-          (str/starts-with? a "--density=")
-          (recur (rest rem) (assoc opts :density (subs a 10)) pos)
-
-          (= a "--limit")
-          (let [v (second rem)
-                n (when v (parse-long v))]
-            (when-not n (spec/die "design refs: --limit needs an integer" 2))
-            (recur (nnext rem) (assoc opts :limit n) pos))
-
-          (str/starts-with? a "--limit=")
-          (let [n (parse-long (subs a 8))]
-            (when-not n (spec/die "design refs: --limit needs an integer" 2))
-            (recur (rest rem) (assoc opts :limit n) pos))
-
-          (str/starts-with? a "-")
-          (spec/die (str "design refs: unknown option '" a "'") 2)
-
-          :else
-          (recur (rest rem) opts (conj pos a)))))))
+  (let [{:keys [opts] positional :args} (flags/parse args refs-flags #(str "design refs: unknown option '" % "'"))]
+    (when (and (:catalog opts) (or (seq positional) (:limit opts)))
+      (spec/die "design refs: --catalog lists every card; it takes no brief or --limit" 2))
+    (merge {:type nil :density nil :limit nil}
+           opts
+           {:brief (when (seq positional) (str/join " " positional))})))
 
 (defn- parse-use-args [args]
-  (loop [rem args
-         axes nil
-         pos []]
-    (if (empty? rem)
-      (let [[id & text-parts] pos]
-        (when-not id
-          (spec/die "usage: agent-kit design use <id> [--axes layout,type] <what is taken...>" 2))
-        {:id id
-         :axes axes
-         :text (str/join " " text-parts)})
-      (let [a (first rem)]
-        (cond
-          (= a "--axes")
-          (let [v (second rem)]
-            (when-not v (spec/die "design use: --axes needs a comma-separated list" 2))
-            (recur (nnext rem) v pos))
-
-          (str/starts-with? a "--axes=")
-          (recur (rest rem) (subs a 7) pos)
-
-          :else
-          (recur (rest rem) axes (conj pos a)))))))
+  (let [{:keys [opts] [id & text-parts] :args} (flags/parse args use-flags)]
+    (when-not id
+      (spec/die "usage: agent-kit design use <id> [--axes layout,type] <what is taken...>" 2))
+    {:id id
+     :axes (:axes opts)
+     :text (str/join " " text-parts)}))
 
 (defn- parse-axes [raw]
   (let [items (cond

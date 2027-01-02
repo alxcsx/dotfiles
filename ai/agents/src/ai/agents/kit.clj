@@ -2,9 +2,12 @@
   "Agent kits: skill sync, spawn resolution, diff base and deterministic stop checks."
   (:require [ai.agents.kit.checks :as checks]
             [ai.agents.kit.design :as design]
+            [ai.agents.kit.diff :as diff]
             [ai.agents.kit.map :as repo-map]
             [ai.agents.kit.mutate :as mutate]
+            [ai.agents.kit.refs.common :as common]
             [ai.agents.kit.support :as support]
+            [ai.agents.kit.sync :as sync]
             [ai.agents.proc :as proc]
             [ai.agents.spec :as spec]
             [ai.agents.state :as state]
@@ -13,16 +16,13 @@
             [ai.agents.value :as value]
             [babashka.fs :as fs]
             [clojure.string :as str])
-  (:import [java.io OutputStream]
-           [java.nio.charset StandardCharsets]
-           [java.nio.file Files OpenOption StandardCopyOption]
-           [java.security DigestInputStream MessageDigest]
+  (:import [java.nio.charset StandardCharsets]
+           [java.security MessageDigest]
            [java.util HexFormat]))
 
-(declare parse-skill-id file-stamp git-out parse-unified-diff binary-file?
-         sync-repo! move-dir! check-cli list-kits sync-kits! usage
+(declare parse-skill-id check-cli list-kits sync-kits! usage
          accept-failed? relayed-result skill-index skill-name kit-skill-entries normalize-pair normalize-ids
-         write-bounce! digest-string! digest-file! auto-kits tracked-under)
+         write-bounce! digest-string! auto-kits tracked-under)
 
 (def max-bounces 2)
 (def check-seconds 180)
@@ -30,7 +30,6 @@
 (def ^:private max-bounce-count 1000000)
 (def ^:private max-kit-ids 1000)
 (def ^:private max-kit-id-length 500)
-(def ^:private max-diffed-bytes (* 2 1024 1024))
 (def ^:private ^HexFormat hex (HexFormat/of))
 
 (defn kits-path [ctx]
@@ -129,7 +128,7 @@
     (doseq [[kind rel file] (kit-skill-entries ctx skills)]
       (if (= kind :file)
         (do (digest-string! digest "file" rel)
-            (digest-file! digest file))
+            (support/digest-file! digest file))
         (digest-string! digest (name kind) rel)))
     (subs (.formatHex hex (.digest digest)) 0 12)))
 
@@ -163,7 +162,7 @@
   Creates the shared design log directory for kits with the design check."
   [ctx agent kit-bundle]
   (when (:design? kit-bundle)
-    (fs/create-dirs (design/directory (:env ctx))))
+    (fs/create-dirs (common/directory (:env ctx))))
   {:task (task-additions agent kit-bundle)
    :argv (when (= agent "omp")
            (mapv #(str "--skill=" %) (:paths kit-bundle)))
@@ -173,77 +172,18 @@
             (seq (:skills kit-bundle))
             (assoc "ASK_KIT_SKILLS" (state/json-string (skill-index (:skills kit-bundle))))))})
 
-(defn capture-diff-base
-  "Snapshot the repo base commit (`git stash create`, else HEAD), untracked file digests
-  and the git directories, so later reads need not trust the worktree's `.git`."
-  [ctx root]
-  (let [root (state/resolve-path* root)
-        stash (git-out ctx root "stash" "create")
-        commit (or (value/present stash)
-                   (value/present (git-out ctx root "rev-parse" "--verify" "HEAD")))]
-    (when (some? commit)
-      (let [raw (spec/run-bytes ctx ["git" "-C" root "ls-files" "--others" "--exclude-standard" "-z"])
-            untracked (if (zero? (:exit raw))
-                        (reduce (fn [m rel]
-                                  (if (empty? rel)
-                                    m
-                                    (let [p (fs/path root rel)]
-                                      (if (fs/regular-file? p)
-                                        (assoc m rel (file-stamp p))
-                                        m))))
-                                (state/omap)
-                                (str/split (String. ^bytes (:out raw) StandardCharsets/UTF_8) #"\x00"))
-                        (state/omap))]
-        (state/omap "commit" commit
-                    "untracked" untracked
-                    "git_dir" (git-out ctx root "rev-parse" "--absolute-git-dir")
-                    "git_common_dir" (git-out ctx root "rev-parse" "--path-format=absolute" "--git-common-dir"))))))
+(def capture-diff-base
+  "See `ai.agents.kit.diff/capture-diff-base`."
+  diff/capture-diff-base)
+
+(def diff-changes
+  "See `ai.agents.kit.diff/diff-changes`."
+  diff/diff-changes)
 
 (defn load-diff-base
   "Read the recorded diff base from launch-path for ASK_RUN_ID, or nil without a run id."
   [ctx]
   (support/load-diff-base ctx))
-
-(defn diff-changes
-  "Compute {:changed [...] :added {rel [{:line n :text s}...]}} relative to diff-base (or HEAD)."
-  [ctx root diff-base]
-  (let [root (state/resolve-path* root)
-        base-commit (or (value/present (get diff-base "commit")) "HEAD")
-        base-untracked (if (map? (get diff-base "untracked")) (get diff-base "untracked") {})
-        diff-res (spec/run ctx ["git" "-c" "core.quotePath=false" "-C" root "diff" "--unified=0" "--no-renames"
-                                "--no-ext-diff" "--no-textconv" "--ignore-submodules=all" base-commit]
-                           {:dir root})
-        parsed (if (zero? (:exit diff-res)) (parse-unified-diff (:out diff-res)) {:changed [] :added {}})
-        ;; Drop files that were already untracked with the same bytes before spawn (e.g. only git-added).
-        unchanged-untracked? (fn [rel]
-                               (when-let [old-dig (get base-untracked rel)]
-                                 (let [p (fs/path root rel)]
-                                   (and (fs/regular-file? p) (not (fs/sym-link? p)) (= old-dig (file-stamp p))))))
-        tracked-changed (remove unchanged-untracked? (:changed parsed))
-        tracked-added (into {} (remove (fn [[k _]] (unchanged-untracked? k)) (:added parsed)))
-        raw-untracked (spec/run-bytes ctx ["git" "-C" root "ls-files" "--others" "--exclude-standard" "-z"])
-        untracked-files (if (zero? (:exit raw-untracked))
-                          (remove empty? (str/split (String. ^bytes (:out raw-untracked) StandardCharsets/UTF_8) #"\x00"))
-                          [])
-        [u-changed u-added]
-        (reduce (fn [[ch ad] rel]
-                  (let [p (fs/path root rel)]
-                    ;; A link could point at anything on this machine.
-                    (if (or (fs/sym-link? p) (not (fs/regular-file? p)))
-                      [ch ad]
-                      (let [dig (file-stamp p)]
-                        (if (= dig (get base-untracked rel))
-                          [ch ad]
-                          [(conj ch rel)
-                           (if (or (> (fs/size p) max-diffed-bytes) (binary-file? p))
-                             ad
-                             (assoc ad rel
-                                    (vec (map-indexed (fn [i line] {:line (inc i) :text line})
-                                                      (text/split-lines-or-empty (slurp (str p) :encoding "UTF-8"))))))])))))
-                [[] {}]
-                untracked-files)]
-    {:changed (vec (sort (distinct (concat tracked-changed u-changed))))
-     :added (merge tracked-added u-added)}))
 
 (defn bounce-path [env run-id]
   (let [tmp (or (value/present (get env "TMPDIR")) "/tmp")
@@ -413,7 +353,7 @@
     (doseq [[[owner repo] items] (sort-by first by-repo)]
       (let [paths (vec (distinct (map :subpath items)))
             dest (state/join-path base-dir owner repo)]
-        (when-not (sync-repo! ctx owner repo paths dest)
+        (when-not (sync/sync-repo! ctx owner repo paths dest)
           (swap! failures inc))))
     (if (zero? @failures) 0 1)))
 
@@ -492,7 +432,7 @@
   [ctx path]
   (let [root (spec/project-root ctx)
         pathspec (if (re-find #"[*?\[]" path) (str ":(glob)" path) path)]
-    (str/split-lines (or (git-out ctx root "ls-files" "--" pathspec) ""))))
+    (str/split-lines (or (diff/git-out ctx root "ls-files" "--" pathspec) ""))))
 
 (defn- accept-failed? [{:strs [passed total]}]
   (and (integer? passed) (integer? total) (< passed total)))
@@ -535,10 +475,6 @@
   (.update digest (byte-array [0]))
   (.update digest (.getBytes (str s) StandardCharsets/UTF_8)))
 
-(defn- digest-file! [^MessageDigest digest path]
-  (with-open [in (DigestInputStream. (Files/newInputStream (fs/path path) (into-array OpenOption [])) digest)]
-    (.transferTo in (OutputStream/nullOutputStream))))
-
 (defn- kit-skill-entries [ctx skills]
   (->> (for [id skills
              :let [p (try (skill-path ctx id) (catch Exception _ nil))]]
@@ -580,117 +516,3 @@
   (into (state/omap)
         (for [{:keys [id path]} skills]
           [id (state/omap "dir" (str path) "name" (skill-name path))])))
-
-(defn- repo-url [ctx owner repo]
-  (if-let [f (:repo-url-fn ctx)]
-    (f owner repo)
-    (str "https://github.com/" owner "/" repo ".git")))
-
-(defn- sync-repo! [ctx owner repo paths dest]
-  (let [parent (fs/parent dest)
-        _ (fs/create-dirs parent)
-        tmp (str (fs/create-temp-dir {:dir (str parent) :prefix (str ".sync-" repo "-")}))
-        url (repo-url ctx owner repo)
-        git! (fn [args] (spec/run ctx (into ["git"] args) {:dir (str parent)}))]
-    (try
-      (let [cloned (git! ["clone" "--depth=1" "--filter=blob:none" "--sparse" "--no-checkout" url tmp])
-            sparse (when (zero? (:exit cloned))
-                     (git! (into ["-C" tmp "sparse-checkout" "set" "--cone"] paths)))
-            checked (when (and sparse (zero? (:exit sparse)))
-                      (git! ["-C" tmp "checkout"]))]
-        (if (and checked (zero? (:exit checked)))
-          (let [backup (when (fs/exists? dest)
-                         (str (fs/path parent (str ".old-" repo "-" (System/nanoTime)))))]
-            (try
-              (when backup (move-dir! dest backup))
-              (move-dir! tmp dest)
-              (when backup (fs/delete-tree backup))
-              (println (str "synced " owner "/" repo " (" (count paths) " skills)"))
-              true
-              (catch Exception e
-                (when (and backup (fs/exists? backup) (not (fs/exists? dest)))
-                  (try (move-dir! backup dest) (catch Exception _ nil)))
-                (binding [*out* *err*]
-                  (println (str "agent-kit: failed replacing " owner "/" repo ": " (ex-message e))))
-                false)))
-          (let [err (or (not-empty (str/trim (or (:err checked) (:err sparse) (:err cloned) ""))) "git failed")]
-            (binding [*out* *err*]
-              (println (str "agent-kit: sync failed for " owner "/" repo " (keeping old copy): " err)))
-            false)))
-      (finally
-        (when (fs/exists? tmp)
-          (try (fs/delete-tree tmp) (catch Exception _ nil)))))))
-
-(defn- move-dir! [from to]
-  (Files/move (fs/path from) (fs/path to)
-              (into-array java.nio.file.CopyOption [StandardCopyOption/REPLACE_EXISTING])))
-
-(defn- git-out [ctx root & args]
-  (let [res (spec/run ctx (into ["git" "-C" (str root)] args) {:dir root})]
-    (when (zero? (:exit res))
-      (text/trim-whitespace (:out res)))))
-
-(defn- file-digest [path]
-  (let [digest (MessageDigest/getInstance "SHA-256")]
-    (with-open [in (DigestInputStream. (Files/newInputStream (fs/path path) (into-array OpenOption [])) digest)]
-      (.transferTo in (OutputStream/nullOutputStream)))
-    (.formatHex hex (.digest digest))))
-
-(defn- file-stamp
-  "What tells two versions of a file apart: its digest, or size and time when it is huge."
-  [path]
-  (let [size (fs/size path)]
-    (if (> size max-diffed-bytes)
-      (str size ":" (fs/file-time->millis (fs/last-modified-time path)))
-      (file-digest path))))
-
-(defn- binary-file? [path]
-  (try
-    (with-open [in (Files/newInputStream (fs/path path) (into-array OpenOption []))]
-      (let [buf (byte-array 8192)
-            n (.read in buf)]
-        (if (pos? n)
-          (boolean (some #(zero? (aget buf %)) (range n)))
-          false)))
-    (catch Exception _ true)))
-
-(defn- diff-path
-  "The path of a `--- a/` or `+++ b/` line; git ends one that has a space with a tab."
-  [line]
-  (str/replace (subs line 6) #"\t$" ""))
-
-(defn- parse-unified-diff [text]
-  (loop [lines (text/split-lines-or-empty text)
-         prev-a nil
-         cur-file nil
-         cur-line 0
-         changed []
-         added {}]
-    (if (empty? lines)
-      {:changed (vec (distinct changed)) :added added}
-      (let [line (first lines)
-            more (rest lines)]
-        (cond
-          (str/starts-with? line "--- a/")
-          (recur more (diff-path line) cur-file cur-line changed added)
-
-          (str/starts-with? line "+++ b/")
-          (let [rel (diff-path line)]
-            (recur more nil rel 0 (conj changed rel) added))
-
-          (str/starts-with? line "+++ /dev/null")
-          (recur more nil nil 0 (if prev-a (conj changed prev-a) changed) added)
-
-          (str/starts-with? line "@@ ")
-          (let [[_ start-s] (re-find #"\+(\d+)(?:,\d+)?" line)]
-            (recur more prev-a cur-file (if start-s (parse-long start-s) 0) changed added))
-
-          (and (some? cur-file) (str/starts-with? line "+") (not (str/starts-with? line "+++")))
-          (recur more prev-a cur-file (inc cur-line) changed
-                 (update added cur-file (fnil conj []) {:line cur-line :text (subs line 1)}))
-
-          (and (some? cur-file) (str/starts-with? line " "))
-          (recur more prev-a cur-file (inc cur-line) changed added)
-
-          :else
-          (recur more prev-a cur-file cur-line changed added))))))

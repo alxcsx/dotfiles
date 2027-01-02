@@ -5,7 +5,10 @@
             [babashka.fs :as fs]
             [ai.agents.state :as state]
             [ai.agents.value :as value]
-            [clojure.string :as str]))
+            [clojure.string :as str])
+  (:import [java.io OutputStream]
+           [java.nio.file Files OpenOption]
+           [java.security DigestInputStream MessageDigest]))
 
 (def file-ref-re
   #"(?:^|[\s(`\"\[,])([A-Za-z0-9_./-]+(?:/[A-Za-z0-9_./-]+|\.[A-Za-z][A-Za-z0-9_+-]*)):(\d+)(?:-(\d+))?(?=$|[\s)`\"\],;.?])")
@@ -21,6 +24,12 @@
             rel)))
 
 (def clojure-exts #{"clj" "cljs" "cljc" "bb"})
+
+(defn digest-file!
+  "Feed the bytes of the file at `path` into `digest`."
+  [^MessageDigest digest path]
+  (with-open [in (DigestInputStream. (Files/newInputStream (fs/path path) (into-array OpenOption [])) digest)]
+    (.transferTo in (OutputStream/nullOutputStream))))
 
 (defn definitions
   "Top-level definitions [{:sym :line}] in `lines` ({:line :text}) of a file with extension `ext`."

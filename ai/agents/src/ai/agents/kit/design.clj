@@ -2,6 +2,7 @@
   "The design log shared by all projects, random design constraints, screenshots and
   the design check."
   (:require [ai.agents.kit.browser :as browser]
+            [ai.agents.kit.flags :as flags]
             [ai.agents.kit.refs :as refs]
             [ai.agents.kit.refs.common :as common]
             [ai.agents.kit.tells :as tells]
@@ -12,21 +13,7 @@
             [clojure.string :as str])
   (:import [java.util Random]))
 
-(def likeness-limit common/likeness-limit)
 (def recent-limit 6)
-(def grid-size common/grid-size)
-(def desktop-size common/desktop-size)
-(def phone-size common/phone-size)
-(def axes common/axes)
-
-(defn directory [env] (common/directory env))
-(defn log-path [env] (common/log-path env))
-(defn read-log [env] (common/read-log env))
-(defn append! [env entry] (common/append! env entry))
-(defn project-root [ctx root] (common/project-root ctx root))
-(defn grayscale-grid [ctx png] (common/grayscale-grid ctx png))
-(defn correlation [xs ys] (common/correlation xs ys))
-(defn similarity [ctx a b] (common/similarity ctx a b))
 
 ;; ---------------------------------------------------------------------------
 ;; draw
@@ -36,7 +23,7 @@
   [entries]
   (let [recent (take-last recent-limit (filter #(map? (get % "values")) entries))]
     (into {}
-          (for [[axis _] axes]
+          (for [[axis _] common/axes]
             [axis (set (keep #(get-in % ["values" (name axis)]) recent))]))))
 
 (defn draw-values
@@ -46,7 +33,7 @@
   ([entries rng taken]
    (let [recent (recent-values entries)]
      (into (array-map)
-           (for [[axis choices] axes
+           (for [[axis choices] common/axes
                  :when (not (contains? taken axis))]
              (let [excluded (get recent axis #{})
                    fresh (vec (remove excluded choices))
@@ -63,8 +50,8 @@
   "Draw constraints (skipping axes taken by uses of this project and run),
   record them in the log and print them."
   [ctx]
-  (let [entries (read-log (:env ctx))
-        project (project-root ctx (:design-root ctx))
+  (let [entries (common/read-log (:env ctx))
+        project (common/project-root ctx (:design-root ctx))
         run-id (value/present (get-in ctx [:env "ASK_RUN_ID"]))
         taken (refs/taken-axes entries project run-id)
         values (draw-values entries (Random.) taken)
@@ -75,9 +62,9 @@
                                   "run_id" run-id
                                   "values" (values-json values))
                 (seq taken) (assoc "from" (values-json taken)))]
-    (append! (:env ctx) entry)
+    (common/append! (:env ctx) entry)
     (println "DESIGN CONSTRAINTS (drawn by the script; do not reroll):")
-    (doseq [[axis _] axes]
+    (doseq [[axis _] common/axes]
       (if-let [ref-id (get taken axis)]
         (println (str "  " (name axis) ": from " ref-id))
         (println (str "  " (name axis) ": " (get values axis)))))
@@ -99,8 +86,8 @@
                            entries)]
     (->> candidates
          (map (fn [entry]
-                (let [dd (similarity ctx (or (:desktop shot) (get shot "desktop")) (get entry "desktop"))
-                      dp (similarity ctx (or (:phone shot) (get shot "phone")) (get entry "phone"))
+                (let [dd (common/similarity ctx (or (:desktop shot) (get shot "desktop")) (get entry "desktop"))
+                      dp (common/similarity ctx (or (:phone shot) (get shot "phone")) (get entry "phone"))
                       score (apply max (remove nil? [dd dp 0.0]))]
                   {:entry entry :desktop dd :phone dp :score score})))
          (sort-by :score >)
@@ -112,8 +99,8 @@
          " desktop=" (common/formatter (:desktop closest))
          " phone=" (common/formatter (:phone closest))
          " max=" (common/formatter (:score closest))
-         " (limit " (common/formatter likeness-limit) ")")
-    (str "closest: none logged (limit " (common/formatter likeness-limit) ")")))
+         " (limit " (common/formatter common/likeness-limit) ")")
+    (str "closest: none logged (limit " (common/formatter common/likeness-limit) ")")))
 
 (defn- target-url [ctx target]
   (cond
@@ -144,15 +131,15 @@
         _ (when (and setup-file (not (fs/regular-file? setup-file)))
             (spec/die (str "design shot: no such setup script: " setup)))
         setup-js (some-> setup-file str slurp)
-        engines (browser/project-engines (project-root ctx root))
-        dir (directory (:env ctx))
+        engines (browser/project-engines (common/project-root ctx root))
+        dir (common/directory (:env ctx))
         _ (fs/create-dirs dir)
         stamp (long (* 1000 (common/now ctx)))
         suffix (str stamp "-" (common/token ctx 6) (when before "-before"))
         [{:keys [desktop phone]} & others :as files] (shot-files dir suffix engines)]
     (doseq [{:keys [engine desktop phone]} files]
-      (browser/screenshots! ctx engine url [(assoc desktop-size :png desktop) (assoc phone-size :png phone)] setup-js))
-    (let [root (project-root ctx root)
+      (browser/screenshots! ctx engine url [(assoc common/desktop-size :png desktop) (assoc common/phone-size :png phone)] setup-js))
+    (let [root (common/project-root ctx root)
           shot-entry (cond-> (state/omap "at" (common/now ctx)
                                          "kind" "shot"
                                          "id" suffix
@@ -164,9 +151,9 @@
                                          "phone" phone)
                        setup-file (assoc "setup" (str setup-file))
                        before (assoc "tells" (tells/count-tells ctx root)))
-          entries (read-log (:env ctx))
+          entries (common/read-log (:env ctx))
           closest (closest-design ctx shot-entry entries)]
-      (append! (:env ctx) shot-entry)
+      (common/append! (:env ctx) shot-entry)
       (println (str "desktop: " desktop))
       (println (str "phone: " phone))
       (doseq [{:keys [engine desktop phone]} others]
@@ -236,27 +223,27 @@
                           :message (str "redesign must have fewer tells than before (before "
                                         before-tells ", now " current-tells ")")}))
         sim (apply max (remove nil?
-                               [(similarity ctx (get shot "desktop") (get before "desktop"))
-                                (similarity ctx (get shot "phone") (get before "phone"))
+                               [(common/similarity ctx (get shot "desktop") (get before "desktop"))
+                                (common/similarity ctx (get shot "phone") (get before "phone"))
                                 0.0]))]
     (cond-> problems
-      (>= (double sim) likeness-limit)
+      (>= (double sim) common/likeness-limit)
       (conj {:id "design:before-likeness"
              :where "design"
              :message (str "still looks like its before shot (correlation "
-                           (common/formatter sim) ", limit " (common/formatter likeness-limit) ")")}))))
+                           (common/formatter sim) ", limit " (common/formatter common/likeness-limit) ")")}))))
 
 (defn- problems-for [ctx root entries shot]
-  (let [project (project-root ctx root)
+  (let [project (common/project-root ctx root)
         before (latest-before entries project shot)
         closest (closest-design ctx shot entries)
-        likeness (when (and closest (>= (double (:score closest)) likeness-limit))
+        likeness (when (and closest (>= (double (:score closest)) common/likeness-limit))
                    {:id "design:likeness"
                     :where "design"
                     :message (str "looks too much like logged design "
                                   (get-in closest [:entry "id"])
                                   " (correlation " (common/formatter (:score closest))
-                                  ", limit " (common/formatter likeness-limit) ")")})
+                                  ", limit " (common/formatter common/likeness-limit) ")")})
         draw (when (and (nil? before) (nil? (latest-draw entries project shot)))
                {:id "design:draw"
                 :where "design"
@@ -284,8 +271,8 @@
 
       :else
       (let [env (:env ctx)
-            project (project-root ctx root)
-            entries (read-log env)
+            project (common/project-root ctx root)
+            entries (common/read-log env)
             edit-time (last-ui-edit root ui-changed)
             shot (latest-shot entries project edit-time)]
         (if (nil? shot)
@@ -313,7 +300,7 @@
                                           "closest" (when closest
                                                       {"id" (get-in closest [:entry "id"])
                                                        "correlation" (:score closest)}))]
-                    (append! env entry)))
+                    (common/append! env entry)))
                 []))))))))
 
 (defn check
@@ -333,15 +320,11 @@
        (refs/usage)))
 
 (defn- shot-options [args]
-  (loop [[arg & more] args
-         opts {}]
-    (case arg
-      nil opts
-      "--before" (recur more (assoc opts :before true))
-      "--setup" (if-let [file (first more)]
-                  (recur (rest more) (assoc opts :setup file))
-                  (spec/die (str "design shot: --setup needs a script\n" (usage)) 2))
-      (recur more (assoc opts :target arg)))))
+  (let [flags {"--before" {:key :before :switch? true}
+               "--setup" {:key :setup :spaced-only? true :error (str "design shot: --setup needs a script\n" (usage))}}
+        {:keys [opts] positional :args} (flags/parse args flags)]
+    (cond-> opts
+      (seq positional) (assoc :target (peek positional)))))
 
 (defn run-cli
   "Run `agent-kit design <draw|shot|ref|refs|use ...>`; returns an exit code."

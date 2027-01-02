@@ -14,10 +14,7 @@
   "  agent-kit mutate <source file> -- <test command>   flip one thing at a time in a copy; print survivors")
 
 (defn clojure-ext? [ext]
-  (contains? #{"clj" "cljs" "cljc" "bb" "edn"} (some-> ext str/lower-case)))
-
-(defn clojure-file? [rel]
-  (clojure-ext? (some-> (fs/extension (str rel)))))
+  (contains? (conj support/clojure-exts "edn") (some-> ext str/lower-case)))
 
 (def ^:private hash-comment-exts #{"py" "rb" "sh" "bash" "zsh" "ex" "exs"})
 

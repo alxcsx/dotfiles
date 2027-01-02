@@ -1,6 +1,7 @@
 (ns ai.agents.verify
   "Acceptance command execution, scope snapshots and verification."
-  (:require [ai.agents.scope :as scope]
+  (:require [ai.agents.kit.support :as support]
+            [ai.agents.scope :as scope]
             [ai.agents.spec :as spec]
             [ai.agents.state :as state]
             [ai.agents.text :as text]
@@ -8,10 +9,9 @@
             [babashka.fs :as fs]
             [clojure.string :as str]
             [flatland.ordered.map :as ordered])
-  (:import [java.io OutputStream]
-           [java.nio.charset StandardCharsets]
-           [java.nio.file Files NoSuchFileException OpenOption]
-           [java.security DigestInputStream MessageDigest]
+  (:import [java.nio.charset StandardCharsets]
+           [java.nio.file NoSuchFileException]
+           [java.security MessageDigest]
            [java.util HexFormat]))
 
 (declare snapshot-digest sibling-edit?)
@@ -233,8 +233,7 @@
         (digest-text! digest (str mode))
         (case (bit-and mode 0170000)
           0120000 (digest-text! digest (str (fs/read-link path)))
-          0100000 (with-open [in (DigestInputStream. (Files/newInputStream path (into-array OpenOption [])) digest)]
-                    (.transferTo in (OutputStream/nullOutputStream)))
+          0100000 (support/digest-file! digest path)
           nil))
       (catch NoSuchFileException _ nil))
     (.formatHex hex (.digest digest))))

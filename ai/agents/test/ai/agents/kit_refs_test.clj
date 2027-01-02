@@ -4,6 +4,7 @@
             [ai.agents.kit.browser :as browser]
             [ai.agents.kit.design :as design]
             [ai.agents.kit.refs :as refs]
+            [ai.agents.kit.refs.common :as common]
             [ai.agents.kit.refs.capture :as capture]
             [ai.agents.kit.refs.library :as library]
             [ai.agents.proc :as proc]
@@ -416,9 +417,9 @@
 
       (testing "with fewer than 3 library cards, nothing new is required"
         (let [at (proc/now-seconds)]
-          (design/append! env {"at" (- at 5) "kind" "draw" "id" "d-a" "project" (str p-a)
+          (common/append! env {"at" (- at 5) "kind" "draw" "id" "d-a" "project" (str p-a)
                                "values" {"layout" "single measure"}})
-          (design/append! env {"at" at "kind" "shot" "id" "s-a" "before" false
+          (common/append! env {"at" at "kind" "shot" "id" "s-a" "before" false
                                "project" (str p-a) "desktop" own-png "phone" own-png})
           (is (= [] (design/check-design ctx {:root (str p-a) :changed ["index.html"]})))))
 
@@ -427,44 +428,44 @@
 
       (testing "with >= 3 cards, new work needs >= 2 different refs used before the shot"
         (let [at (proc/now-seconds)]
-          (design/append! env {"at" (- at 10) "kind" "draw" "id" "d-b" "project" (str p-b)
+          (common/append! env {"at" (- at 10) "kind" "draw" "id" "d-b" "project" (str p-b)
                                "values" {"layout" "dense grid"}})
-          (design/append! env {"at" (- at 8) "kind" "use" "id" "u-b1" "project" (str p-b)
+          (common/append! env {"at" (- at 8) "kind" "use" "id" "u-b1" "project" (str p-b)
                                "ref" "ref-one-11111111" "axes" [] "text" "spacing"})
           ;; Duplicate use of the same ref does not count as 2 different refs.
-          (design/append! env {"at" (- at 7) "kind" "use" "id" "u-b1b" "project" (str p-b)
+          (common/append! env {"at" (- at 7) "kind" "use" "id" "u-b1b" "project" (str p-b)
                                "ref" "ref-one-11111111" "axes" [] "text" "density"})
-          (design/append! env {"at" at "kind" "shot" "id" "s-b1" "before" false
+          (common/append! env {"at" at "kind" "shot" "id" "s-b1" "before" false
                                "project" (str p-b) "desktop" own-png "phone" own-png})
           (is (= ["design:refs"]
                  (mapv :id (design/check-design ctx {:root (str p-b) :changed ["index.html"]})))))
 
         (testing "using a second distinct ref passes when layout differs"
           (let [at (+ (proc/now-seconds) 1.0)]
-            (design/append! env {"at" (- at 0.5) "kind" "use" "id" "u-b2" "project" (str p-b)
+            (common/append! env {"at" (- at 0.5) "kind" "use" "id" "u-b2" "project" (str p-b)
                                  "ref" "ref-two-22222222" "axes" [] "text" "hierarchy"})
-            (design/append! env {"at" at "kind" "shot" "id" "s-b2" "before" false
+            (common/append! env {"at" at "kind" "shot" "id" "s-b2" "before" false
                                  "project" (str p-b) "desktop" ref3-png "phone" ref3-png})
             (is (= [] (design/check-design ctx {:root (str p-b) :changed ["index.html"]})))))
 
         (testing "matching a used ref fails as design:ref-likeness"
           (let [at (+ (proc/now-seconds) 2.0)]
-            (design/append! env {"at" at "kind" "shot" "id" "s-b3" "before" false
+            (common/append! env {"at" at "kind" "shot" "id" "s-b3" "before" false
                                  "project" (str p-b) "desktop" ref1-png "phone" ref3-png})
             (is (= ["design:ref-likeness"]
                    (mapv :id (design/check-design ctx {:root (str p-b) :changed ["index.html"]})))))))
 
       (testing "redesigns do not require design:refs, but still fail design:ref-likeness if copied"
         (let [at (+ (proc/now-seconds) 3.0)]
-          (design/append! env {"at" (- at 2.0) "kind" "shot" "id" "before-r" "before" true
+          (common/append! env {"at" (- at 2.0) "kind" "shot" "id" "before-r" "before" true
                                "project" (str p-r) "desktop" before-png "phone" before-png "tells" 2})
-          (design/append! env {"at" (- at 1.0) "kind" "use" "id" "u-r1" "project" (str p-r)
+          (common/append! env {"at" (- at 1.0) "kind" "use" "id" "u-r1" "project" (str p-r)
                                "ref" "ref-two-22222222" "axes" [] "text" "header rhythm"})
-          (design/append! env {"at" at "kind" "shot" "id" "after-r-copy" "before" false
+          (common/append! env {"at" at "kind" "shot" "id" "after-r-copy" "before" false
                                "project" (str p-r) "desktop" ref2-png "phone" redesign-png})
           (is (= ["design:ref-likeness"]
                  (mapv :id (design/check-design ctx {:root (str p-r) :changed ["index.html"]}))))
-          (design/append! env {"at" (+ at 1.0) "kind" "shot" "id" "after-r-ok" "before" false
+          (common/append! env {"at" (+ at 1.0) "kind" "shot" "id" "after-r-ok" "before" false
                                "project" (str p-r) "desktop" redesign-png "phone" redesign-png})
           (is (= [] (design/check-design ctx {:root (str p-r) :changed ["index.html"]}))))))))
 
@@ -810,10 +811,10 @@
           (is (nil? (library/read-card env drop-id)))
           (is (some? (library/read-card env keep-id)))
           (is (= {:layout drop-id}
-                 (refs/taken-axes (design/read-log env) (str (state/resolve-path* proj)) nil)))
-          (design/append! env {"at" (- at 1.0) "kind" "draw" "id" "d1" "project" (str (state/resolve-path* proj))
+                 (refs/taken-axes (common/read-log env) (str (state/resolve-path* proj)) nil)))
+          (common/append! env {"at" (- at 1.0) "kind" "draw" "id" "d1" "project" (str (state/resolve-path* proj))
                                "values" {"type" "grotesk sans"}})
-          (design/append! env {"at" (+ at 1.0) "kind" "shot" "id" "s1" "before" false
+          (common/append! env {"at" (+ at 1.0) "kind" "shot" "id" "s1" "before" false
                                "project" (str (state/resolve-path* proj))
                                "desktop" own-png "phone" own-png})
           (is (= [] (design/check-design ctx {:root (str proj) :changed ["index.html"]}))))))))

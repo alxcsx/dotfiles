@@ -4,8 +4,10 @@
             [ai.agents.kit :as kit]
             [ai.agents.kit.checks :as checks]
             [ai.agents.kit.design :as design]
+            [ai.agents.kit.diff :as diff]
             [ai.agents.kit.mutate :as mutate]
             [ai.agents.kit.proof :as proof]
+            [ai.agents.kit.refs.common :as common]
             [ai.agents.kit.support :as support]
             [ai.agents.proc :as proc]
             [ai.agents.sandbox :as sandbox]
@@ -512,31 +514,31 @@
                                "test/shop_web/live/cart_live_test.exs"]))))))
 
 (deftest design-draw-never-repeats-recent-values
-  (let [first-values (into {} (for [[axis [choice & _]] design/axes] [(name axis) choice]))
+  (let [first-values (into {} (for [[axis [choice & _]] common/axes] [(name axis) choice]))
         blocked (vec (repeat 6 {"values" first-values}))
         rng (java.util.Random. 42)]
     (dotimes [_ 50]
       (let [v (design/draw-values blocked rng)]
-        (is (= (set (map first design/axes)) (set (keys v))))
-        (doseq [[axis choices] design/axes]
+        (is (= (set (map first common/axes)) (set (keys v))))
+        (doseq [[axis choices] common/axes]
           (is (not= (first choices) (get v axis))
               (str axis " excluded from the last 6 entries")))))
     (testing "only the last 6 entries are excluded"
-      (let [second-values (into {} (for [[axis [_ second & _]] design/axes] [(name axis) second]))
+      (let [second-values (into {} (for [[axis [_ second & _]] common/axes] [(name axis) second]))
             entries (vec (concat [{"values" first-values}]
                                  (repeat 6 {"values" second-values})))
             v (design/draw-values entries (fn [] 0))]
-        (doseq [[axis choices] design/axes]
+        (doseq [[axis choices] common/axes]
           (is (= (first choices) (get v axis))
               "the 7th-oldest value may come back")))))
   (fs/with-temp-dir [root {}]
     (let [ctx (test-ctx root)
           _ (with-out-str (design/draw! ctx))
           second-entry (with-out-str (design/draw! ctx))
-          entries (design/read-log (:env ctx))]
+          entries (common/read-log (:env ctx))]
       (is (= 2 (count entries)))
       (is (every? #(= "draw" (get % "kind")) entries))
-      (is (= (set (map (fn [[axis _]] (name axis)) design/axes))
+      (is (= (set (map (fn [[axis _]] (name axis)) common/axes))
              (set (keys (get (first entries) "values")))))
       (is (str/includes? second-entry "DESIGN CONSTRAINTS"))
       (is (not= (get (first entries) "values") (get (second entries) "values"))
@@ -554,13 +556,13 @@
       (is (str/includes? result "desktop: "))
       (is (str/includes? result "phone: "))
       (is (str/includes? result "closest: none logged"))
-      (let [entries (design/read-log (:env ctx))
+      (let [entries (common/read-log (:env ctx))
             shot (first entries)]
         (is (= "shot" (get shot "kind")))
         (is (fs/regular-file? (get shot "desktop")))
         (is (fs/regular-file? (get shot "phone")))
-        (is (every? #(= 255 %) (design/grayscale-grid ctx (get shot "desktop"))))
-        (is (every? zero? (design/grayscale-grid ctx (get shot "phone")))
+        (is (every? #(= 255 %) (common/grayscale-grid ctx (get shot "desktop"))))
+        (is (every? zero? (common/grayscale-grid ctx (get shot "phone")))
             "the page itself is laid out at phone width")))))
 
 (deftest design-shot-captures-the-state-a-setup-script-makes
@@ -570,7 +572,7 @@
           _ (spit (str (fs/path root "open.js"))
                   "await new Promise(r => setTimeout(r, 10));\ndocument.body.style.background = '#000';")]
       (with-out-str (design/run-cli ctx (str root) ["shot" "--setup" "open.js" "index.html"]))
-      (is (every? zero? (design/grayscale-grid ctx (get (first (design/read-log (:env ctx))) "desktop"))))
+      (is (every? zero? (common/grayscale-grid ctx (get (first (common/read-log (:env ctx))) "desktop"))))
       (spit (str (fs/path root "bad.js")) "await Promise.reject(new Error('no button'));")
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"page setup failed"
                             (design/run-cli ctx (str root) ["shot" "--setup" "bad.js" "index.html"])))
@@ -602,11 +604,11 @@
   (let [at (proc/now-seconds)
         entry {"at" at "kind" "shot" "id" (str "shot-" (System/nanoTime))
                "before" false "project" project "desktop" desktop "phone" phone}]
-    (design/append! (:env ctx) entry)
+    (common/append! (:env ctx) entry)
     entry))
 
 (defn- add-log-draw! [ctx project at]
-  (design/append! (:env ctx) {"at" at "kind" "draw" "id" (str "draw-" (System/nanoTime))
+  (common/append! (:env ctx) {"at" at "kind" "draw" "id" (str "draw-" (System/nanoTime))
                               "project" project
                               "values" {"layout" "asymmetric split" "type" "grotesk sans"
                                         "colour" "warm paper and ink" "density" "airy"
@@ -640,12 +642,12 @@
       (testing "passing design is added to the log once"
         (add-log-draw! ctx (str a-root) (- (proc/now-seconds) 5))
         (is (= [] (design/check-design ctx {:root (str a-root) :changed ["index.html"]})))
-        (let [designs (filter #(= "design" (get % "kind")) (design/read-log (:env ctx)))]
+        (let [designs (filter #(= "design" (get % "kind")) (common/read-log (:env ctx)))]
           (is (= 1 (count designs)))
           (is (= a-png (get (first designs) "desktop"))))
         (is (= [] (design/check-design ctx {:root (str a-root) :changed ["index.html"]}))
             "re-checking the same shot stays silent")
-        (is (= 1 (count (filter #(= "design" (get % "kind")) (design/read-log (:env ctx)))))))
+        (is (= 1 (count (filter #(= "design" (get % "kind")) (common/read-log (:env ctx)))))))
       (testing "a later edit of the same page may look like its logged version"
         (add-log-shot! ctx (str a-root) a-png2 a-png2)
         (is (= [] (design/check-design ctx {:root (str a-root) :changed ["index.html"]}))))
@@ -662,7 +664,7 @@
         (let [r-root (fs/create-dirs (fs/path root "r"))
               _ (design-project! r-root "<html><body>clean page</body></html>")
               at (proc/now-seconds)]
-          (design/append! (:env ctx)
+          (common/append! (:env ctx)
                           {"at" (- at 10) "kind" "shot" "id" "before-1" "before" true
                            "project" (str r-root) "desktop" before-png "phone" before-png
                            "tells" 1})
@@ -685,7 +687,7 @@
         (testing "a page without tells may stay without them"
           (let [z-root (fs/create-dirs (fs/path root "z"))
                 _ (design-project! z-root "<html><body>clean page</body></html>")]
-            (design/append! (:env ctx)
+            (common/append! (:env ctx)
                             {"at" (- (proc/now-seconds) 10) "kind" "shot" "id" "before-0" "before" true
                              "project" (str z-root) "desktop" before-png "phone" before-png
                              "tells" 0})
@@ -808,13 +810,13 @@
           b (str (fs/path root "inv.png"))
           _ (spec/run ctx ["magick" "-size" "64x64" "xc:black" "-fill" "white"
                            "-draw" "rectangle 0,0 31,63" b])
-          ga (design/grayscale-grid ctx a)
-          gb (design/grayscale-grid ctx b)]
-      (is (< (design/correlation ga gb) -0.99))
-      (is (> (design/similarity ctx a b) 0.99)
+          ga (common/grayscale-grid ctx a)
+          gb (common/grayscale-grid ctx b)]
+      (is (< (common/correlation ga gb) -0.99))
+      (is (> (common/similarity ctx a b) 0.99)
           "either polarity counts as looking alike"))
     (let [ctx (test-ctx root)
-          dir (design/directory (:env ctx))]
+          dir (common/directory (:env ctx))]
       (is (not (fs/exists? dir)))
       (let [add (kit/launch-additions ctx "claude"
                                       {:kits ["ui"] :paths ["/skills/unalike"]
@@ -909,9 +911,20 @@
 
 (deftest diff-paths-with-spaces-lose-gits-trailing-tab
   (is (= ["a dir/x.clj" "old name.clj"]
-         (:changed (#'kit/parse-unified-diff
+         (:changed (#'diff/parse-unified-diff
                     (str "--- a/a dir/x.clj\t\n+++ b/a dir/x.clj\t\n@@ -0,0 +1 @@\n+x\n"
                          "--- a/old name.clj\t\n+++ /dev/null\n"))))))
 
 (deftest bb-files-count-as-clojure-in-definitions
   (is (= ["f"] (map :sym (support/definitions "bb" [{:line 1 :text "(defn f [])"}])))))
+
+(deftest bb-files-are-compiled-and-format-checked
+  (fs/with-temp-dir [root {}]
+    (write-text! (fs/path root "a.bb") "(ns a)\n")
+    (let [calls (atom [])
+          ctx (assoc (test-ctx root) :which-fn identity)]
+      (with-redefs [support/run (fn [_ argv _] (swap! calls conj (vec argv)) {:exit 0 :out ""})]
+        (checks/run-checks ctx ["compile" "format"] {:root (str root) :changed ["a.bb"] :added {} :report ""}))
+      (is (= #{"clj-kondo" "cljfmt"} (set (map first @calls))))
+      (is (every? #(= "a.bb" (last %)) @calls)))
+    (is (mutate/clojure-ext? "BB"))))
