@@ -26,7 +26,7 @@
       (with-redefs [fs/which (constantly nil)]
         (is (str/includes? (:desc (first ((:requires backend-manifest) back-linux))) "inotify-tools"))
         (is (not (str/includes? (:desc (first ((:requires backend-manifest) back-mac))) "inotify-tools")))
-        (is (= "Install packages: jq curl llama.cpp deno"
+        (is (= "Install packages: jq curl llama-cpp deno"
                (:desc (first ((:requires local-ai-manifest) ai-linux)))))
         (is (= "Install packages: jq curl llama.cpp deno"
                (:desc (first ((:requires local-ai-manifest) ai-mac)))))
