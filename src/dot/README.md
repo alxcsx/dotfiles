@@ -1,10 +1,89 @@
-# Writing a dot module
+# dotsh engine
 
-Put `module.clj` in the module directory. Any folder with one is a module, at any
-depth, and its name is its path from the repo root (`core/unix`); the folders above
-it only group modules. Hosts files, `:needs` and `:after` use that full name, and the
-`defmodule` symbol writes it with dots (`core.unix`). Start with `dot.module/defmodule`
-instead of `ns`. Add one `install` form. This is all of `extra/kitty/module.clj`:
+The engine resolves a host's modules and runs their install steps. Use the CLI
+to preview changes, install modules or inspect the machine; use the module DSL
+to describe what an install should do.
+
+## Layout
+
+- [`main.clj`](main.clj) runs commands. [`catalog.clj`](catalog.clj) discovers modules,
+  [`resolve.clj`](resolve.clj) orders them, and [`module.clj`](module.clj) loads their recipes.
+- [`step.clj`](step.clj) interprets steps and [`exec.clj`](exec.clj) runs commands.
+- [`system.clj`](system.clj) resolves paths and resources. The CLI and TUI use this
+  checkout for all three roots: `:engine-root` for installer files, `:module-root`
+  for recipe discovery and command working directories, and `:config-root` for
+  `hosts/` and `overrides/`. Callers of the engine can set these context keys
+  separately; each defaults to `:repo`. The CLI has no extra module search path.
+
+## Usage
+
+### Commands
+
+Run `./dotsh help` for the command-line help. With no arguments, the launcher
+opens the [terminal interface](tui/README.md) if stdin and stdout are terminals;
+otherwise it prints usage. `core/unix` links the launcher into the user bin
+directory (normally `~/.local/bin`), so `dotsh` can run from any directory when
+that directory is on `PATH`.
+
+| Command | What it does |
+|---|---|
+| `install [module...]` | Install the named modules or, with no names, the host's selection or tracked list |
+| `update` | Reinstall the host's selection or tracked list; takes no module names |
+| `status` | Report recorded install state |
+| `doctor` | Check for dangling links, disabled or inactive units, and pending manual steps |
+| `drift` | List explicitly installed packages not accounted for by the recipes on this platform |
+| `init [module...]` | Create the host's tracked module list without overwriting it; defaults to `dev/base core/zsh` |
+| `select module...` | Save a local selection in place of the tracked list |
+| `options [module...]` | List applicable questions for those modules or the current selection or list |
+| `help` | Show usage |
+
+| Flag | What it does |
+|---|---|
+| `-h`, `--help` | Show usage |
+| `-v`, `--verbose` | Show more output |
+| `--plan` | Print module order for `install` or `update`; on its own, defaults to `install` |
+| `--dry-run` | Preview steps without changing install state |
+| `--no-deps` | Do not add hard dependencies; dependencies already selected still affect ordering |
+| `--no-halt` | Continue past failures but return a nonzero exit status |
+| `--yes ID`, `--no ID`, `--set ID=VALUE` | Supply a [step answer](#questions) |
+| `options --save-host` | Merge local answers into `hosts/<host>/answers.edn` |
+| `options --reset` | Clear local answers, leaving tracked answers unchanged |
+| `select --reset` | Drop the local selection |
+
+```sh
+./dotsh --plan install dev/base core/zsh
+./dotsh --dry-run install dev/base core/zsh
+./dotsh select dev/base core/zsh
+./dotsh install
+./dotsh select --reset
+```
+
+If `bb` cannot run, the launcher can use a cached Babashka in `.cache/bb/`.
+If there is no cache, it can download Babashka using `curl` and Bash. `--plan`
+and `DOT_NO_BOOTSTRAP=1` disable the download; `--dry-run` does not.
+
+State lives in `$XDG_STATE_HOME/dotfiles` (default `~/.local/state/dotfiles`).
+The host name comes from `DOT_HOST`, the remembered name, macOS's
+`LocalHostName`, `hostname -s`, or `uname -n`, in that order. The local
+selection replaces the tracked list for `install`, `update`, `--plan`, `options`,
+`status` and `doctor` when no module names are supplied. See
+[host configuration](../../hosts/README.md) for the tracked files.
+
+| `status` label | Meaning |
+|---|---|
+| `missing` | Selected but not recorded as installed |
+| `installed` | Selected and recorded as installed, with no change detected |
+| `changed` | Selected and recorded as installed, but its recipe or resource files differ |
+| `dependency` | Installed, not selected, and needed by the selection |
+| `extra` | Installed, not selected, and not needed by the selection |
+
+### Writing a module
+
+Place `module.clj` in a directory under the module root. Discovery skips hidden
+directories and the root's `src/` and `test/` trees. The module ID is its path
+from the module root (`core/unix`); use that ID in host lists, `:needs` and
+`:after`. Start the recipe with `dot.module/defmodule` instead of `ns`, using a
+dotted namespace (`core.unix`), and include one `install` form. For example:
 
 ```clojure
 (dot.module/defmodule extra.kitty
@@ -15,10 +94,9 @@ instead of `ns`. Add one `install` form. This is all of `extra/kitty/module.clj`
   (link "kitty.conf" "theme.conf" "kitty.app.png" "kitty.app.icns" :into (config "kitty")))
 ```
 
-Modules must live inside this repository: a module name is a path under the repo root, and
-`dot.catalog/discover` is the one place that finds them. To use modules from another repository,
-include it as a submodule or folder in this checkout; there are no external module paths. A
-module's own `src/` is on the classpath when it loads, so `:require` can name it.
+Keep recipes under the module root, including vendored modules or submodules.
+The loader adds a module's own `src/` to the classpath before loading it, so
+`:require` can refer to namespaces defined there.
 
 Use `step` for a custom action. Put steps that run before `install` in `requires`:
 
@@ -33,11 +111,11 @@ Use `step` for a custom action. Put steps that run before `install` in `requires
     (sh "my-tool" "init")))
 ```
 
-## Header
+### Header
 
 All keys are optional, and unknown ones are rejected.
 
-- `:needs [dev/base]` runs that module first on every install.
+- `:needs [dev/base]` adds that module to the plan and runs it first, unless `--no-deps` is set.
 - `:after [core/zsh]` puts `core/zsh` first if it is already selected. Both `:needs` and
   `:after` order selected modules, even under `--no-deps`.
 - `:os #{:linux :macos}` limits the module to the named operating systems or
@@ -45,15 +123,15 @@ All keys are optional, and unknown ones are rejected.
 - `:packages` are installed before the `requires` steps. See [Package prefixes](#package-prefixes).
 - `:require` adds namespace requires as in `ns`. You can use the verbs below without importing them.
 
-## Verbs
+### Verbs
 
 The verbs are referred by `defmodule`; the list is `verbs` in `src/dot/module.clj`.
 
 | Verb | What it does |
 |---|---|
-| `requires`, `install` | Forms that add steps before (after `:packages`) and after the header |
+| `requires`, `install` | Optional early steps after `:packages`, then required main install steps |
 | `step` | `(step desc options... body...)`: one step with `:when`, `:unless`, `:ask`, `:interactive`, `:backup` |
-| `sh` | Run a command from the repo root with literal arguments; returns the exit status. An optional leading map takes `:env` plus process options |
+| `sh` | Run a command from the module root with literal arguments; returns the exit status. An optional leading map takes `:env` plus process options |
 | `sh-interactive` | `sh` with the terminal attached, for commands that prompt |
 | `ok?` | True when the command exists and succeeds |
 | `out` | Trimmed stdout of a command, or nil when it fails |
@@ -63,7 +141,7 @@ The verbs are referred by `defmodule`; the list is `verbs` in `src/dot/module.cl
 | `ctx` | The run context map (`:module`, `:module-dir`, `:repo`, `:host`, `:os`, `:distro`, `:arch`, `:dirs`, `:dry-run`) |
 | `here` | A path inside the module folder; see [Your own files](#your-own-files) |
 | `host-file` | This host's copy of a file, or nil |
-| `home`, `config`, `bin`, `data`, `cache`, `state-home`, `units` | XDG path helpers; `units` is `~/.config/systemd/user` |
+| `home`, `config`, `bin`, `data`, `cache`, `state-home`, `units` | Home and XDG path helpers; `units` is `systemd/user` under the config directory |
 | `mkdir` | Ensure directories exist |
 | `link` | `(link src... :into dir)` links each file under its own name; `(link src :to dest)` names it. `:desc` overrides the step name |
 | `link-tree` | Link every file below `src` into `dest`: `(link-tree src dest :backup true :prune true)` (`:backup` defaults to true) |
@@ -78,22 +156,27 @@ The verbs are referred by `defmodule`; the list is `verbs` in `src/dot/module.cl
 `dot.module/checks`, `dot.module/resource` and `dot.module/layers` are called namespaced; see
 [Doctor and drift](#doctor-and-drift) and [Your own files](#your-own-files).
 
-## Your own files
+### Your own files
 
-A module ships neutral defaults. What is yours goes in the config root (this checkout), outside
-the module folder, under the module's full name. The first copy that exists wins:
+Keep shared defaults in the module and local settings under `overrides/` or
+`hosts/` in the config root. For a relative path `rel`, `dot.module/resource`,
+`link` and `shell-links` use the first existing copy:
 
-1. `hosts/<host>/<module>/<rel>`
-2. `overrides/<module>/<rel>`
-3. `<module>/<rel>`
+1. Config root: `hosts/<host>/<module>/<rel>`
+2. Config root: `overrides/<module>/hosts/<host>/<rel>`
+3. Module root: `<module>/hosts/<host>/<rel>` (a fallback supported by the loader)
+4. Config root: `overrides/<module>/<rel>`
+5. Module root: `<module>/<rel>`
 
-`(dot.module/resource rel)` returns that copy, and `link`, `link-tree`, `shell-links` and
-`merge-json-step` use the same rule, so read with `resource` what a user may replace. `link-tree`
-and `(dot.module/layers rel)` combine folders file by file. `(here rel)` is always the module's
-own. A host's file can also sit in `overrides/<module>/hosts/<host>/<rel>`, which comes after
-`hosts/<host>/<module>/<rel>`. This host's files count towards a module's `changed` status.
+`(host-file rel)` only looks for the host-specific copies (1–3). `(here rel)`
+always points inside the recipe's own directory. For a directory,
+`(dot.module/layers rel)` returns the recipe copy, shared override and the
+winning host copy, in that order, omitting missing paths. `link-tree` overlays
+those directories file by file, with later copies winning. The recipe directory,
+its shared override directory and this host's config directory all count
+toward the module's `changed` status.
 
-## Package prefixes
+### Package prefixes
 
 | Prefix | Applies to | Installed with |
 |---|---|---|
@@ -111,7 +194,9 @@ own. A host's file can also sit in `overrides/<module>/hosts/<host>/<rel>`, whic
 `brew install --cask` then `brew install` on macOS, and `sudo apt-get install -y` on Ubuntu/Debian.
 Name translations (for example `fd` to `fd-find` on apt) are in `translations` in `src/dot/pkg.clj`.
 
-## Steps
+Install `yay` yourself on Arch before installing modules that use `aur:`.
+
+### Steps
 
 - Loading the file must not change the machine. `--plan` loads it to compute the
   module order without building steps. `--dry-run` builds steps, checks their
@@ -124,13 +209,18 @@ Name translations (for example `fd` to `fd-find` on apt) are in `translations` i
 - `:backup "path"` copies an existing file to `backups/` in the state directory
   before the step runs. With `:backup true`, use a single `sh` call with no
   options map. The target is its last argument (the one at index 2 for `git`).
-- `sh` takes literal arguments, with no shell parsing, and runs from the repo root.
+- `sh` takes literal arguments with no shell parsing.
 - `(on :macos step...)` keeps steps for one OS or distro. Steps may be nil or nested in vectors.
 - `--no-halt` continues past failed steps and modules. If a module fails, the
   command exits nonzero and does not record it as newly installed. Dry-run never
   writes state.
 
-## Questions
+### Questions
+
+Run `./dotsh options` to see which questions apply now. The output labels saved
+answers as `local` or `from host file`. Pass `--yes`, `--no` or `--set` on
+`install` or `update` to answer ahead of time, or on `options` to validate flags
+without saving them.
 
 A step that needs a decision declares it with `:ask`. Modules never prompt by hand, so
 `./dotsh options` and other frontends can list every question.
@@ -154,28 +244,31 @@ A step that needs a decision declares it with `:ask`. Modules never prompt by ha
   `hosts/<host>/answers.edn`, else the console prompt, else the default. A dry run never prompts.
 - A real run saves flags and console answers (an empty line accepts the default) in the state
   directory. A default taken with no console is not saved. Only `./dotsh options --save-host`
-  writes the tracked file.
+  writes the tracked file, rewriting it without comments. Review the diff before committing.
 - Secrets are not questions: read them from the console in the body and never save them.
-- The Git identity (`git-name`, `git-email`) is a question whose answer is never saved or read
-  from a file, since tracked answers are public. See `never-saved` in `src/dot/answers.clj`.
+- The Git identity answers (`git-name`, `git-email`) are never saved or read from
+  answer files. See `never-saved` in [`answers.clj`](answers.clj).
 
 `(dot.answers/questions env plan)` returns the applying questions of a resolved plan as
 `{:module :id :type :text :default :saved :source}` maps, without running any step. `:saved`
 is the stored answer and `:source` is `:local` or `:host`; both are nil when there is none.
 
-## Doctor and drift
+### Doctor and drift
 
 `./dotsh doctor` and `./dotsh drift` build steps and read their data. They never run a
 step's `:cmd` or `:fn`, write nothing and never use sudo, so keep step building
 read-only.
 
-- `doctor` covers this host's modules and their hard dependencies. It reports
+- `doctor` covers this host's modules and their hard dependencies by default.
+  It exits 1 if it finds a problem and takes no module names on the CLI. It reports
   dangling links into the repo, units that are not enabled or active, and pending
   manual steps. The units are the ones `systemd/systemd-enable` is called for while
   steps are built. A call inside a step body, such as an optional feature, is not seen.
-- `drift` covers every module that supports this OS. Declared packages are the
-  `:pkgs` of the steps `packages` builds. A package installed any other way goes in
-  `undeclared-installs` in `src/dot/drift.clj`.
+- `drift` supports Arch (`pacman -Qqe`) and macOS (`brew leaves` and installed
+  casks). It takes no module names and lists discrepancies without failing; a
+  failed package query exits 1. It collects `:pkgs` from `packages` steps in all
+  recipes for the current OS. List packages installed by custom steps in
+  `undeclared-installs` in [`drift.clj`](drift.clj).
 
 Declare a manual step next to the module that needs it:
 
@@ -188,35 +281,24 @@ Declare a manual step next to the module that needs it:
 `:desc` says what to do and `:ok` is true once it is done. Only `doctor` evaluates
 the checks, with the same verbs and context as steps. Keep them read-only and offline.
 
-## Frontends and the TUI
-
-`dotsh` starts `dot.tui` on a terminal with no arguments, and `dot.main` otherwise. The install
-runs in the same process; a frontend connects through a `:frontend` context key, which only
-`dot.tui` sets. A module needs nothing more than `:interactive true`, `sh-interactive` and `sh`:
-interactive steps, `sh-interactive` and unanswered questions get the real terminal, and output is
-collected by wrapping `babashka.process/process`. Use `sh` or `babashka.process/process` to start
-programs.
-
-See [The dotsh interface](tui/README.md) for the interface architecture and namespaces.
-
-## Migrations
+### Migrations
 
 A migration is a one-off change to a host, such as removing what a dropped feature
 left behind. Put it in `<module>/migrations/<yyyy-mm-dd>-<name>.clj`:
 
 ```clojure
-(dot.module/defmigration dev.emacs.migrations.drop-notes-sync
+(dot.module/defmigration extra.kitty.migrations.drop-legacy-link
   {:require [[dot.link :as link]]})
 
 (migration
-  (link/remove-stale-links (str (bin "notes-sync"))))
+  (link/remove-stale-links (str (bin "kitty-legacy"))))
 ```
 
 The installer runs the ones this host has not recorded, oldest name first, before
 the module's `:packages` and steps. The body takes the same steps as `install`.
 
 - A migration is recorded in `migrations.txt` in the state directory as
-  `<host>|<module>/<file>`, and only when all its steps succeed. A failed one runs
+  `<host>|<module>/<filename without .clj>`, and only when all its steps succeed. A failed one runs
   again next time, and with it every later one.
 - `--plan` never loads them. `--dry-run` previews them and records nothing.
 - A new host runs them too, so make each safe when there is nothing to do.
@@ -224,28 +306,30 @@ the module's `:packages` and steps. The body takes the same steps as `install`.
 - The installer's own cleanups (`global-migrations` in `src/dot/migrate.clj`) follow
   the same rules, recorded as `<host>|dot/<name>`.
 
-## JSON settings
+### JSON settings
 
-`(merge-json-step desc "claude/settings.json" dest)` deep-merges the module's JSON
-file (or its `overrides/<module>/` replacement), and then the host's copy, into `dest`. A `null`
-value removes the key.
+`(merge-json-step desc "settings.json" dest)` patches the destination first
+with the recipe file or its shared replacement, then with the winning
+host-specific file. Objects merge recursively, arrays and scalars replace the
+old value, and `null` removes a key.
 
-## Shell snippets
+### Shell snippets
 
-The installer links `shell/env.zsh` and `shell/rc.zsh` automatically when present
-in the module directory, linked as the module name with `-` for `/`
-(`ai-agents.zsh`). `env.zsh` has two readers:
+At the end of a module's install steps, the engine links any `shell/env.zsh`
+and `shell/rc.zsh` found through resource lookup. It puts them in `conf.d/env/`
+and `conf.d/rc/` under `$ZDOTDIR` (default: the XDG config directory's `zsh/`),
+using the module ID with `/` replaced by `-`, such as `core-unix.zsh`.
 
-| Reader | Which `env.zsh` files | Shell |
+| Reader | Which files it sources | Shell |
 |---|---|---|
-| `./dotsh install` commands (`src/dot/exec.clj`) | every `shell/env.zsh` in the checkout, installed or not | Bash |
-| your Zsh sessions (`core/zsh/.zshenv`) | files linked in `conf.d/env/` when their module was installed | Zsh |
+| Installer command environment ([`exec.clj`](exec.clj)) | Sorted `**/shell/env.zsh` matches under the module root, even for unselected modules. This is a filesystem scan, not resource lookup. | Bash |
+| Zsh startup ([`.zshenv`](../../core/zsh/.zshenv) and [`.zshrc`](../../core/zsh/.zshrc)) | `conf.d/env/*.zsh` at environment startup, `conf.d/rc/*.zsh` in interactive shells | Zsh |
 
-An install step can see a variable that your shell does not. Write `env.zsh`
-so it works in both shells. `--dry-run` sources none of these files. `rc.zsh`
-is Zsh only.
+Write checkout `env.zsh` snippets to work in both shells. Install steps can see
+a different environment than a Zsh session. The installer skips sourcing
+snippets during `--dry-run`; `rc.zsh` is Zsh only.
 
-## What the engine sees
+### What the engine sees
 
 `load-module` ignores the file's return value. It builds this map from the
 module forms:
@@ -262,3 +346,11 @@ Each step is a map with `:desc` and exactly one of `:cmd` or `:fn`. Optional
 keys are `:skip-if` (`:unless`), `:run-if` (`:when`), `:ask`, `:interactive`, and `:backup`.
 `(ctx)` returns the run context. It includes `:module`, `:module-dir`, `:repo`,
 `:host`, `:os` (`"linux"` or `"darwin"`), `:distro`, `:arch`, `:dirs`, and `:dry-run`.
+
+To run the Clojure suites mapped to files changed since upstream, including
+uncommitted and untracked files, use `bb test:changed`. `bb test` runs the
+Clojure suites and also accepts suite names.
+
+## Licence
+
+[AGPL-3.0](../../LICENSE).

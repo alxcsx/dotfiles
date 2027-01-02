@@ -1,15 +1,17 @@
-# glance (template)
+# Glance template
 
-Generic Quadlet. A private service links it (`units/glance.container -> here`) and adds
-`units/glance.container.d/10-instance.conf` with `Volume=<config dir>:/app/config`. Set
-`server.host: 127.0.0.1` in `glance.yml`.
+A rootless Podman Quadlet for the Glance dashboard. It uses host networking, so the bind address comes from the dashboard configuration.
 
-[glance.container](glance.container) uses host networking (`Network=host`) and mounts the user's
-Podman socket (`%t/podman/podman.sock`) for the containers widget. That socket is root-equivalent
-for the user; drop the socket `Volume=` line if the widget is unused. With host networking, Glance
-must bind to loopback in `glance.yml` (service standard rule 2, `127.0.0.1:<PORT>`, unless
-`PORTS` declares a wider scope).
+## Layout
 
-The sibling `jellyfin.container` template has no README of its own. It publishes
-`127.0.0.1:8096:8096` (loopback, matching rule 2). To widen it, reset `PublishPort=` in a drop-in
-and set the new `PublishPort=`, and declare the scope in `service.conf` `PORTS`.
+[`glance.container`](glance.container) pins the image version and mounts the user's Podman socket for the containers widget. The [Jellyfin template](../jellyfin/jellyfin.container) is a separate sample.
+
+## Usage
+
+In a [service instance](../../../README.md#service-standard), link the template as `units/glance.container`. In `units/glance.container.d/10-instance.conf`, set `Volume=<config dir>:/app/config` under `[Container]`. Set `server.host: 127.0.0.1` in `glance.yml` and declare the dashboard port in `service.conf` before running `svc link glance` and `svc up glance`.
+
+The socket at `%t/podman/podman.sock` gives the dashboard control of Podman as the host user. If you do not use the containers widget, clear the template's mounts with `Volume=` before adding the configuration mount. If you do use it, ensure the user Podman socket is running.
+
+## Licence
+
+[AGPL-3.0](../../../../../LICENSE) for the template. The container image has its own licence.

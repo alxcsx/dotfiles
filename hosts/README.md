@@ -1,56 +1,28 @@
-# Machines and host configuration
+# Host configuration
 
-Each host directory is named after the normalized host name: `DOT_HOST` when set, else the name
-saved in the state directory, else the macOS LocalHostName or `hostname -s`. The name is
-lowercased and cut at the first dot (`src/dot/os.clj`).
+Each directory holds the module list and optional tracked answers for a machine. `dotsh` uses `DOT_HOST` if set, otherwise the name saved in its state directory, otherwise the macOS LocalHostName or `hostname -s`. It lowercases the name and strips everything from the first dot.
 
-`modules` contains the global modules selected by `./dotsh` for that host. Two other things
-override or extend it:
+## Layout
 
-- `./dotsh select module...` writes `$XDG_STATE_HOME/dotfiles/selection/<host>` and replaces
-  `modules` for `install`, `update`, `status`, `doctor` and `--plan` until `./dotsh select --reset`.
-- `hosts/<host>/answers.edn` holds tracked answers for the host's questions (written only by
-  `./dotsh options --save-host`).
+| Host | Module list | Host-specific module files |
+| --- | --- | --- |
+| `janga` | [Arch desktop](janga/modules) | [Hyprland](../overrides/arch/desktop/hosts/janga/), [local AI](../overrides/ai/local/hosts/janga/) |
+| `derby` | [Arch server](derby/modules) | [Local AI](../overrides/ai/local/hosts/derby/) |
+| `varzea` | [macOS laptop](varzea/modules) | No tracked module overrides |
 
-Additional global configuration may live beside `modules` in the host directory.
-Module-specific overrides belong under `<module>/hosts/<host>/`.
+`hosts/<host>/answers.edn` holds tracked answers. For modules that read overrides, see the [override guide](../overrides/README.md) for where to put per-host files.
 
-## `janga` (Primary Desktop — Arch Linux / Hyprland)
+## Usage
 
-- Hardware: AMD desktop with an NVIDIA GPU
-- Configured modules: [janga/modules](janga/modules)
-- Host overrides: [arch/desktop/hosts/janga/](../arch/desktop/hosts/janga/)
-- Local AI: [models](../ai/local/hosts/janga/models.manifest) and [preset](../ai/local/hosts/janga/preset.ini)
-- Tailnet access to local AI: off until a client key exists ([ai/local/README.md](../ai/local/README.md))
-- Quick check:
-  ```bash
-  ./dotsh status
-  local-ai-pull --host janga --list
-  agent-quota
-  systemctl --user status llamacpp-daemon.service
-  ```
+From the repository root:
 
-## `varzea` (Laptop — macOS / AeroSpace)
+```sh
+./dotsh status
+./dotsh options
+```
 
-- Hardware: MacBook Air (Apple silicon), little memory
-- Configured modules: [varzea/modules](varzea/modules)
-- Quick check:
-  ```bash
-  ./dotsh status
-  agent-quota
-  brew services list
-  ```
+`./dotsh select <module>...` replaces the tracked list locally until `./dotsh select --reset`. `./dotsh options --save-host` merges locally saved answers into the tracked answers file.
 
-## `derby` (Server — Arch Linux)
+## Licence
 
-- Operational profile: server running `llamacpp-daemon`; thermally constrained under sustained load
-- Configured modules: [derby/modules](derby/modules)
-- Backups (`extra/backup`): [extra/backup/README.md](../extra/backup/README.md)
-- Maintenance console (`arch/server/maint_console`): [tty1 tmux session](../arch/server/maint_console/README.md)
-- Local AI: [ai/local/hosts/derby/models.manifest](../ai/local/hosts/derby/models.manifest) / [preset.ini](../ai/local/hosts/derby/preset.ini); assistant use (`local-read`, `local-general`), not coding
-- Quick check:
-  ```bash
-  ./dotsh status
-  local-ai-pull --host derby --list
-  systemctl --user status llamacpp-daemon.service
-  ```
+[AGPL-3.0](../LICENSE).

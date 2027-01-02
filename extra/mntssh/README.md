@@ -1,8 +1,15 @@
 # mntssh
 
-`mntssh` mounts remote folders over sshfs under `~/mnt` (`MNTSSH_DIR` overrides the base
-directory). It runs on Babashka and the module installs `sshfs` (`macfuse` and `sshfs-mac` on
-macOS). See [module.clj](module.clj) and [cli.clj](src/extra/mntssh/cli.clj).
+`mntssh` mounts remote directories over SSHFS. It runs on Babashka.
+
+## Layout
+
+- [`bin/mntssh`](bin/mntssh) launches the [CLI](src/extra/mntssh/cli.clj).
+- [`module.clj`](module.clj) links the command into `~/.local/bin` and installs SSHFS on Arch Linux or macFUSE and `sshfs-mac` on macOS.
+
+## Usage
+
+Run `./dotsh install extra/mntssh` from the checkout. Set `MNTSSH_DIR` to override the default base directory of `~/mnt`.
 
 ```text
 Usage:
@@ -12,7 +19,10 @@ Usage:
   mntssh -h | --help                         Show this help
 ```
 
-- Mounts are read-only by default (`--ro`); pass `--rw` for read-write.
-- `--dry-run` prints the `mkdir` and `sshfs` commands without running them.
-- A mount lives at `~/mnt/<host>`. `-u` accepts a host name, `user@host`, or an existing path
-  containing a `/`.
+- Mounts are read-only by default; pass `--rw` for read-write.
+- `--dry-run` prints the commands it would run without creating a directory or changing mounts.
+- Each host has one mount directory, `<base>/<host>`. Mounting another directory from that host first attempts to unmount the existing one. `-u` accepts a host name, `user@host`, or an existing directory path containing `/`.
+
+## Licence
+
+[AGPL-3.0](../../LICENSE).

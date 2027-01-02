@@ -1,8 +1,10 @@
-# The dotsh interface
+# dotsh terminal interface
 
-`dotsh` starts `dot.tui` on a terminal with no arguments, and `dot.main` otherwise. A frontend
-calls the same functions as the CLI and never parses its output. The module-author view is in
-[Writing a dot module](../README.md).
+Use the interface to browse module READMEs, choose what to install, preview
+changes and inspect reports. For CLI commands and recipes, see the
+[engine guide](../README.md).
+
+## Layout
 
 | Namespace | Concern |
 |---|---|
@@ -23,21 +25,67 @@ calls the same functions as the CLI and never parses its output. The module-auth
 | `dot.tui.aside` | The plain terminal lent to the install: scroll region, restore |
 | `dot.tui.program` | The only user of charm.clj |
 
-The screen uses the Gruber Darker colours of the Emacs theme, in the 256-colour palette, or 24-bit
-when `COLORTERM` says so, and plain text under `NO_COLOR`, where the active panel has a heavy border.
-Modules are shown beside their details from 76 columns up, and in one column, without the README,
-below that. A README is rendered by `dot.tui.markdown` once for each module and width.
+## Usage
 
-The install runs in the same process. A context key `:frontend` connects it to the screen, and is
-absent under `./dotsh`:
+Run `./dotsh` with no arguments and with stdin and stdout attached to a terminal.
+The interface loads [charm.clj](https://github.com/TimoKramer/charm.clj) on
+startup and may fetch it if it is not cached. CLI commands do not load it.
 
-- `:on-step` receives every step. Only a module's own steps move the progress bar.
-- `:terminal!` takes a function and runs it with the real terminal: `:interactive` steps,
-  `sh-interactive` and unanswered questions. A module needs nothing more than those.
-- `:sudo!` is asked before each command that needs root. It returns `:cached`, or `:terminal` to
-  let the root prompt appear on the terminal.
-- `:stopped?` is an atom; once true no further step or command starts.
+| Tab | What it shows |
+|---|---|
+| Modules | The module tree and install options. Tick **Dry run** to preview. **Install** runs the ticked modules; the **Doctor** button checks them. |
+| Doctor | The report for the host, unless opened with the **Doctor** button for a selection. |
+| Drift | Explicitly installed packages not accounted for by this platform's recipes. |
+| Log | Searchable output from the current or last install. |
 
-Output is collected by wrapping `babashka.process/process`, so use it (or `sh`) to start programs.
-On the lent terminal, an interactive program that does not need root runs under `script`, which
-records it while it keeps a terminal of its own.
+Modules are grouped by the first segment of their path. From 76 columns up,
+the focused module's README appears beside the tree; narrower terminals use
+one column and omit the README. The screen uses a 256-colour Gruber Darker
+palette, or 24-bit colour when `COLORTERM` is `truecolor` or `24bit`. Set
+`NO_COLOR=1` for a plain screen with a heavy border around the active panel.
+
+| Where | Controls |
+|---|---|
+| Any tab | `Tab` and `Shift-Tab` cycle tabs; `1`–`4` jump to a tab. `↑`/`↓` or `k`/`j` move or scroll. `q` or `Esc` quits when idle. |
+| Modules | `Space` ticks a module or group. `Enter` folds or unfolds a group or activates the focused row. `←`/`→` or `h`/`l` fold and unfold groups or move between parent and child. `PgUp`/`PgDn` scroll the README. |
+| Doctor and Drift | `r` reruns the report. `g`/`Home` and `G`/`End` jump to the top and bottom. |
+| Log | `/` starts a search, `Enter` submits it, `n`/`N` jump to the next or previous match, and `Esc` clears it. `g`/`Home` and `G`/`End` jump to the top and bottom. |
+
+Click tabs, checkboxes and buttons, or click a group name to fold or unfold it.
+The wheel also scrolls the README. In many terminals, hold `Shift` while
+dragging to select text instead of sending mouse events to dotsh.
+
+### Running an install
+
+The initial ticks come from the host's local selection or tracked module list.
+A real install saves the ticks as the local selection, or clears that selection
+if the ticks match the tracked list. Boolean options become `--yes` and `--no`
+flags. Unsaved text answers are prompted before install; saved text answers can
+be edited from their option rows. Normal [answer persistence](../README.md#questions)
+applies. A dry run saves no selection or answers and opens no prompts.
+
+The Modules tab shows the current step, a progress bar and recent output.
+`Ctrl-C` stops an install and quits; `q` and `Esc` do not stop a running install.
+Close the result with `Enter`, `Esc` or `Space`.
+
+`Esc` cancels a pre-install question popup. An install that needs uncached
+sudo credentials may open a password popup; cancelling it stops the run.
+Logins and other interactive commands get the plain terminal. The screen
+returns automatically on success and waits for `Enter` after a failure.
+
+### Engine integration
+
+The worker calls the same functions as the CLI in the same process. Its
+`:frontend` context tracks the current module with `:on-module` and step
+with `:on-step`. Only counted module steps advance the progress bar.
+`:terminal!` lends the real terminal to interactive work, `:sudo!` handles
+elevation, and `:stopped?` prevents new steps and commands after cancellation.
+
+Use `(step ... :interactive true ...)` or `sh-interactive` for interactive
+steps, and declare install questions with `:ask`. Output capture wraps
+`babashka.process/process`, which `sh` uses. When `script` is available,
+non-sudo interactive child commands can be recorded while using a terminal.
+
+## Licence
+
+[AGPL-3.0](../../../LICENSE).

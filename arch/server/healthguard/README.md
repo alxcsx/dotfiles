@@ -1,17 +1,23 @@
 # healthguard
 
-Restarts running containers labelled `io.server.healthguard=true` whose healthcheck is `unhealthy`,
-because containers restart on exit but not on a failed healthcheck. Restarts are capped per
-container (3 per hour by default, `CAP`), after which it only logs an alert to the journal. Set
-`HEALTHGUARD_NOTIFY_CMD` to receive the alert text on stdin. The limits and state location are in
-[healthguard](healthguard).
+healthguard restarts running Podman containers that have opted in and report an `unhealthy` health check.
 
-`./dotsh install arch/server` links `healthguard` into `~/.local/bin` and
-`healthguard.service`/`healthguard.timer` into `~/.config/systemd/user/`, but does not enable the
-timer. Enable it as the server user:
+## Layout
+
+- [`healthguard`](healthguard) checks containers and records successful restarts.
+- [`healthguard.service`](healthguard.service) runs one check. [`healthguard.timer`](healthguard.timer) schedules it about once a minute.
+
+## Usage
+
+Accept the healthguard option when running `./dotsh install arch/server`. The installer links the script and user units but leaves the timer disabled. Add the label `io.server.healthguard=true` to each container you want monitored, then run as the user who runs the containers:
 
 ```sh
 systemctl --user enable --now healthguard.timer
+journalctl --user -u healthguard.service
 ```
 
-User timers keep running without a login only with linger: `loginctl enable-linger`.
+By default, the script allows three successful restarts per container in a rolling hour. A check that finds the container no longer unhealthy resets its restart count. At the cap, the script logs an alert instead of restarting; it also alerts if a restart fails. Set `CAP` to change the limit, `STATE` to change the state directory (default `$XDG_STATE_HOME/healthguard` or `~/.local/state/healthguard`), or `HEALTHGUARD_NOTIFY_CMD` to send alerts to a command on standard input. For the timer to run without a login, see [user services](../README.md#user-services).
+
+## Licence
+
+[AGPL-3.0](../../../LICENSE).

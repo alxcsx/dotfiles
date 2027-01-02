@@ -1,22 +1,26 @@
-# maint_console
+# Maintenance console
 
-The maintenance console uses a tmux session named `maint`. The `status` window
-shows failed user units, `uptime`, `df`, and btop. The `files` window opens yazi
-in `$HOME`. The `shell` window opens a login shell. No graphical session is needed.
+`maint` opens a local tmux console for checking and maintaining a headless server without a graphical session.
 
-## Use
-- Log in to Zsh on tty1 to start `maint` automatically. SSH and other terminals
-  do not start it automatically. Press F1 for status, F2 for files, or F3 for a
-  shell. No tmux prefix is needed. The mouse is enabled and `EDITOR=micro`.
-- Detach from tmux to return to the login prompt. Log in again on tty1 or run
-  `maint` from another shell to reattach.
+## Layout
 
-## Cost
-The session starts when `maint` runs, either at tty1 login or by hand.
-Detaching or blanking the screen does not stop it. The status window runs btop
-and refreshes its command output every 30 seconds.
+- [`bin/maint`](bin/maint) creates or attaches to the `maint` session.
+- [`shell/rc.zsh`](shell/rc.zsh) starts it on a local tty1 Zsh login, outside SSH and tmux.
 
-## Remove
-Delete the links at `~/.local/bin/maint` and
-`~/.config/zsh/conf.d/rc/maint_console.zsh` (default paths). Uninstall tmux, yazi,
-btop, or micro only if you no longer use them.
+## Usage
+
+Run `./dotsh install arch/server` to link the command and shell hook. With the [Zsh configuration](../../../core/zsh/README.md) loaded, log in on tty1 or run `maint` from another terminal. The mouse and these keys work without a tmux prefix:
+
+| Key | Opens |
+| --- | --- |
+| `F1` | Failed user units, uptime, disk usage and btop. The commands refresh every 30 seconds. |
+| `F2` | Yazi in your home directory, with `micro` as the editor. |
+| `F3` | A login shell in your home directory. |
+
+Detaching or blanking the display leaves the session running. Because the tty1 hook replaces the login shell, detaching there returns to the login prompt. Run `maint --status` for the command output without tmux.
+
+To stop automatic startup, remove the shell hook link (normally `~/.config/zsh/conf.d/rc/maint_console.zsh`). Remove `~/.local/bin/maint` if you no longer want the command.
+
+## Licence
+
+[AGPL-3.0](../../../LICENSE).

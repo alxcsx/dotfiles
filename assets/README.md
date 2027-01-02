@@ -1,6 +1,8 @@
 # dotsh assets
 
-## Choose a mark
+Artwork and generated screenshots for the [root README](../README.md).
+
+## Layout
 
 | A: Branch key | B: Folded prompt | C: Dotfile stack |
 | --- | --- | --- |
@@ -10,7 +12,7 @@
 [`banner.svg`](banner.svg) with the shapes from B or C, leaving the nested SVG's position,
 size and `viewBox` intact. The banner is self-contained, so it can be used as an image.
 
-## Regenerate
+## Usage
 
 Install Babashka (`bb`), librsvg (`rsvg-convert`), and DejaVu Sans Mono. From the repo root:
 
@@ -27,4 +29,6 @@ It does not launch dotsh, query the running system or perform an install.
 [Modules](screenshots/modules.png) · [Doctor](screenshots/doctor.png) ·
 [Drift](screenshots/drift.png) · [Install](screenshots/install.png)
 
-These assets are licensed under [AGPL-3.0](../LICENSE), like the repository.
+## Licence
+
+[AGPL-3.0](../LICENSE).
